@@ -1,0 +1,40 @@
+# Legion Slim 5 14APH8 (82Y5) on Linux 6.12 (Debian 13's kernel): no GameZone driver and no
+# charge_types yet, but Fn lock, USB charging and the keyboard light work.
+# Real:
+# - the model, https://github.com/linuxhw/ACPI/tree/master/Notebook/Lenovo/Legion/Legion%20Slim%205%2014APH8%2082Y5
+# - Debian 13 ships Linux 6.12, https://packages.debian.org/trixie/linux-image-amd64
+# - lenovo-wmi-gamezone came with Linux 6.17,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/log/drivers/platform/x86/lenovo/wmi-gamezone.c
+# Made up: every file and value.
+
+/proc/sys/kernel/osrelease = 6.12.48+deb13-amd64
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 82Y5
+/sys/class/dmi/id/product_version = Legion Slim 5 14APH8
+/sys/class/dmi/id/bios_version = M2CN24WW
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/capacity = 90
+/sys/class/power_supply/BAT0/status = Charging
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 0
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x28a0
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+/sys/bus/pci/devices/0000:64:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:64:00.0/vendor = 0x1002
+/sys/bus/pci/devices/0000:64:00.0/device = 0x15bf
+/sys/bus/pci/devices/0000:64:00.0/boot_vga = 1
+/sys/bus/pci/devices/0000:64:00.0/power/runtime_status = active
+
+/sys/class/hwmon/hwmon3/name = k10temp
+/sys/class/hwmon/hwmon3/temp1_input = 44000

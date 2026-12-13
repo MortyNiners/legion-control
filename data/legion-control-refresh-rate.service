@@ -1,0 +1,35 @@
+# systemd USER unit of Legion Control's "Adaptive refresh rate" (unofficial, not affiliated with
+# Lenovo): the built-in screen at its highest rate when plugged in, at about 60 Hz on battery.
+# Install to: /usr/lib/systemd/user/legion-control-refresh-rate.service
+#
+# Not enabled by the installation: the switch in the app enables and starts it for the user who turns
+# it on, and stops and disables it again. While enabled it runs from login to logout, also with the
+# app closed. It is the app's program without a window; it talks to the desktop (Mutter), UPower and
+# logind over D-Bus and to nothing else, and it has no more rights than the user. The one file of the
+# user's it writes is ~/.config/monitors.xml, and there only the built-in screen's rate for the charger,
+# so that the next login starts at it.
+
+[Unit]
+Description=Legion Control: refresh rate that follows the charger
+Documentation=https://github.com/MortyNiners/legion-control
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=2min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/legion-control --refresh-rate-service
+Restart=on-failure
+RestartSec=5s
+# Its status, which is also what it remembers when it is restarted within a session. Gone when it is
+# stopped (logout, switch off), so every login and every turning on starts afresh.
+RuntimeDirectory=legion-control-refresh-rate
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+# The buses, and the kernel's events about the charger and the screens.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

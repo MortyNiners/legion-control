@@ -1,0 +1,92 @@
+# Legion R9000P ARX8 (82WM) on Linux 7.3, with the mainline drivers only.
+# Real:
+# - the model, and the ranges of seven of its limits: the Custom page of its capability data (the
+#   firmware has several variants; this is the first one marked supported),
+#   https://github.com/linuxhw/ACPI/tree/master/Notebook/Lenovo/Legion/Legion%20R9000P%20ARX8%2082WM
+# - from 6.19 on the GameZone driver calls Extreme max-power, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v7.3
+# - lenovo-wmi-other shows those ranges as firmware attributes (min, max, default and step from
+#   the capability data, current_value from the firmware), https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-other.c?h=v7.3
+# Made up: that this firmware has Extreme (reported for this model), the current values, and
+# every other file and value.
+
+/proc/sys/kernel/osrelease = 7.3.1
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 82WM
+/sys/class/dmi/id/product_version = Legion R9000P ARX8
+/sys/class/dmi/id/bios_version = LPCN59WW
+
+/sys/firmware/acpi/platform_profile = performance
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 100
+/sys/class/power_supply/BAT0/status = Full
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 1
+/sys/class/leds/platform::kbd_backlight/brightness = 0
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2860
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+/sys/bus/pci/devices/0000:05:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:05:00.0/vendor = 0x1002
+/sys/bus/pci/devices/0000:05:00.0/device = 0x164e
+/sys/bus/pci/devices/0000:05:00.0/boot_vga = 1
+/sys/bus/pci/devices/0000:05:00.0/power/runtime_status = active
+
+/sys/class/hwmon/hwmon3/name = k10temp
+/sys/class/hwmon/hwmon3/temp1_input = 48000
+
+# name: current, default, min, max, step
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/default_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/min_value = 40
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/current_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/default_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/min_value = 55
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/max_value = 130
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/current_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/default_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/min_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/max_value = 150
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/current_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/default_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/min_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/max_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/current_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/default_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/max_value = 20
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/current_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/default_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/max_value = 95
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/current_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/default_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/min_value = 75
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/max_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/scalar_increment = 1

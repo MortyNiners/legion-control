@@ -1,0 +1,10 @@
+# The issue forms are bug-report.yml and model-report.yml. Security problems are reported
+# privately (SECURITY.md), not as an issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/MortyNiners/legion-control/security/advisories/new
+    about: Please don’t open a public issue for a security problem.
+  - name: Translations
+    url: https://github.com/MortyNiners/legion-control/blob/main/po/README.md
+    about: How to correct a translation or add your language.

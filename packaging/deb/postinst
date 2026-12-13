@@ -1,0 +1,319 @@
+#!/bin/sh
+# postinst of legion-control (Legion Control, unofficial, not affiliated with Lenovo). build.sh puts
+# the kernel module's DKMS version in place of @DKMS_VERSION@.
+#
+# configure: on the machine types the kernel module is for, has DKMS build it (as a package made
+# with dh_dkms does) and loads it; enables the units scripts/install.sh enables (the GPU units on
+# the machine types of the GPU modes); has systemd, D-Bus and udev load the new files. A kernel
+# module that cannot be built or loaded never fails the installation: this says why and what to
+# do, and so does the app (System, "Kernel module").
+set -e
+
+DKMS_NAME=legion-control-wmi
+DKMS_VERSION=@DKMS_VERSION@
+MODULE=legion_control_wmi
+# The machine types the kernel module binds on (its DMI allowlist). A test keeps this equal to
+# crates/legion-control-core/src/support.rs.
+MODULE_MACHINE_TYPES="82RG"
+# The machine types the GPU modes are used on: those, and the ones whose owner tested them without
+# the kernel module. A test keeps this equal to support::gpu_unit_machine_types().
+GPU_MACHINE_TYPES="82RG"
+# Started at boot on every model; a condition skips it until the app needs it.
+UNITS="legion-control-power-modes.service"
+# Only on the machine types of the GPU modes: the GPU start-up helper and Hybrid-Auto's lock
+# service.
+GPU_UNITS="legion-control-gpu-boot.service legion-control-gpu-auto.service"
+KEYBOARD_RULE=/etc/udev/rules.d/70-legion-control.rules
+# DKMS keeps the log of a failed build only until it builds the module again, for any kernel: a
+# copy of each, per kernel, stays here (until the next configuration or the purge).
+DKMS_LOG=/var/lib/dkms/$DKMS_NAME/$DKMS_VERSION/build/make.log
+LOG_DIR=/var/log/legion-control
+EFIVARS=/sys/firmware/efi/efivars
+SHIM_GUID=605dab50-e046-4300-abb6-3dd810dd8b23
+
+module_model() {
+    [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)" = LENOVO ] || return 1
+    product=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
+    for type in $MODULE_MACHINE_TYPES; do
+        if [ "$product" = "$type" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+gpu_model() {
+    [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)" = LENOVO ] || return 1
+    product=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
+    for type in $GPU_MACHINE_TYPES; do
+        if [ "$product" = "$type" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The UEFI variable's byte after its 4 bytes of attributes is 1 while Secure Boot is on.
+secure_boot() {
+    var="$EFIVARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    [ -r "$var" ] && [ "$(od -An -tu1 -j4 -N1 "$var" 2>/dev/null | tr -d ' \n')" = 1 ]
+}
+
+# The certificate DKMS signs with: Ubuntu's, else DKMS's own (Debian).
+dkms_key() {
+    for key in /var/lib/shim-signed/mok/MOK.der /var/lib/dkms/mok.pub; do
+        if [ -r "$key" ]; then
+            echo "$key"
+            return 0
+        fi
+    done
+    return 1
+}
+
+explain_secure_boot() {
+    echo
+    echo "Secure Boot is on. It loads the kernel module only once the key that DKMS signs it"
+    echo "with is enrolled in the firmware (MOK, Machine Owner Key)."
+    if [ -e "$EFIVARS/MokNew-$SHIM_GUID" ]; then
+        echo "A key waits to be enrolled. Restart the laptop: a blue screen, MOK management,"
+        echo "appears before Ubuntu starts. Choose \"Enroll MOK\", \"Continue\", \"Yes\", type the"
+        echo "password you chose while installing, then \"Reboot\"."
+    elif key=$(dkms_key); then
+        if [ "$key" = /var/lib/shim-signed/mok/MOK.der ]; then
+            command="sudo update-secureboot-policy --enroll-key"
+        else
+            command="sudo mokutil --import $key"
+        fi
+        echo "The key $key is not enrolled yet. Run:"
+        echo "  $command"
+        echo "and choose a password (8 to 16 characters; only needed once). Then restart: a blue"
+        echo "screen, MOK management, appears. Choose \"Enroll MOK\", \"Continue\", \"Yes\", type"
+        echo "that password, then \"Reboot\"."
+    else
+        echo "No key of DKMS was found (/var/lib/shim-signed/mok/MOK.der or"
+        echo "/var/lib/dkms/mok.pub), so the module is not signed. On Ubuntu DKMS makes that key"
+        echo "with shim-signed: install it and build the module again:"
+        echo "  sudo apt install shim-signed && sudo dpkg-reconfigure legion-control"
+    fi
+    echo "Until then fan speeds, EC temperatures and the firmware settings are unavailable; the"
+    echo "rest of Legion Control works. Its System page says the same under \"Kernel module\"."
+}
+
+# After an earlier build: replaces it, as scripts/install.sh does (the service is restarted after
+# this, so that it binds the new module's files).
+load_module() {
+    if [ -d /sys/module/$MODULE ]; then
+        modprobe -r $MODULE 2>/dev/null || true
+    fi
+    if out=$(modprobe $MODULE 2>&1); then
+        echo "Kernel module $MODULE: built and loaded."
+        return 0
+    fi
+    echo "Kernel module $MODULE: built, but not loaded:"
+    echo "  $out"
+    # Secure Boot refuses a module that no enrolled key confirms the signature of (EKEYREJECTED,
+    # or ENOKEY); any other error has another cause.
+    case $out in
+        *"Key was rejected by service"* | *"Required key not available"*)
+            if secure_boot; then
+                explain_secure_boot
+                return 0
+            fi
+            ;;
+    esac
+    echo "Once its cause is gone it loads by itself at the next start; the app's System page"
+    echo "says under \"Kernel module\" what keeps it away."
+}
+
+# keep_log KERNEL: a copy of DKMS's log of the build that just failed for that kernel.
+keep_log() {
+    mkdir -p "$LOG_DIR" && cp "$DKMS_LOG" "$LOG_DIR/dkms-$1.log" 2>/dev/null || true
+}
+
+# kept_logs "A, B": the kept logs of those kernels, one per line.
+kept_logs() {
+    for kernel in $(echo "$1" | tr ',' ' '); do
+        if [ -e "$LOG_DIR/dkms-$kernel.log" ]; then
+            echo "  $LOG_DIR/dkms-$kernel.log"
+        fi
+    done
+}
+
+# common.postinst stops at the first kernel it cannot build for. With autoinstall_all_kernels (on
+# Ubuntu, from the dkms package) it goes through every kernel with headers, the oldest first, so one
+# failure would also leave out the running kernel and a newer one that waits for the next start
+# (DKMS's kernel hook ran for that one before this package was there). Here each other kernel
+# with headers gets a try of its own; the one it stopped at is not tried twice (DKMS's log, still
+# in its build folder, names it). Prints the kernels it fails for: "A, B".
+build_each_kernel() {
+    failed=
+    stopped=$(sed -n '1s/.* for kernel \([^ ]*\) (.*/\1/p' "$DKMS_LOG" 2>/dev/null || true)
+    if [ -n "$stopped" ]; then
+        keep_log "$stopped"
+        failed=$stopped
+    fi
+    for build in /lib/modules/*/build; do
+        kernel=${build%/build}
+        kernel=${kernel#/lib/modules/}
+        [ -e "$build/include" ] || continue
+        [ "$kernel" != "$stopped" ] || continue
+        case $(dkms status -m "$DKMS_NAME" -v "$DKMS_VERSION" -k "$kernel" 2>/dev/null || true) in
+            *": installed"*) continue ;;
+            *": built"*) ;;
+            *)
+                result=0
+                dkms build -m "$DKMS_NAME" -v "$DKMS_VERSION" -k "$kernel" >&2 || result=$?
+                # 77: not a kernel the module is for (BUILD_EXCLUSIVE in dkms.conf).
+                [ "$result" != 77 ] || continue
+                if [ "$result" != 0 ]; then
+                    keep_log "$kernel"
+                    failed="${failed:+$failed, }$kernel"
+                    continue
+                fi
+                ;;
+        esac
+        dkms install -m "$DKMS_NAME" -v "$DKMS_VERSION" -k "$kernel" >&2 ||
+            failed="${failed:+$failed, }$kernel"
+    done
+    echo "$failed"
+}
+
+build_module() {
+    running=$(uname -r)
+    # The logs of an earlier configuration's builds.
+    rm -rf "$LOG_DIR"
+    if [ ! -x /usr/lib/dkms/common.postinst ]; then
+        echo "Kernel module $MODULE: not built, this DKMS has no /usr/lib/dkms/common.postinst."
+        echo "  Build it with: sudo dkms install $DKMS_NAME/$DKMS_VERSION"
+        return 0
+    fi
+    # Adds the source in /usr/src, then builds and installs the module for the running kernel and
+    # the newest one (or every kernel with headers, as the DKMS configuration says). DKMS signs
+    # it; on Ubuntu with Secure Boot it may make a key and ask for a password to enroll it.
+    failed=
+    if ! /usr/lib/dkms/common.postinst "$DKMS_NAME" "$DKMS_VERSION" /usr/share/legion-control "" "$1"; then
+        failed=$(build_each_kernel)
+    fi
+    if [ -n "$failed" ]; then
+        echo
+        echo "Kernel module $MODULE: DKMS could not build it for Linux $failed."
+        logs=$(kept_logs "$failed")
+        if [ -n "$logs" ]; then
+            echo "Please report it with its log:"
+            echo "$logs"
+        fi
+        case $failed in
+            *,*) kernel="<one of those kernels>" ;;
+            *) kernel=$failed ;;
+        esac
+        echo "To try again:"
+        echo "  sudo dkms install $DKMS_NAME/$DKMS_VERSION -k $kernel"
+    fi
+    case $(dkms status -m "$DKMS_NAME" -v "$DKMS_VERSION" -k "$running" 2>/dev/null || true) in
+        *": installed"*)
+            load_module
+            return 0
+            ;;
+    esac
+    echo
+    echo "Kernel module $MODULE: not built for the running kernel, Linux $running."
+    if [ ! -e "/lib/modules/$running/build/include" ]; then
+        echo "It needs that kernel's headers. Install them:"
+        echo "  sudo apt install linux-headers-$running"
+        echo "DKMS then builds the module. Restart the laptop, or load it now and restart the"
+        echo "service, which finds the module only when it starts:"
+        echo "  sudo modprobe $MODULE && sudo systemctl restart legion-controld"
+    else
+        case ", $failed, " in
+            *", $running, "*) ;; # said above
+            *)
+                echo "DKMS could not build it. Its log: $DKMS_LOG"
+                echo "Please report it with that log. To try again:"
+                echo "  sudo dkms install $DKMS_NAME/$DKMS_VERSION -k $running"
+                ;;
+        esac
+    fi
+    echo "Until then fan speeds, EC temperatures and the firmware settings are unavailable;"
+    echo "the rest of Legion Control works. Its System page says the same under \"Kernel module\"."
+}
+
+# Enabled on the first installation, and again on an upgrade only if it still was: an
+# administrator's "systemctl disable" stays (what dh_installsystemd does). The postrm masked them
+# when the package was removed; "unmask" removes only such masks, not an administrator's.
+enable_units() {
+    for unit in "$@"; do
+        if deb-systemd-helper --quiet was-enabled "$unit"; then
+            deb-systemd-helper enable "$unit" >/dev/null || true
+        else
+            deb-systemd-helper update-state "$unit" >/dev/null || true
+        fi
+    done
+}
+
+# The user managers that run now (one per logged-in user).
+user_managers() {
+    systemctl --no-legend list-units 'user@*.service' 2>/dev/null |
+        sed -n 's/.*user@\([0-9][0-9]*\)\.service.*/\1/p'
+}
+
+case "$1" in
+    configure | abort-upgrade | abort-deconfigure | abort-remove)
+        # The units are masked while the package is removed but not purged (by the postrm, as
+        # dh_installsystemd does): then this installs it again, and dpkg gives the version that
+        # was removed as $2, as for an upgrade.
+        reinstalled=
+        if [ -e /var/lib/systemd/deb-systemd-helper-masked/legion-control-power-modes.service ]; then
+            reinstalled=1
+        fi
+        # shellcheck disable=SC2086 # a list of unit names
+        deb-systemd-helper unmask $UNITS $GPU_UNITS >/dev/null || true
+        if module_model; then
+            build_module "$2"
+        else
+            echo "Kernel module $MODULE: not needed on this model."
+        fi
+        if gpu_model; then
+            # shellcheck disable=SC2086 # a list of unit names
+            enable_units $UNITS $GPU_UNITS
+        else
+            echo "GPU modes are not used on this model: their services stay off."
+            # shellcheck disable=SC2086
+            enable_units $UNITS
+        fi
+
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            # A service that runs restarts with the new program (else D-Bus starts it on demand).
+            deb-systemd-invoke try-restart legion-controld.service >/dev/null || true
+            if gpu_model && ! deb-systemd-invoke try-restart legion-control-gpu-auto.service; then
+                echo "Warning: Hybrid-Auto's lock service did not start; the laptop runs as plain"
+                echo "Hybrid (journalctl -u legion-control-gpu-auto)."
+            fi
+            # The adaptive refresh rate runs the app's program in the session of each user who
+            # turned it on: their user manager loads the new unit and restarts it.
+            for uid in $(user_managers); do
+                systemctl --user --machine="$uid@" daemon-reload >/dev/null 2>&1 || true
+                systemctl --user --machine="$uid@" try-restart \
+                    legion-control-refresh-rate.service >/dev/null 2>&1 || true
+            done
+        fi
+        # The policy of the service's bus name (dbus-daemon and dbus-broker reload on request).
+        if [ -S /run/dbus/system_bus_socket ]; then
+            busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+                ReloadConfig >/dev/null 2>&1 || true
+        fi
+        # Keyboard access for macros, where it was set up: udev reads the rule of this version.
+        if [ -L "$KEYBOARD_RULE" ]; then
+            udevadm control --reload >/dev/null 2>&1 || true
+        fi
+
+        if [ "$1" = configure ] && { [ -z "$2" ] || [ -n "$reinstalled" ]; }; then
+            echo
+            echo "Legion Control is installed. Start it from the app menu, or run: legion-control"
+            echo "Macros need keyboard access, which is off; the app's Macros page explains it."
+        fi
+        ;;
+    *) ;;
+esac
+
+exit 0

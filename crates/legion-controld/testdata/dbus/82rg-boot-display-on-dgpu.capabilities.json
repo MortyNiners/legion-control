@@ -1,0 +1,105 @@
+{
+  "model": "Legion 5 Pro 16ARH7H (82RG)",
+  "bios_version": "JUCN68WW",
+  "thermal_modes": [
+    "quiet",
+    "balanced",
+    "performance",
+    "custom"
+  ],
+  "battery_modes": [
+    "normal",
+    "conservation",
+    "rapid"
+  ],
+  "fn_lock": true,
+  "usb_charging": true,
+  "keyboard_backlight_max": 2,
+  "fan_sensors": true,
+  "win_key_lock": true,
+  "touchpad_lock": true,
+  "panel_overdrive": true,
+  "fan_full_speed": true,
+  "fan_curve": {
+    "min_levels": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      9
+    ],
+    "max_level": 10
+  },
+  "custom_limits": [
+    {
+      "limit": "cpu-long-term",
+      "min": 15,
+      "max": 90,
+      "step": 1
+    },
+    {
+      "limit": "cpu-short-term",
+      "min": 30,
+      "max": 95,
+      "step": 1
+    },
+    {
+      "limit": "cpu-peak",
+      "min": 35,
+      "max": 95,
+      "step": 1
+    },
+    {
+      "limit": "cpu-temp-limit",
+      "min": 85,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "limit": "gpu-ctgp",
+      "min": 0,
+      "max": 10,
+      "step": 5
+    },
+    {
+      "limit": "gpu-dynamic-boost",
+      "min": 0,
+      "max": 15,
+      "step": 5
+    },
+    {
+      "limit": "gpu-temp-limit",
+      "min": 76,
+      "max": 87,
+      "step": 1
+    }
+  ],
+  "gpu_modes": [
+    "hybrid",
+    "auto",
+    "igpu-only",
+    "dgpu"
+  ],
+  "gpu_auto_lock": true,
+  "gpu_overclock": {
+    "core_max_mhz": 150,
+    "core_preset_mhz": 100,
+    "memory_max_mhz": 300,
+    "memory_preset_mhz": 200
+  },
+  "power_source_modes": true,
+  "battery_mode_restore": true,
+  "unavailable": [
+    {
+      "feature": "gpu-mode",
+      "value": "igpu-only",
+      "reason": "not applied at this start-up: the display started on the NVIDIA GPU",
+      "code": "display-on-dgpu"
+    }
+  ]
+}

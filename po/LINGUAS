@@ -1,0 +1,10 @@
+# The languages of the app, one for each po/*.po that is ready to be shown.
+de
+es
+fr
+it
+pl
+pt_BR
+ro
+ru
+zh_CN

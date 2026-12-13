@@ -1,0 +1,99 @@
+# The form that "Open GitHub" in the app's dialog "Send my model's data" opens
+# (crates/legion-control/src/pages/system/report.rs). The app sends nothing itself.
+name: Model report
+description: What Legion Control reads on your laptop, and what works on it.
+labels: ["model report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A report helps us check what works on your model. It does not turn on new functions, and it does not promise support for a model or a date.
+        This issue is public and shows your GitHub name.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Paste the text from System › Send my model’s data.
+      render: json
+    validations:
+      required: true
+  - type: dropdown
+    id: thermal-modes
+    attributes:
+      label: Thermal modes
+      description: Quiet, Balanced and Performance, chosen in the app.
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+    validations:
+      required: true
+  - type: dropdown
+    id: charging-modes
+    attributes:
+      label: Charging modes
+      description: Normal, Conservation and Rapid charge, chosen in the app.
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+    validations:
+      required: true
+  - type: dropdown
+    id: fn-lock
+    attributes:
+      label: Fn lock
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+    validations:
+      required: true
+  - type: dropdown
+    id: usb-charging
+    attributes:
+      label: Always-on USB
+      description: Charging from the USB port while the laptop sleeps or is off.
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+    validations:
+      required: true
+  - type: dropdown
+    id: keyboard-backlight
+    attributes:
+      label: Keyboard backlight
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+    validations:
+      required: true
+  - type: dropdown
+    id: fn-q
+    attributes:
+      label: Fn+Q
+      description: Does the app show the new mode after Fn+Q?
+      options:
+        - Works
+        - Does not work
+        - Not on my laptop
+        - Not tried
+  - type: textarea
+    id: anything-wrong
+    attributes:
+      label: Anything wrong?
+      description: What did you do, what did you expect, what happened? Please don’t post full logs or ACPI dumps.
+  - type: checkboxes
+    id: nothing-private
+    attributes:
+      label: Privacy
+      options:
+        - label: I read the report and it contains nothing private.
+          required: true

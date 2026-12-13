@@ -1,0 +1,97 @@
+#!/bin/sh
+# postrm of legion-control (Legion Control, unofficial, not affiliated with Lenovo).
+#
+# remove: masks the units (their links stay for a reinstallation; the postinst unmasks them), and
+# systemd and D-Bus forget the removed units and policy. purge: also the units' enabled state and
+# the service's stored settings (/var/lib/legion-controld), as scripts/uninstall.sh removes them,
+# unless an installation from the source code uses them now, and the logs of failed builds of the
+# kernel module.
+set -e
+
+UNITS="legion-control-power-modes.service legion-control-gpu-boot.service legion-control-gpu-auto.service"
+KEYBOARD_RULE=/etc/udev/rules.d/70-legion-control.rules
+# The driver block of a start-up the GPU start-up helper applied iGPU only to (in /run, until the
+# next start).
+IGPU_ONLY_BLOCK=/run/modprobe.d/legion-control-igpu-only.conf
+# The list of files of an installation from the source code (./scripts/install.sh).
+MANIFEST=/var/lib/legion-control/installed-files
+
+case "$1" in
+    remove)
+        # The links of the enabled units stay, so that installing the package again keeps what
+        # was enabled; masked, they point to no missing unit (what dh_installsystemd does).
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            # shellcheck disable=SC2086 # a list of unit names
+            deb-systemd-helper mask $UNITS >/dev/null || true
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+        fi
+        if [ -S /run/dbus/system_bus_socket ]; then
+            busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+                ReloadConfig >/dev/null 2>&1 || true
+        fi
+        # Also on the way to a purge, which dpkg does not tell this step.
+        echo "Legion Control is removed."
+        if [ -d /var/lib/legion-controld ]; then
+            echo "Unless the package is purged (sudo apt purge legion-control), the service's"
+            echo "settings stay in /var/lib/legion-controld."
+        fi
+        if [ -e "$IGPU_ONLY_BLOCK" ]; then
+            echo "This start runs as iGPU only: the NVIDIA GPU stays off until the next start."
+        fi
+        echo "The laptop may keep the last thermal mode, charging mode, Fn lock and GPU mode; the"
+        echo "GPU mode can also be set in BIOS setup (F2 while the laptop starts)."
+        ;;
+    purge)
+        # An installation from the source code made after the package was removed enables the
+        # same units, with links at the same paths, and keeps its settings in the same folder.
+        # install.sh refuses to run until the package is purged; should one be there all the
+        # same, it keeps them.
+        source_links=
+        if [ -e "$MANIFEST" ]; then
+            source_links=$(find /etc/systemd/system -type l -name 'legion-control-*' \
+                -printf '%p %l\n' 2>/dev/null || true)
+        fi
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            # shellcheck disable=SC2086 # a list of unit names
+            deb-systemd-helper purge $UNITS >/dev/null || true
+            # shellcheck disable=SC2086
+            deb-systemd-helper unmask $UNITS >/dev/null || true
+        fi
+        if [ -e "$MANIFEST" ]; then
+            # deb-systemd-helper forgot the package's state and removed every link it knew of,
+            # and the masks the removal made (those are not put back).
+            printf '%s\n' "$source_links" | while read -r link target; do
+                if [ -n "$link" ] && [ "$target" != /dev/null ] && [ ! -L "$link" ]; then
+                    mkdir -p "$(dirname "$link")" && ln -s "$target" "$link" || true
+                fi
+            done
+            if [ -d /run/systemd/system ]; then
+                systemctl --system daemon-reload >/dev/null || true
+            fi
+            echo "Legion Control is also installed from its source code ($MANIFEST):"
+            echo "its units and the service's settings in /var/lib/legion-controld stay."
+            echo "./scripts/uninstall.sh removes them."
+        else
+            if [ -d /var/lib/legion-controld ]; then
+                echo "The service's settings in /var/lib/legion-controld are removed."
+            fi
+            # Custom limits, fan curve, GPU overclock, GPU modes, modes per charger, charging
+            # mode; the state of the service and of the GPU start-up helper in this boot (what
+            # the helper applied to it, in /run/modprobe.d and /run/udev, stays until the next
+            # start).
+            rm -rf /var/lib/legion-controld /run/legion-controld /run/legion-control-gpu-boot
+        fi
+        # The logs of the kernel module's failed builds (the postinst's).
+        rm -rf /var/log/legion-control
+        # A link of the keyboard access that a failed removal left behind (it points nowhere now).
+        if [ -L "$KEYBOARD_RULE" ] &&
+            [ "$(readlink "$KEYBOARD_RULE")" = /usr/share/legion-control/70-legion-control.rules ]; then
+            rm -f "$KEYBOARD_RULE"
+        fi
+        ;;
+    *) ;;
+esac
+
+exit 0

@@ -1,0 +1,34 @@
+/* The tiles of System status and the panels they open. A tile is a .link-card; the open one has the
+ * border of a selected option (.gfx-opt.pressed). */
+
+/* As tall with a badge as without one, so that the values of a row line up. */
+.tile-head { min-height: 20px; }
+
+button.tile { outline-offset: 2px; }
+button.tile.open {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+
+/* Down, and up while the tile is open. */
+.tile-chevron { transform: rotate(90deg); }
+button.tile.moves .tile-chevron { transition: transform 200ms ease-out; }
+button.tile.open .tile-chevron { transform: rotate(-90deg); }
+button.tile:hover .tile-chevron { color: @ink; }
+
+.tile-panel {
+  background-color: @bg_100;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px 24px;
+}
+
+/* All lines have one height, so that the sections of a panel line up. */
+.tile-line {
+  min-height: 28px;
+  border-top: 1px solid @border;
+}
+
+/* The bars of a core's threads, close together. */
+.tile-line .threads lc-meter,
+.tile-line .threads lc-meter > .fill { min-height: 4px; }

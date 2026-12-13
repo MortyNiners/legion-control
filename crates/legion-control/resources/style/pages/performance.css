@@ -1,0 +1,150 @@
+/* Performance & cooling. Everything is scoped under .perf-page so
+ * nothing leaks into other pages; colours only through the token @define-colors. */
+
+/* ---- thermal-mode option cards (.opt) ---- */
+.perf-page button.perf-opt {
+  background-color: @bg_200;
+  background-image: none;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: none;
+  color: @ink;
+  font-weight: 400;
+  min-height: 0;
+  min-width: 0;
+  outline-offset: 2px;
+  filter: none;
+}
+.perf-page button.perf-opt:hover { background-color: @bg_300; }
+.perf-page button.perf-opt:checked,
+.perf-page button.perf-opt:checked:hover {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+.perf-page button.perf-opt:checked { background-color: @bg_200; }
+.perf-page button.perf-opt:checked:hover { background-color: @bg_300; }
+.perf-page button.perf-opt:disabled {
+  background-color: @bg_200;
+  color: @ink;
+  filter: none;
+  opacity: 1;
+}
+.perf-page button.perf-opt:disabled .perf-opt-title { color: @ink_faint; }
+.perf-page button.perf-opt:disabled lc-icon:not(.reason-icon),
+.perf-page button.perf-opt:disabled .dot { color: @ink_faint; }
+/* A disabled card can still be the current mode (read-only while the service is down). */
+.perf-page button.perf-opt:checked:disabled {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+.perf-page button.perf-opt:checked:disabled .perf-opt-title { color: @ink; }
+.perf-page button.perf-opt:checked:disabled lc-icon.m-quiet,
+.perf-page button.perf-opt:checked:disabled .dot.m-quiet { color: @info; }
+.perf-page button.perf-opt:checked:disabled lc-icon.m-bal,
+.perf-page button.perf-opt:checked:disabled .dot.m-bal { color: @ink; }
+.perf-page button.perf-opt:checked:disabled lc-icon.m-perf,
+.perf-page button.perf-opt:checked:disabled .dot.m-perf { color: @accent_text; }
+
+/* ---- banners ---- */
+.perf-page .banner.perf-lock {
+  background-color: @bg_200;
+  border: 1px solid @border;
+  color: @ink;
+}
+
+/* ---- Custom-mode slider cards ---- */
+/* A disabled group of controls. */
+.perf-page .perf-locked { opacity: 0.5; }
+
+.perf-page button.perf-help {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: @ink_muted;
+}
+.perf-page button.perf-help:hover { background-color: @bg_300; color: @ink; }
+
+.perf-page entry.perf-numin,
+.perf-page entry.perf-numin:disabled {
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid @border_strong;
+  background-color: @bg_300;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  color: @ink;
+  font-size: 13px;
+  font-feature-settings: "tnum";
+  filter: none;
+  opacity: 1;
+}
+.perf-page entry.perf-numin > text { color: @ink; }
+
+/* Range input: 8 px track, accent fill, 16 px accent knob, 20 px tall. */
+.perf-page scale.perf-range,
+.perf-page scale.perf-range:disabled {
+  padding: 0;
+  margin: 0;
+  min-height: 20px;
+  filter: none;
+  opacity: 1;
+}
+.perf-page scale.perf-range > trough {
+  min-height: 8px;
+  margin: 6px 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  outline: none;
+  box-shadow: none;
+  background-color: @ink_muted;
+}
+.perf-page scale.perf-range > trough > highlight {
+  min-height: 8px;
+  border: none;
+  border-radius: 999px;
+  background-color: @accent;
+  background-image: none;
+}
+.perf-page scale.perf-range > trough > slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: -4px 0;
+  border: none;
+  border-radius: 999px;
+  outline: none;
+  box-shadow: none;
+  background-color: @accent;
+  background-image: none;
+}
+
+/* ---- primary button (.btn-p) ---- */
+.perf-page button.btn.btn-p {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  border-radius: 999px;
+}
+.perf-page button.btn.btn-p:hover { background-color: @accent_hover; border-color: @accent_hover; }
+.perf-page button.btn.btn-p:disabled {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  opacity: 0.5;
+}
+
+/* ---- fans ---- */
+.perf-page .card.perf-curve { padding: 20px; }
+.perf-page .perf-warn { color: @warning; }
+/* "Coming in a later version" next to a caption: as tall as the caption line, so the badge
+ * does not make the row taller. */
+.perf-page .badge.perf-inline-badge { margin-top: -2px; margin-bottom: -2px; }

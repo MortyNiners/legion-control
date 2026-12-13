@@ -1,0 +1,74 @@
+Legion Control for Debian and Ubuntu
+====================================
+
+Unofficial, not affiliated with Lenovo. More in the README of the project:
+https://github.com/MortyNiners/legion-control
+
+The kernel module and Secure Boot
+---------------------------------
+
+On the tested laptop (machine type 82RG) the package builds the kernel module
+legion_control_wmi with DKMS, for every kernel with headers, and again for each
+new kernel. Other models do not use it, and nothing is built there.
+
+With Secure Boot on, the kernel loads the module only once the key DKMS signs
+it with is enrolled (MOK, Machine Owner Key). On Ubuntu that key is
+/var/lib/shim-signed/mok/MOK.der:
+
+- If there is no key yet, DKMS makes one while it installs and asks you to
+  choose a password (8 to 16 characters). At the next start a blue screen,
+  MOK management, appears before Ubuntu: choose "Enroll MOK", "Continue",
+  "Yes", type that password, then "Reboot".
+- If the key exists but is not enrolled (for example, it was made while Secure
+  Boot was off, or the blue MOK screen was skipped), run
+      sudo update-secureboot-policy --enroll-key
+  choose a password and restart; then the same blue screen.
+- On Debian the key is /var/lib/dkms/mok.pub: sudo mokutil --import
+  /var/lib/dkms/mok.pub, then restart.
+
+Until then the module is not loaded: fan speeds, EC temperatures and the
+firmware settings are unavailable, the rest of the app works. The System page
+of the app says so under "Kernel module", with what to do, and so does the
+installation.
+
+If the module was not built for the running kernel, either that kernel's
+headers are missing (sudo apt install linux-headers-$(uname -r), then restart
+the laptop), or DKMS could not build it: please report it with its log. The
+installation keeps the log of each kernel it failed for in
+/var/log/legion-control/dkms-<kernel>.log; DKMS's log of the last build that
+failed is /var/lib/dkms/legion-control-wmi/<version>/build/make.log. A module
+loaded by hand (sudo modprobe legion_control_wmi) needs the service restarted
+too: sudo systemctl restart legion-controld.
+
+The GPU mode iGPU only
+----------------------
+
+A helper applies it at the start of Linux, before other file systems are
+mounted, and reads the chosen mode from /var/lib/legion-controld. With /var on
+a partition of its own it cannot read it: the laptop starts in Hybrid, and the
+app's Graphics page says why iGPU only was not applied.
+
+Keyboard access for macros
+--------------------------
+
+Macros read the keyboards and type through a virtual keyboard. The udev rule
+that allows this lets every program you run read what you type, so it is off:
+
+    sudo legion-control-keyboard-access enable     then log out and back in
+    sudo legion-control-keyboard-access disable    then restart
+
+Removing the package removes it too.
+
+Removing the package
+--------------------
+
+"sudo apt remove legion-control" removes the app, the service, the kernel
+module and the keyboard access of macros. The service's settings stay in
+/var/lib/legion-controld until "sudo apt purge legion-control". The laptop may
+keep the last thermal mode, charging mode, Fn lock and GPU mode: set them back
+in the app before you remove it. The GPU mode can also be set in BIOS setup
+(F2 while the laptop starts). A start that runs as iGPU only stays so until
+the next start.
+
+The package does not install next to an installation made with
+./scripts/install.sh: remove that one with ./scripts/uninstall.sh first.

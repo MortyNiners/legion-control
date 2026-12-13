@@ -1,0 +1,38 @@
+[package]
+name = "legion-control"
+description = "Legion Control desktop application (GTK4 / libadwaita)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+legion-control-core.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zbus.workspace = true
+gtk.workspace = true
+adw.workspace = true
+# Already pulled in by glib; used for the D-Bus worker <-> GTK main loop channels.
+futures-channel = "0.3"
+futures-util = "0.3"
+# StatusNotifierItem tray icon (pure Rust, Unlicense). Blocking API on its own thread, async-io
+# runtime instead of the default tokio.
+ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
+# Macro and game files (macros.json, games.json).
+serde.workspace = true
+# evdev / uinput ioctls of the macro engine, signals and /proc of the game tools.
+libc = "0.2"
+
+[build-dependencies]
+legion-control-l10n.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The fake laptops of the core's tests/models/.
+legion-control-core = { workspace = true, features = ["fake-laptops"] }
+legion-control-l10n.workspace = true

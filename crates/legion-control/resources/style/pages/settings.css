@@ -1,0 +1,9 @@
+/* Settings page (pages/settings). Rows follow those of "More options" on the Battery page:
+ * 14 px vertical padding, hairline between rows, none above the first. */
+.set-list > .set-row,
+.set-list > .set-about-head {
+  border-top: 1px solid @border;
+  padding: 14px 0;
+}
+.set-list > :first-child { border-top: none; }
+.set-error { color: @negative; }

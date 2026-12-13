@@ -1,0 +1,8 @@
+[package]
+name = "legion-control-l10n"
+description = "Translations of Legion Control: the template, the PO files and the catalogs in the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+# Only a build tool: std is all it needs.

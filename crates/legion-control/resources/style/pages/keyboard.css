@@ -1,0 +1,11 @@
+/* Keyboard & lighting. Rows reuse `.qs-row`,
+ * `.unavailable`/`.row-title` and `.reason-icon` from app.css; the tile of the RGB placeholder
+ * (models with RGB or without a profile; hidden on the 82RG) reuses `.empty-tile`. The
+ * "service not running" banner uses `.banner.neg` from app.css, like the Dashboard. */
+
+/* Every row has a top border except the first one. GTK skips
+ * hidden siblings for :first-child, so this holds when rows are hidden on other models. */
+.kb-page .kb-list > .qs-row:first-child { border-top-width: 0; }
+
+/* The RGB placeholder card sits inside a panel, like an inner card. */
+.kb-page .card.kb-state { padding: 16px; }

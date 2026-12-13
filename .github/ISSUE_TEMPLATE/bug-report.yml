@@ -1,0 +1,74 @@
+# A bug in Legion Control. Security problems go privately, see SECURITY.md; what works on a model
+# goes to the model report form (model-report.yml).
+name: Bug report
+description: Something in Legion Control does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Please search the open issues first. A **security problem** goes privately: see SECURITY.md. To tell us what works on your model, use the **Model report** form instead.
+        This issue is public and shows your GitHub name. Please don’t post serial numbers, full logs or ACPI dumps.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings › About, or `legion-control --version`.
+      placeholder: 0.2.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: installed
+    attributes:
+      label: Installed from
+      options:
+        - The Debian package
+        - The source code (scripts/install.sh)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: laptop
+    attributes:
+      label: Laptop
+      description: The model and machine type from System › This laptop, and the BIOS version.
+      placeholder: Legion 5 Pro 16ARH7H, 82RG, BIOS JUCN68WW
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution, kernel and desktop
+      description: System › Software, or `uname -r`.
+      placeholder: Ubuntu 26.04, Linux 7.0, GNOME on Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Performance & cooling
+        2. Choose Quiet
+        3. …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Messages
+      description: |
+        Only the lines that belong to the problem, for example from `journalctl -b -u legion-controld`, or what the app printed when started from a terminal. Remove anything private.
+      render: text
+  - type: checkboxes
+    id: nothing-private
+    attributes:
+      label: Privacy
+      options:
+        - label: I read what I paste here and it contains nothing private.
+          required: true

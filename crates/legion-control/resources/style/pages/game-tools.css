@@ -1,0 +1,145 @@
+/* Game tools page and the Add apps dialog.
+ * Panels, badges and the toggle switch come from app.css. */
+
+/* ---- list rows (.row) and the 32 px initial tile (.ava) ---- */
+.games-page .mg-rows > .mg-row {
+  border-top: 1px solid @border;
+  padding: 10px 0;
+}
+.games-page .mg-rows > .mg-row:first-child { border-top-width: 0; }
+.games-page .mg-ava,
+.mg-add-dialog .mg-ava,
+.mg-dialog .mg-ava {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 10px;
+  background-color: @bg_300;
+  color: @ink_muted;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* "+ 7 more": a caption that expands the list. */
+.games-page button.mg-more {
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: @ink_muted;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+.games-page button.mg-more:hover { color: @ink; }
+
+/* ---- "When a game starts" rows ---- */
+.games-page .mg-actions > .mg-action-row {
+  border-top: 1px solid @border;
+  padding: 14px 0;
+}
+
+/* ---- GPU overclock ---- */
+/* Status dot: neutral while nothing is applied, positive while the offsets are. */
+.games-page .mg-oc-dot { color: @ink_faint; }
+.games-page .mg-oc-dot.applied { color: @positive; }
+.games-page lc-oc-slider:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/* ---- icon button (.btn-i, 32 px) ---- */
+.games-page button.mg-icon-btn {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: none;
+  box-shadow: none;
+  color: @ink_muted;
+}
+.games-page button.mg-icon-btn:hover { background-color: @bg_300; color: @ink; }
+
+/* ---- Add apps dialog ---- */
+.mg-dialog {
+  padding: 24px;
+  color: @ink;
+}
+.mg-dialog entry.mg-search {
+  min-height: 34px;
+  padding: 0 12px 0 36px;
+  border-radius: 10px;
+  border: 1px solid @border_strong;
+  background-color: @bg_300;
+  box-shadow: none;
+  outline: none;
+  color: @ink;
+  font-size: 13px;
+}
+.mg-dialog entry.mg-search:focus-within { outline: 2px solid @accent; outline-offset: -1px; }
+.mg-dialog entry.mg-search > text > placeholder { color: @ink_faint; }
+.mg-dialog button.mg-it {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  box-shadow: none;
+  color: @ink;
+  font-weight: 400;
+  min-height: 0;
+}
+.mg-dialog button.mg-it:hover { background-color: @bg_300; }
+.mg-dialog .mg-cb {
+  min-width: 15px;
+  min-height: 15px;
+  border-radius: 6px;
+  border: 1.5px solid @border_strong;
+  color: @on_accent;
+}
+.mg-dialog .mg-cb > lc-icon { opacity: 0; }
+.mg-dialog button.mg-it.checked .mg-cb {
+  background-color: @accent;
+  border-color: @accent;
+}
+.mg-dialog button.mg-it.checked .mg-cb > lc-icon { opacity: 1; }
+.mg-dialog .mg-dialog-note { padding: 8px 10px; }
+.mg-dialog .mg-dialog-footer {
+  border-top: 1px solid @border;
+  padding-top: 16px;
+}
+.mg-dialog button.btn.mg-primary {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  border-radius: 999px;
+}
+.mg-dialog button.btn.mg-primary:hover {
+  background-color: @accent_hover;
+  border-color: @accent_hover;
+}
+.mg-dialog button.btn.mg-primary:disabled { opacity: 0.45; color: @on_accent; }
+
+/* The real dialog: libadwaita's sheet in the app's colours. */
+dialog.mg-add-dialog floating-sheet > sheet,
+dialog.mg-add-dialog bottom-sheet > sheet {
+  background-color: @bg_100;
+  color: @ink;
+}
+dialog.mg-add-dialog floating-sheet > sheet {
+  border-radius: 16px;
+  outline: 1px solid @border;
+  outline-offset: -1px;
+  box-shadow: 0 12px 32px @overlay;
+}
+dialog.mg-add-dialog floating-sheet > dimming,
+dialog.mg-add-dialog bottom-sheet > dimming { background-color: @overlay; }
+
+/* Screenshot preview of the dialog (demo, LEGION_CONTROL_DEMO_DIALOG=add-apps). */
+.mg-dialog-stage { background-color: @overlay; }
+.mg-dialog.mg-dialog-card {
+  background-color: @bg_100;
+  border: 1px solid @border;
+  border-radius: 16px;
+}

@@ -1,0 +1,40 @@
+.TH LEGION-CONTROL-KEYBOARD-ACCESS 8 2026-12-13 "Legion Control 0.2.0~beta1" "System Administration"
+.SH NAME
+legion-control-keyboard-access \- keyboard access for the macros of Legion Control
+.SH SYNOPSIS
+.B legion-control-keyboard-access
+.BR enable | disable | status
+.SH DESCRIPTION
+Macros of Legion Control read the keyboards and type through a virtual
+keyboard (/dev/uinput).
+A udev rule gives both to the user of the active local session, and so to
+every program that user runs, which can then read what is typed.
+The package therefore ships the rule inactive, and this command turns it on
+and off.
+.TP
+.B enable
+Link
+.I /usr/share/legion-control/70-legion-control.rules
+as
+.I /etc/udev/rules.d/70-legion-control.rules
+and have udev apply it.
+Then log out and back in.
+Needs root.
+.TP
+.B disable
+Remove that link and have udev process the keyboards and /dev/uinput again,
+so that nobody who logs in later gets the access.
+The access already given ends with the next restart.
+Needs root.
+A file of that name that is not the package's link is left alone.
+.TP
+.B status
+Say whether it is set up.
+.PP
+Removing the package also removes the link.
+.SH EXIT STATUS
+0 on success, 1 when it is not run as root or the rule there is not the
+package's, 2 on wrong use.
+.SH SEE ALSO
+.BR legion-control (1),
+.BR udev (7)

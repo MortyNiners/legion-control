@@ -1,0 +1,623 @@
+//! Every hwmon device the kernel registered, read like `sensors` does, on a worker thread.
+//!
+//! A device whose parent is runtime-suspended (a sleeping dGPU, a Wi-Fi card in D3) is not read:
+//! some drivers wake the hardware to answer. Our own `legion_control` device goes through the
+//! EC mutex and caches for at least a second, so reading it once per second (the shortest Sensor
+//! refresh in Settings) is fine. Every reading of `lenovo_wmi_other` (Linux 7.0 and later) is a
+//! firmware call, so each of its files is read at most every [`firmware_fans::EVERY`], through the
+//! cache that the Dashboard's and the Performance page's fan speeds share
+//! ([`firmware_fans::read_shared`]). `yogafan` (Linux 7.1 and later) is left out on a Legion: its
+//! entry for the whole family reads the 8-bit fan values of the 82RG as plain RPM.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use legion_control_core::{
+    ids,
+    read::{self as core_read, GpuKind, PciGpu, Sysfs},
+};
+
+use super::strings as s;
+use crate::{
+    data::firmware_fans::{self, parent_suspended},
+    i18n::verbatim,
+};
+
+const HWMON: &str = "/sys/class/hwmon";
+/// Chips each reading of which is a firmware call.
+const FIRMWARE_CHIPS: [&str; 1] = [firmware_fans::CHIP];
+/// The fan driver of Lenovo laptops whose entry for every Legion does not fit the 82RG.
+const YOGAFAN: &str = "yogafan";
+/// Channel prefixes in display order, with the divisor that turns the raw value into the unit.
+const KINDS: [(Kind, &str, f64); 6] = [
+    (Kind::Temp, "temp", 1000.0),
+    (Kind::Fan, "fan", 1.0),
+    (Kind::Power, "power", 1_000_000.0),
+    (Kind::Volt, "in", 1000.0),
+    (Kind::Current, "curr", 1000.0),
+    (Kind::Freq, "freq", 1_000_000.0),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Temp,
+    Fan,
+    Power,
+    Volt,
+    Current,
+    Freq,
+}
+
+impl Kind {
+    /// Shown in the table; the export has all kinds.
+    pub fn in_table(self) -> bool {
+        matches!(self, Kind::Temp | Kind::Fan)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reading {
+    Value(f64),
+    /// The attribute exists but has nothing to report (e.g. ENODATA from the EC GPU sensor while
+    /// the dGPU sleeps).
+    NoData,
+    /// Not read because the device sleeps.
+    Sleeping,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Channel {
+    pub kind: Kind,
+    pub index: u32,
+    /// The driver's name for it, in English.
+    pub label: Option<String>,
+    pub reading: Reading,
+    pub max: Option<f64>,
+    pub crit: Option<f64>,
+}
+
+impl Channel {
+    pub fn label(&self) -> String {
+        let label = self.label.clone();
+        label.unwrap_or_else(|| s::channel(self.kind, self.index))
+    }
+}
+
+/// What is known about a device besides its driver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    Nothing,
+    IntegratedGpu,
+    DiscreteGpu,
+    /// The memory slot it is in, from 1.
+    Slot(u32),
+    Model(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chip {
+    /// hwmon `name` (the driver's name for the device).
+    pub name: String,
+    /// "hwmon4".
+    pub node: String,
+    pub what: What,
+    pub sleeping: bool,
+    pub channels: Vec<Channel>,
+}
+
+impl Chip {
+    /// In words, e.g. "Processor (AMD)".
+    pub fn description(&self) -> Option<String> {
+        s::chip_description(&self.name, &self.what)
+    }
+
+    pub fn table_channels(&self) -> impl Iterator<Item = &Channel> {
+        self.channels.iter().filter(|c| c.kind.in_table())
+    }
+
+    /// How often it is read, if less often than the other devices: a chip of the firmware.
+    pub fn read_every(&self) -> Option<Duration> {
+        FIRMWARE_CHIPS
+            .contains(&self.name.as_str())
+            .then_some(firmware_fans::EVERY)
+    }
+
+    /// Stable identity for reusing widgets between refreshes.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.node, self.name)
+    }
+}
+
+/// A chip of the kernel's firmware driver shows fan speeds (Linux 7.0 and later, where the firmware
+/// describes its fans).
+pub fn firmware_fans(chips: &[Chip]) -> bool {
+    chips.iter().any(|chip| {
+        FIRMWARE_CHIPS.contains(&chip.name.as_str())
+            && chip.channels.iter().any(|c| c.kind == Kind::Fan)
+    })
+}
+
+/// Reads every hwmon device. Blocks on sysfs; call from a worker thread.
+pub fn read_all() -> Vec<Chip> {
+    let sysfs = Sysfs::from_env();
+    read_all_at(&sysfs, &mut firmware_fans::read_shared)
+}
+
+/// Reads every hwmon device, the files of the [`FIRMWARE_CHIPS`] through `firmware`.
+fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>) -> Vec<Chip> {
+    let Ok(entries) = fs::read_dir(sysfs.path(HWMON)) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    dirs.sort_by_key(|d| hwmon_index(d));
+    let legion = sysfs.legion_family();
+    // Our kernel module's device only where it was tested: elsewhere (bound with force=1) each
+    // reading would be a firmware call on firmware nobody checked.
+    let module = sysfs.module_in_use();
+    let gpus = sysfs.gpus();
+    let mut chips: Vec<Chip> = dirs
+        .iter()
+        .filter_map(|dir| {
+            let name = core_read::read_trimmed(&dir.join("name"))?;
+            if (legion && name == YOGAFAN) || (!module && name == ids::HWMON_NAME) {
+                return None;
+            }
+            read_chip(dir, &gpus, &mut *firmware)
+        })
+        .collect();
+    chips.sort_by_key(|c| priority(&c.name));
+    chips
+}
+
+fn hwmon_index(dir: &Path) -> u32 {
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("hwmon"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(u32::MAX)
+}
+
+fn priority(name: &str) -> u8 {
+    match name {
+        n if n == ids::HWMON_NAME => 0,
+        "k10temp" | "coretemp" => 1,
+        "amdgpu" | "nouveau" => 2,
+        "nvme" | "drivetemp" => 3,
+        "acpitz" => 4,
+        _ => 5,
+    }
+}
+
+/// `firmware` reads the files of a channel of the [`FIRMWARE_CHIPS`].
+fn read_chip(
+    dir: &Path,
+    gpus: &[PciGpu],
+    firmware: &mut impl FnMut(&Path) -> Option<String>,
+) -> Option<Chip> {
+    let name = core_read::read_trimmed(&dir.join("name"))?;
+    let node = dir.file_name()?.to_string_lossy().into_owned();
+    let device = fs::canonicalize(dir).ok();
+    let sleeping = device.as_deref().is_some_and(parent_suspended);
+    let of_firmware = FIRMWARE_CHIPS.contains(&name.as_str());
+    let mut read = |path: &Path| {
+        if of_firmware {
+            firmware(path)
+        } else {
+            core_read::read_trimmed(path)
+        }
+    };
+    let mut channels = Vec::new();
+    for (kind, prefix, divisor) in KINDS {
+        for index in channel_indices(dir, prefix) {
+            let attr = |suffix: &str| dir.join(format!("{prefix}{index}_{suffix}"));
+            let value = |read: Option<String>| {
+                read.and_then(|v| v.parse::<f64>().ok())
+                    .map(|v| v / divisor)
+            };
+            let reading = if sleeping {
+                Reading::Sleeping
+            } else {
+                value(read(&attr("input"))).map_or(Reading::NoData, Reading::Value)
+            };
+            // Thresholds far above any real reading are "not set" (nvme reports 65261 °C).
+            let sane = |v: Option<f64>| v.filter(|&x| kind != Kind::Temp || (x > 0.0 && x < 200.0));
+            channels.push(Channel {
+                kind,
+                index,
+                // "Fan 1" (our own module) says no more than its number.
+                label: read(&attr("label"))
+                    .filter(|l| !l.is_empty() && *l != format!(verbatim!("Fan {}"), index)),
+                reading,
+                max: if sleeping {
+                    None
+                } else {
+                    sane(value(read(&attr("max"))))
+                },
+                crit: if sleeping {
+                    None
+                } else {
+                    sane(value(read(&attr("crit"))))
+                },
+            });
+        }
+    }
+    Some(Chip {
+        what: what(&name, dir, gpus).unwrap_or(What::Nothing),
+        name,
+        node,
+        sleeping,
+        channels,
+    })
+}
+
+fn channel_indices(dir: &Path, prefix: &str) -> Vec<u32> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut indices: Vec<u32> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            name.strip_prefix(prefix)?
+                .strip_suffix("_input")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
+/// The NVMe model, which GPU it is (core decides for the whole app: NVIDIA discrete, Intel
+/// integrated, the boot display only between two AMD GPUs), the memory slot.
+fn what(name: &str, dir: &Path, gpus: &[PciGpu]) -> Option<What> {
+    let device = dir.join("device");
+    Some(match name {
+        "nvme" => {
+            let model = core_read::read_trimmed(&device.join("model"));
+            What::Model(model.filter(|m| !m.is_empty())?)
+        }
+        "amdgpu" | "i915" | "xe" | "nouveau" => {
+            let pci = fs::canonicalize(&device).ok()?;
+            let gpu = gpus
+                .iter()
+                .find(|gpu| fs::canonicalize(&gpu.dir).is_ok_and(|dir| dir == pci))?;
+            match gpu.kind {
+                GpuKind::Integrated => What::IntegratedGpu,
+                GpuKind::Discrete => What::DiscreteGpu,
+            }
+        }
+        "spd5118" | "jc42" => {
+            // i2c client "1-0050": SPD addresses 0x50.. are the slots in order.
+            let client = fs::canonicalize(&device).ok()?;
+            let addr = client.file_name()?.to_str()?.rsplit('-').next()?.to_owned();
+            What::Slot(u32::from_str_radix(&addr, 16).ok()?.checked_sub(0x50)? + 1)
+        }
+        _ => return None,
+    })
+}
+
+/// The plain-text export: a header, then one block per device with every channel. Always in English.
+pub fn export_text(header: &[String], chips: &[Chip]) -> String {
+    let mut out = String::new();
+    for line in header {
+        out.push_str(line);
+        out.push('\n');
+    }
+    for chip in chips {
+        out.push('\n');
+        out.push_str(&format!("{} ({})", chip.name, chip.node));
+        if let Some(d) = chip.description() {
+            out.push_str(&format!(" · {d}"));
+        }
+        out.push('\n');
+        if chip.channels.is_empty() {
+            out.push_str(&format!("  {}\n", s::NO_READINGS));
+        }
+        let labels: Vec<String> = chip.channels.iter().map(Channel::label).collect();
+        let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        for (c, label) in chip.channels.iter().zip(&labels) {
+            let value = match &c.reading {
+                Reading::Value(v) => s::value(c.kind, *v),
+                Reading::NoData => s::NO_DATA.to_owned(),
+                Reading::Sleeping => s::NOT_READ.to_owned(),
+            };
+            let mut limits = Vec::new();
+            if let Some(m) = c.max {
+                limits.push(format!(verbatim!("max {}"), s::value(c.kind, m)));
+            }
+            if let Some(m) = c.crit {
+                limits.push(format!(verbatim!("crit {}"), s::value(c.kind, m)));
+            }
+            let pad = width.saturating_sub(label.chars().count());
+            out.push_str(&format!("  {label}{}  {value}", " ".repeat(pad)));
+            if !limits.is_empty() {
+                out.push_str(&format!("  ({})", limits.join(", ")));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_text() {
+        let chips = vec![Chip {
+            name: "legion_control".into(),
+            node: "hwmon10".into(),
+            what: What::Nothing,
+            sleeping: false,
+            channels: vec![
+                Channel {
+                    kind: Kind::Temp,
+                    index: 1,
+                    label: Some("EC CPU".into()),
+                    reading: Reading::Value(44.0),
+                    max: None,
+                    crit: None,
+                },
+                Channel {
+                    kind: Kind::Temp,
+                    index: 2,
+                    label: Some("EC GPU".into()),
+                    reading: Reading::NoData,
+                    max: None,
+                    crit: None,
+                },
+                Channel {
+                    kind: Kind::Fan,
+                    index: 1,
+                    label: None,
+                    reading: Reading::Value(2000.0),
+                    max: None,
+                    crit: Some(4800.0),
+                },
+            ],
+        }];
+        let text = export_text(&["head".into()], &chips);
+        assert!(text.starts_with("head\n\nlegion_control (hwmon10) · Embedded controller"));
+        assert!(text.contains("  EC CPU  44.0 °C\n"));
+        assert!(text.contains("  EC GPU  no data\n"));
+        assert!(text.contains("  Fan 1   2 000 RPM  (crit 4 800 RPM)\n"));
+    }
+
+    #[test]
+    fn orders_devices() {
+        assert!(priority("legion_control") < priority("k10temp"));
+        assert!(priority("k10temp") < priority("nvme"));
+        assert_eq!(hwmon_index(Path::new("/sys/class/hwmon/hwmon10")), 10);
+    }
+
+    use std::{cell::RefCell, time::Instant};
+
+    use legion_control_core::fake::FakeLaptop;
+
+    use crate::data::firmware_fans::Throttle;
+
+    fn chip<'a>(chips: &'a [Chip], name: &str) -> Option<&'a Chip> {
+        chips.iter().find(|c| c.name == name)
+    }
+
+    /// Every device, each file read now.
+    fn read_now(sysfs: &Sysfs) -> Vec<Chip> {
+        read_all_at(sysfs, &mut core_read::read_trimmed)
+    }
+
+    /// A hwmon device of the tree; `device` links to a PCI device of the tree.
+    fn hwmon(laptop: &FakeLaptop, node: &str, name: &str, device: Option<&str>) -> String {
+        let dir = format!("{HWMON}/{node}");
+        laptop.put(&format!("{dir}/name"), name);
+        laptop.put(&format!("{dir}/temp1_input"), "50000");
+        if let Some(device) = device {
+            let target = laptop
+                .sysfs()
+                .path(&format!("/sys/bus/pci/devices/{device}"));
+            std::os::unix::fs::symlink(target, laptop.sysfs().path(&format!("{dir}/device")))
+                .unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn yogafan_is_left_out_on_a_legion() {
+        let laptop = FakeLaptop::new("82rg");
+        let dir = hwmon(&laptop, "hwmon20", "yogafan", None);
+        laptop.put(&format!("{dir}/fan1_input"), "42");
+        let family = legion_control_core::paths::DMI_PRODUCT_FAMILY;
+        let read = || read_now(laptop.sysfs());
+        laptop.put(family, "Legion 5 Pro 16ARH7H");
+        assert!(chip(&read(), "yogafan").is_none());
+        assert!(chip(&read(), "legion_control").is_some());
+        // Other Lenovo laptops: their own entries.
+        laptop.put(family, "IdeaPad Slim 5 14IMH9");
+        assert!(chip(&read(), "yogafan").is_some());
+    }
+
+    /// Our kernel module bound with force=1 on a model it was not tested on: its sensors are not
+    /// read (each reading is a firmware call); on the 82RG they are.
+    #[test]
+    fn our_module_is_read_only_where_it_was_tested() {
+        for (name, read) in [("82rg-rtx3060", true), ("82wm-linux-7.3", false)] {
+            let laptop = FakeLaptop::new(name);
+            laptop.bind_our_module();
+            let chips = read_now(laptop.sysfs());
+            assert_eq!(chip(&chips, ids::HWMON_NAME).is_some(), read, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_chip_of_the_firmware_is_read_every_five_seconds() {
+        let laptop = FakeLaptop::new("82wm-linux-7.3");
+        let dir = hwmon(&laptop, "hwmon9", "lenovo_wmi_other", None);
+        let fan = format!("{dir}/fan1_input");
+        laptop.put(&fan, "2000");
+        let mut throttle = Throttle::default();
+        let start = Instant::now();
+        let read_at = |throttle: &mut Throttle, at: Duration| {
+            let mut read = |path: &Path| throttle.read(path, start + at, core_read::read_trimmed);
+            read_all_at(laptop.sysfs(), &mut read)
+        };
+        let rpm = |throttle: &mut Throttle, at: Duration| {
+            let chips = read_at(throttle, at);
+            let fan = chip(&chips, "lenovo_wmi_other")
+                .unwrap()
+                .channels
+                .iter()
+                .find(|c| c.kind == Kind::Fan)
+                .cloned();
+            fan.unwrap().reading
+        };
+        assert_eq!(rpm(&mut throttle, Duration::ZERO), Reading::Value(2000.0));
+        laptop.put(&fan, "3000");
+        assert_eq!(
+            rpm(&mut throttle, Duration::from_secs(4)),
+            Reading::Value(2000.0)
+        );
+        assert_eq!(
+            rpm(&mut throttle, firmware_fans::EVERY),
+            Reading::Value(3000.0)
+        );
+        // Every other chip at every reading.
+        let k10temp = format!("{HWMON}/hwmon3/temp1_input");
+        laptop.put(&k10temp, "61000");
+        let chips = read_at(&mut throttle, firmware_fans::EVERY);
+        let temp = &chip(&chips, "k10temp").unwrap().channels[0].reading;
+        assert_eq!(*temp, Reading::Value(61.0));
+    }
+
+    /// Linux 7.0's `lenovo-wmi-other` (where the firmware describes its fans): no labels, the
+    /// limits from the driver's table, `fanN_input` a firmware call.
+    #[test]
+    fn fans_of_the_mainline_driver() {
+        let laptop = FakeLaptop::new("82wm-linux-7.3");
+        let dir = hwmon(&laptop, "hwmon9", "lenovo_wmi_other", None);
+        laptop.remove(&format!("{dir}/temp1_input"));
+        for (fan, rpm) in [(1, "2200"), (2, "2400")] {
+            laptop.put(&format!("{dir}/fan{fan}_input"), rpm);
+            laptop.put(&format!("{dir}/fan{fan}_max"), "5000");
+            laptop.put(&format!("{dir}/fan{fan}_min"), "0");
+            laptop.put(&format!("{dir}/fan{fan}_div"), "100");
+            laptop.put(&format!("{dir}/fan{fan}_target"), "0");
+        }
+        let chips = read_now(laptop.sysfs());
+        let fans = chip(&chips, "lenovo_wmi_other").unwrap();
+        assert_eq!(fans.description().as_deref(), Some("Fans (firmware)"));
+        assert_eq!(fans.read_every(), Some(firmware_fans::EVERY));
+        let shown: Vec<_> = fans
+            .table_channels()
+            .map(|c| (c.label(), c.reading.clone(), c.max))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Fan 1".to_owned(), Reading::Value(2200.0), Some(5000.0)),
+                ("Fan 2".to_owned(), Reading::Value(2400.0), Some(5000.0)),
+            ]
+        );
+        assert_eq!(
+            crate::strings::firmware_read_every(firmware_fans::EVERY),
+            "Updates every 5 seconds: each reading asks the firmware"
+        );
+        // Every other chip at the page's own pace.
+        assert_eq!(chip(&chips, "k10temp").unwrap().read_every(), None);
+    }
+
+    /// This page and the fans of the Dashboard and the Performance page go through one cache: each
+    /// file of the firmware's chip is read once, and never one that sets the fans.
+    #[test]
+    fn one_cache_for_every_reader() {
+        let laptop = FakeLaptop::new("83f5-linux-7.2");
+        let dir = laptop.sysfs().path("/sys/class/hwmon/hwmon7");
+        let throttle = RefCell::new(Throttle::default());
+        let read = RefCell::new(Vec::new());
+        let now = Instant::now();
+        let shared = |path: &Path| {
+            throttle.borrow_mut().read(path, now, |path| {
+                read.borrow_mut().push(path.to_owned());
+                core_read::read_trimmed(path)
+            })
+        };
+        let chips = read_all_at(laptop.sysfs(), &mut &shared);
+        let shown = chip(&chips, firmware_fans::CHIP).unwrap().table_channels();
+        assert_eq!(shown.count(), 2);
+        let by_this_page = read.borrow().len();
+        let fans = firmware_fans::read_fans(&dir, &shared);
+        assert_eq!(fans[1].rpm, Some(2600));
+        assert_eq!(read.borrow().len(), by_this_page, "nothing new to read");
+        let mut files: Vec<String> = read
+            .borrow()
+            .iter()
+            .map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        let all = files.len();
+        files.dedup();
+        assert_eq!(files.len(), all, "each file once: {files:?}");
+        assert!(files.contains(&"fan2_max".to_owned()), "{files:?}");
+        for file in &files {
+            let sets = ["_target", "_div", "_min"]
+                .iter()
+                .any(|s| file.ends_with(s));
+            assert!(!sets, "{file}");
+        }
+    }
+
+    #[test]
+    fn which_gpu_a_chip_belongs_to() {
+        let what = |model: &str, chips: &[(&str, &str, &str)]| {
+            let laptop = FakeLaptop::new(model);
+            for (node, name, device) in chips {
+                hwmon(&laptop, node, name, Some(device));
+            }
+            let read = read_now(laptop.sysfs());
+            chips
+                .iter()
+                .map(|(_, name, _)| {
+                    let found = chip(&read, name).unwrap();
+                    (found.what.clone(), found.description())
+                })
+                .collect::<Vec<_>>()
+        };
+        // The AMD processor's GPU next to the NVIDIA one, whatever the boot display.
+        assert_eq!(
+            what(
+                "82rg",
+                &[
+                    ("hwmon9", "amdgpu", "0000:34:00.0"),
+                    ("hwmon12", "nouveau", "0000:01:00.0")
+                ]
+            ),
+            [
+                (
+                    What::IntegratedGpu,
+                    Some("Integrated graphics (AMD)".to_owned())
+                ),
+                (What::DiscreteGpu, Some("NVIDIA graphics".to_owned())),
+            ]
+        );
+        // Intel is the processor's.
+        assert_eq!(
+            what("83f5", &[("hwmon7", "i915", "0000:00:02.0")]),
+            [(
+                What::IntegratedGpu,
+                Some("Integrated graphics (Intel)".to_owned())
+            )]
+        );
+        // An AMD processor alone.
+        assert_eq!(
+            what("no-dgpu", &[("hwmon5", "amdgpu", "0000:c2:00.0")]),
+            [(
+                What::IntegratedGpu,
+                Some("Integrated graphics (AMD)".to_owned())
+            )]
+        );
+    }
+}

@@ -1,0 +1,62 @@
+#!/bin/sh
+# preinst of legion-control (Legion Control, unofficial, not affiliated with Lenovo).
+#
+# Refuses to install over an installation from the source code (./scripts/install.sh, which lists
+# its files in /var/lib/legion-control/installed-files): dpkg would replace its files without a
+# word, two copies would share the service, its units and the kernel module's DKMS entry, and
+# ./scripts/uninstall.sh would later remove the package's files. scripts/install.sh refuses to run
+# while this package is installed.
+set -e
+
+MANIFEST=/var/lib/legion-control/installed-files
+
+case "$1" in
+    install | upgrade)
+        found=
+        if [ -e "$MANIFEST" ]; then
+            found=$MANIFEST
+        elif [ -e /usr/local/bin/legion-control ]; then
+            found=/usr/local/bin/legion-control
+        elif [ "$1" = install ] && [ -e /usr/libexec/legion-controld ]; then
+            # Before the first installation of the package, this file is install.sh's.
+            found=/usr/libexec/legion-controld
+        fi
+        if [ -n "$found" ]; then
+            {
+                echo
+                if [ "$1" = upgrade ]; then
+                    echo "Legion Control is also installed from its source code (./scripts/install.sh)"
+                else
+                    echo "Legion Control is already installed from its source code (./scripts/install.sh)"
+                fi
+                echo "(found $found)."
+                echo "The package does not install next to it: there would be two copies."
+                echo
+                if [ "$1" = upgrade ]; then
+                    # uninstall.sh refuses while the package is installed, or removed but not
+                    # purged; the purge keeps what the installation from the source code uses.
+                    echo "Remove both, then install this package again:"
+                    echo "  sudo apt purge legion-control"
+                    echo "  ./scripts/uninstall.sh    (in the folder of Legion Control's source code)"
+                else
+                    echo "Remove that installation first, in the folder of Legion Control's source code:"
+                    echo "  ./scripts/uninstall.sh"
+                    echo "then install this package again."
+                fi
+                echo "uninstall.sh also removes the service's stored settings; the app's own settings"
+                echo "in your home folder stay."
+                if [ "$found" != "$MANIFEST" ]; then
+                    # uninstall.sh removes the files that list names.
+                    echo "There is no list of its files ($MANIFEST)."
+                    echo "If uninstall.sh leaves $found, delete it:"
+                    echo "  sudo rm $found"
+                fi
+                echo
+            } >&2
+            exit 1
+        fi
+        ;;
+    *) ;;
+esac
+
+exit 0

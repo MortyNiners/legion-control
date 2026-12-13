@@ -1,0 +1,36 @@
+# Legion Go S 8APU1 on Linux 6.19, with the mainline drivers only: a Legion with an AMD APU and
+# no discrete GPU.
+# Real:
+# - the name, and that the GameZone driver offers no Extreme on it although the firmware's
+#   version says so (a quirk of the driver), https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.19
+# Made up: the machine type, and every other file and value.
+
+/proc/sys/kernel/osrelease = 6.19.3
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = ZZ01
+/sys/class/dmi/id/product_version = Legion Go S 8APU1
+/sys/class/dmi/id/bios_version = QCCN20WW
+
+/sys/firmware/acpi/platform_profile = balanced
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 0
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 41
+/sys/class/power_supply/BAT0/status = Discharging
+/sys/class/power_supply/BAT0/energy_now = 22000000
+/sys/class/power_supply/BAT0/power_now = 11000000
+
+/sys/bus/pci/devices/0000:c2:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:c2:00.0/vendor = 0x1002
+/sys/bus/pci/devices/0000:c2:00.0/device = 0x1681
+/sys/bus/pci/devices/0000:c2:00.0/boot_vga = 1
+/sys/bus/pci/devices/0000:c2:00.0/power/runtime_status = active
+
+/sys/class/hwmon/hwmon2/name = k10temp
+/sys/class/hwmon/hwmon2/temp1_input = 46000

@@ -1,0 +1,153 @@
+/* Macros page. Panels, cards, badges, banners and `.seg` come from
+ * app.css; this sheet adds the numpad keys (`.np`), the recording card, the action table, the
+ * stepper (`.step`) and the primary pill (`.btn-p`). */
+
+/* ---- numpad keys (.np) ---- */
+.macros-page button.mg-np {
+  min-height: 54px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid @border;
+  background-color: @bg_300;
+  background-image: none;
+  box-shadow: none;
+  color: @ink;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.macros-page button.mg-np:hover { background-color: @bg_400; }
+.macros-page button.mg-np.selected {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+.macros-page .mg-np-count {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+}
+
+/* ---- delete (quiet, negative text) ---- */
+.macros-page button.btn.mg-delete {
+  color: @negative;
+  border-color: @border;
+}
+.macros-page button.btn.mg-delete:disabled { color: @ink_faint; }
+
+/* ---- recording card ---- */
+.macros-page .card.mg-rec-card { padding: 20px; }
+/* .btn-lg: 44 px tall, 20 px side padding, 14 px text. */
+.macros-page button.btn.mg-lg {
+  min-height: 42px;
+  padding: 0 20px;
+  font-size: 14px;
+}
+/* .btn-p: accent pill. */
+.macros-page button.btn.mg-primary {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  border-radius: 999px;
+}
+.macros-page button.btn.mg-primary:hover {
+  background-color: @accent_hover;
+  border-color: @accent_hover;
+}
+.macros-page button.btn.mg-primary:disabled { opacity: 0.45; color: @on_accent; }
+.macros-page .mg-start-dot {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 999px;
+  background-color: @on_accent;
+}
+.macros-page .mg-stop-square {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 2px;
+  background-color: @ink;
+}
+@keyframes mg-blink {
+  0% { opacity: 1; }
+  50% { opacity: 0.25; }
+  100% { opacity: 0.25; }
+}
+.macros-page .mg-rec-dot {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 999px;
+  background-color: @accent;
+  animation: mg-blink 1.2s steps(2) infinite;
+}
+
+/* ---- action table ---- */
+.macros-page scrolledwindow.mg-table {
+  border: 1px solid @border;
+  border-radius: 10px;
+}
+.macros-page .mg-th {
+  border-bottom: 1px solid @border;
+  min-height: 32px;
+}
+.macros-page .mg-th > label {
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.macros-page .mg-tr {
+  border-bottom: 1px solid @border;
+  padding: 6px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.macros-page .mg-col-n { min-width: 32px; padding: 0 12px; }
+.macros-page .mg-col-action { padding: 0 12px; }
+.macros-page .mg-col-ms { min-width: 74px; padding: 0 12px; }
+.macros-page .mg-col-x { min-width: 40px; padding: 0 12px; }
+.macros-page .mg-empty-row { padding: 16px 12px; }
+/* Narrow: the table keeps its remove buttons in sight. */
+.lc-root.narrow .macros-page .mg-th > label { padding: 8px 6px; }
+.lc-root.narrow .macros-page .mg-col-n { min-width: 20px; padding: 0 6px; }
+.lc-root.narrow .macros-page .mg-col-action { padding: 0 6px; }
+.lc-root.narrow .macros-page .mg-col-ms { min-width: 0; padding: 0 6px; }
+.lc-root.narrow .macros-page .mg-col-x { min-width: 32px; padding: 0 6px 0 0; }
+/* .btn-i inside the table: 32 px, quiet. */
+.macros-page button.mg-icon-btn {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: none;
+  box-shadow: none;
+  color: @ink_muted;
+}
+.macros-page button.mg-icon-btn:hover { background-color: @bg_300; color: @ink; }
+.macros-page button.mg-icon-btn:disabled { color: @ink_faint; }
+
+/* ---- repeat stepper (.step) ---- */
+.macros-page button.mg-step {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid @border_strong;
+  background: none;
+  box-shadow: none;
+  color: @ink;
+  font-size: 14px;
+}
+.macros-page button.mg-step:hover { background-color: @bg_300; }
+.macros-page button.mg-step:disabled { color: @ink_faint; border-color: @border; }
+.macros-page .mg-repeat {
+  font-size: 16px;
+  min-width: 48px;
+}
+
+.macros-page button.mg-np:focus-visible,
+.macros-page button.mg-step:focus-visible,
+.macros-page button.mg-icon-btn:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
+}

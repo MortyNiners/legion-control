@@ -1,0 +1,6 @@
+# The reference laptop with a BIOS version the project has not tested.
+# Real: everything of the reference laptop (docs/ARCHITECTURE.md).
+# Made up: the BIOS version.
+
+include 82rg
+/sys/class/dmi/id/bios_version = JUCN99WW

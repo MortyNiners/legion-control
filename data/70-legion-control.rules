@@ -1,0 +1,23 @@
+# udev rules of Legion Control (unofficial, not affiliated with Lenovo).
+# Install to: /usr/lib/udev/rules.d/70-legion-control.rules (before 73-seat-late.rules, which
+# turns the uaccess tag into an ACL for the user of the active local session).
+#
+# Not installed by default: with it, every program of that user can read the keyboards, not only
+# Legion Control. ./scripts/install.sh --macros installs it, --no-macros removes it, and
+# ./scripts/uninstall.sh removes it with the rest; both have udev process the devices again so that
+# logind gives the access to nobody later (scripts/keyboard-access.sh). The ACLs given so far stay
+# on the device nodes until the next restart.
+# The Debian package ships it inactive, as /usr/share/legion-control/70-legion-control.rules:
+# `sudo legion-control-keyboard-access enable` links it as /etc/udev/rules.d/70-legion-control.rules,
+# `disable` removes that link the same way, and so does removing the package.
+#
+# Used by: the user-session macro engine (crates/legion-control/src/macros, docs/DESIGN.md 6).
+# /dev/uinput lets the logged-in user's app create the virtual keyboards that forward keys and
+# play macros.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# Keyboards (ID_INPUT_KEYBOARD from 60-input-id.rules): the engine reads them and grabs the ones
+# with a numpad, only while macros are active or a recording runs. Keyboards only: mice,
+# touchpads, joysticks and other input devices keep their default permissions. Like uinput, the
+# ACL goes to the user of the active local session only, and is dropped when the seat changes.
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"

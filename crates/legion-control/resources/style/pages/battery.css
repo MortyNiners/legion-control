@@ -1,0 +1,64 @@
+/* Battery & power page. Colours only from the token names. */
+
+/* "87 %": 48/52, semibold, -0.02em, tabular figures. */
+.bat-big {
+  font-family: "Inter", "Cantarell", sans-serif;
+  font-size: 48px;
+  line-height: 52px;
+  font-weight: 600;
+  letter-spacing: -0.96px;
+  font-feature-settings: "tnum";
+}
+
+/* The charge bar is 8 px high (the shared meter is 6 px). */
+lc-meter.bat-bar,
+lc-meter.bat-bar > .fill { min-height: 8px; }
+
+/* ---- charging mode options (.opt) ---- */
+button.bat-opt {
+  background-color: @bg_200;
+  background-image: none;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: none;
+  color: @ink;
+  font-weight: 400;
+  min-height: 0;
+  min-width: 0;
+}
+button.bat-opt:hover { background-color: @bg_300; }
+button.bat-opt:active { background-color: @bg_300; }
+button.bat-opt.checked {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+/* Read-only (service not running): one even dim instead of libadwaita's filter, so the
+ * selected mode and the warning note stay legible. */
+button.bat-opt:disabled { filter: none; opacity: 0.6; }
+
+/* 16 px radio: 1.5 px border around a 13 px box, 8 px dot when checked. */
+.bat-radio {
+  min-width: 13px;
+  min-height: 13px;
+  border-radius: 999px;
+  border: 1.5px solid @border_strong;
+}
+.bat-radio-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+}
+button.bat-opt.checked .bat-radio { border-color: @accent; }
+button.bat-opt.checked .bat-radio-dot { background-color: @accent; }
+
+.bat-note { color: @warning; }
+
+/* ---- more options rows (.row) ---- */
+.bat-row {
+  border-top: 1px solid @border;
+  padding: 14px 0;
+}
+.bat-row.first { border-top-width: 0; }
+.bat-row.unavailable label.t-label { color: @ink_faint; }
+.bat-row.unavailable button.page-link label.t-label { color: inherit; }

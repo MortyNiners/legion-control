@@ -1,0 +1,54 @@
+# Legion Pro 7 16IRX8H (82WQ) on Linux 6.18 with the LenovoLegionLinux module 0.0.20 loaded too.
+# Both handlers list balanced-performance, but for that module it is Custom mode.
+# Real:
+# - the model, and that its firmware reports GameZone version 6, so the driver offers Extreme,
+#   https://github.com/linuxhw/ACPI/tree/master/Notebook/Lenovo/Legion/Legion%20Pro%207%2016IRX8H%2082WQ
+# - the GameZone names on 6.18, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.18
+# - LenovoLegionLinux 0.0.20 registers the handler lenovo-legion with quiet, balanced,
+#   performance and, for its Custom mode, balanced-performance,
+#   https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.0.20/kernel_module/legion-laptop.c
+# - the legacy list holds only the names every handler has, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/acpi/platform_profile.c?h=v6.18
+# Made up: that both modules run together (nobody checked), and every other file and value.
+# A tree is not a kernel: the legacy profile is the same file as GameZone's, the other
+# handler's profile is a file of its own.
+
+/proc/sys/kernel/osrelease = 6.18.2
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 82WQ
+/sys/class/dmi/id/product_version = Legion Pro 7 16IRX8H
+/sys/class/dmi/id/bios_version = LPCN49WW
+
+/sys/firmware/acpi/platform_profile = balanced
+/sys/firmware/acpi/platform_profile_choices = balanced balanced-performance performance
+/sys/class/platform-profile/platform-profile-0/name = lenovo-legion
+/sys/class/platform-profile/platform-profile-0/choices = quiet balanced balanced-performance performance
+/sys/class/platform-profile/platform-profile-0/profile = balanced
+/sys/class/platform-profile/platform-profile-1/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-1/choices = low-power balanced balanced-performance performance custom
+/sys/class/platform-profile/platform-profile-1/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 0
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 64
+/sys/class/power_supply/BAT0/status = Discharging
+/sys/class/power_supply/BAT0/energy_now = 63000000
+/sys/class/power_supply/BAT0/power_now = 21000000
+
+# The module is loaded (its folder under /sys/module).
+/sys/module/legion_laptop/refcnt = 0
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 1
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0xa788
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2757
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended

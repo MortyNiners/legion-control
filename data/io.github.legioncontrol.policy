@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  polkit actions of Legion Control (unofficial, not affiliated with Lenovo).
+  Install to: /usr/share/polkit-1/actions/io.github.legioncontrol.policy
+
+  legion-controld checks this action for every setter, with the caller's bus name as subject.
+  The user at the active local session may change settings without a password; anyone else
+  (inactive or remote sessions) must authenticate as an administrator.
+-->
+<policyconfig>
+  <vendor>Legion Control</vendor>
+  <vendor_url>https://github.com/MortyNiners/legion-control</vendor_url>
+  <icon_name>io.github.legioncontrol.LegionControl</icon_name>
+
+  <action id="io.github.legioncontrol.change-settings">
+    <description>Change laptop hardware settings</description>
+    <description xml:lang="de">Hardware-Einstellungen des Laptops ändern</description>
+    <description xml:lang="es">Cambiar los ajustes de hardware del portátil</description>
+    <description xml:lang="fr">Modifier les paramètres matériels de l’ordinateur portable</description>
+    <description xml:lang="it">Modifica le impostazioni hardware del portatile</description>
+    <description xml:lang="pl">Zmiana ustawień sprzętowych laptopa</description>
+    <description xml:lang="pt_BR">Alterar configurações de hardware do notebook</description>
+    <description xml:lang="ro">Modifică configurările hardware ale laptopului</description>
+    <description xml:lang="ru">Изменение настроек оборудования ноутбука</description>
+    <description xml:lang="zh_CN">更改笔记本电脑硬件设置</description>
+    <message>Authentication is required to change hardware settings such as the thermal mode, power limits, fans, GPU mode, battery charging or keyboard</message>
+    <message xml:lang="de">Zum Ändern von Hardware-Einstellungen wie thermischem Modus, Leistungsgrenzen, Lüftern, GPU-Modus, Akkuladung oder Tastatur ist eine Legitimierung erforderlich</message>
+    <message xml:lang="es">Se necesita autenticación para cambiar ajustes de hardware como el modo térmico, los límites de potencia, los ventiladores, el modo de GPU, la carga de la batería o el teclado</message>
+    <message xml:lang="fr">Authentification requise pour modifier des paramètres matériels comme le mode thermique, les limites de puissance, les ventilateurs, le mode GPU, la charge de la batterie ou le clavier</message>
+    <message xml:lang="it">È richiesta l’autenticazione per modificare impostazioni hardware come la modalità termica, i limiti di potenza, le ventole, la modalità GPU, la ricarica della batteria o la tastiera</message>
+    <message xml:lang="pl">Wymagane jest uwierzytelnienie, aby zmienić ustawienia sprzętowe, takie jak tryb termiczny, limity mocy, wentylatory, tryb GPU, ładowanie akumulatora lub klawiatura</message>
+    <message xml:lang="pt_BR">É necessária autenticação para alterar configurações de hardware como o modo térmico, os limites de potência, as ventoinhas, o modo da GPU, a carga da bateria ou o teclado</message>
+    <message xml:lang="ro">Este necesară autentificarea pentru a modifica configurările hardware, precum modul termic, limitele de putere, ventilatoarele, modul GPU, încărcarea bateriei sau tastatura</message>
+    <message xml:lang="ru">Для изменения настроек оборудования, таких как тепловой режим, лимиты мощности, вентиляторы, режим GPU, зарядка батареи или клавиатура, требуется аутентификация</message>
+    <message xml:lang="zh_CN">需要认证才能更改散热模式、功耗限制、风扇、GPU 模式、电池充电或键盘等硬件设置</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

@@ -1,0 +1,49 @@
+# Legion 7 16IAX10 (83KY) on Linux 6.17, with the mainline drivers only.
+# Real:
+# - the model's name and machine type, https://pcsupport.lenovo.com/us/en/products/83KY
+# - on 6.17 and 6.18 the GameZone driver lists balanced-performance where the firmware has
+#   Extreme; then balanced-performance is Performance and performance is Extreme,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.17
+# Made up: that this model's firmware has Extreme, and every other file and value.
+
+/proc/sys/kernel/osrelease = 6.17.13
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 83KY
+/sys/class/dmi/id/product_version = Legion 7 16IAX10
+/sys/class/dmi/id/bios_version = Q7CN25WW
+
+/sys/firmware/acpi/platform_profile = balanced-performance
+/sys/firmware/acpi/platform_profile_choices = low-power balanced balanced-performance performance custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced balanced-performance performance custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 80
+/sys/class/power_supply/BAT0/status = Charging
+/sys/class/power_supply/BAT0/energy_full = 99000000
+/sys/class/power_supply/BAT0/energy_full_design = 99990000
+/sys/class/power_supply/BAT0/energy_now = 79200000
+/sys/class/power_supply/BAT0/power_now = 45000000
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 1
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0x7d67
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2c18
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+
+/sys/class/hwmon/hwmon5/name = coretemp
+/sys/class/hwmon/hwmon5/temp1_input = 52000

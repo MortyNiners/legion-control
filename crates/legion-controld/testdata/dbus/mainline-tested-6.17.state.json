@@ -1,0 +1,42 @@
+{
+  "thermal_mode": "performance",
+  "extreme_active": false,
+  "battery_mode": "normal",
+  "fn_lock": false,
+  "usb_charging": false,
+  "keyboard_backlight": 1,
+  "win_key_lock": null,
+  "touchpad_lock": null,
+  "ac_online": true,
+  "power_source": "plugged-in",
+  "battery": {
+    "percent": 80,
+    "status": "Charging",
+    "cycle_count": null,
+    "health_percent": 99.0,
+    "power_watts": 45.0
+  },
+  "fans": [],
+  "temps": [],
+  "dgpu": "suspended",
+  "effective_thermal_mode": null,
+  "custom_active": null,
+  "ac_full_power": null,
+  "panel_overdrive": null,
+  "fan_full_speed": null,
+  "fan_curve": null,
+  "custom_limits": [],
+  "thermal_warning": null,
+  "gpu_mode": "hybrid",
+  "gpu_mode_pending": null,
+  "gpu_mode_unconfirmed": false,
+  "gpu_auto": null,
+  "gpu_overclock": null,
+  "gpu_overclock_applied": null,
+  "power_source_modes": {
+    "enabled": false,
+    "plugged_in": "performance",
+    "on_battery": "quiet"
+  },
+  "battery_mode_restore": null
+}

@@ -1,0 +1,92 @@
+#!/bin/bash
+# legion-control-keyboard-access: sets up or removes the keyboard access of Legion Control's
+# macros (unofficial, not affiliated with Lenovo). The Debian package installs it as
+# /usr/sbin/legion-control-keyboard-access.
+#
+#   sudo legion-control-keyboard-access enable    sets it up; then log out and back in
+#   sudo legion-control-keyboard-access disable   removes it; restart to end the access given
+#   legion-control-keyboard-access status         says whether it is set up
+#
+# Macros read the keyboards and type through a virtual keyboard (/dev/uinput). The udev rule that
+# allows this gives both to the user of the active local session, and so to every program that
+# user runs, which can then read what is typed. So the package ships the rule inactive, in
+# /usr/share/legion-control, and this command links it into /etc/udev/rules.d and removes the
+# link again: what ./scripts/install.sh --macros and --no-macros do for an installation from the
+# source code, with the same helper (scripts/keyboard-access.sh). docs/ARCHITECTURE.md, rule 14.
+set -euo pipefail
+
+RULE_SOURCE=/usr/share/legion-control/70-legion-control.rules
+RULE=/etc/udev/rules.d/70-legion-control.rules
+# shellcheck source=../../scripts/keyboard-access.sh
+source /usr/share/legion-control/keyboard-access.sh
+
+usage() {
+  cat <<EOF
+Usage: legion-control-keyboard-access enable | disable | status
+
+Keyboard access for the macros of Legion Control (unofficial, not affiliated with Lenovo).
+
+  enable    Set it up (as root). Then log out and back in. While it is set up, every
+            program you run can read what you type, not only Legion Control.
+  disable   Remove it (as root). The access already given ends with the next restart.
+  status    Say whether it is set up.
+EOF
+}
+
+# The rule is our link (a file of another origin is left alone).
+ours() {
+  [[ -L $RULE && $(readlink "$RULE") == "$RULE_SOURCE" ]]
+}
+
+need_root() {
+  if [[ $EUID -ne 0 ]]; then
+    echo "Run it as root: sudo legion-control-keyboard-access $1" >&2
+    exit 1
+  fi
+}
+
+case ${1:-} in
+  enable)
+    need_root enable
+    if ours; then
+      echo "Keyboard access for macros is already set up."
+    elif [[ -e $RULE || -L $RULE ]]; then
+      echo "$RULE is not Legion Control's: left as it is." >&2
+      exit 1
+    else
+      mkdir -p "$(dirname "$RULE")"
+      ln -s "$RULE_SOURCE" "$RULE"
+      echo "Keyboard access for macros is set up."
+    fi
+    echo "Every program you run can read the keyboards while it is set up."
+    start_keyboard_access
+    echo "Log out and back in to use macros. To remove it: sudo legion-control-keyboard-access disable"
+    ;;
+  disable)
+    need_root disable
+    if ours; then
+      rm -f -- "$RULE"
+      echo "Keyboard access for macros is removed."
+      end_keyboard_access
+    elif [[ -e $RULE || -L $RULE ]]; then
+      echo "$RULE is not Legion Control's: left as it is." >&2
+      exit 1
+    else
+      echo "Keyboard access for macros is not set up."
+    fi
+    ;;
+  status)
+    if ours; then
+      echo "Keyboard access for macros is set up ($RULE)."
+    else
+      echo "Keyboard access for macros is not set up."
+    fi
+    ;;
+  -h | --help | help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

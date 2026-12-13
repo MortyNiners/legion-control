@@ -1,0 +1,193 @@
+# systemd unit of legion-controld, the privileged service of Legion Control
+# (unofficial, not affiliated with Lenovo).
+# Install to: /usr/lib/systemd/system/legion-controld.service
+# Binary:     /usr/libexec/legion-controld
+#
+# Started on demand through D-Bus activation (io.github.legioncontrol.Daemon.service), so there
+# is no [Install] section. While the thermal mode follows the charger, and once a charging mode was
+# chosen in the app, the daemon is needed without any client: legion-control-power-modes.service
+# starts it at boot. No Condition...= here: it would make the activation fail.
+#
+# Trust boundary (read this first)
+# --------------------------------
+# The daemon runs as uid 0, and on the system bus uid 0 is trusted without any capability:
+# systemd's manager falls back to "sender euid == 0" when the bus does not pass capabilities
+# (dbus-daemon does not), so it would accept StartTransientUnit and start a full-capability root
+# process; polkit also authorizes uid 0 for every action of every other service. The sandbox
+# below therefore limits what the daemon can do *directly* (files, devices, kernel, network,
+# other processes), but a compromised daemon that keeps its bus connection can still become
+# full root through D-Bus. The real protection is the small attack surface: a fixed allowlist of
+# attributes (setter::Target), validation before every write, polkit before every setter, and no
+# parsing of anything but short, shape-checked arguments.
+# Possible further hardening: a dedicated unprivileged user, with only the allowlisted
+# attributes made group-writable through udev rules (power_supply, platform/ideapad_acpi, leds,
+# platform-profile, wmi) and polkit's org.freedesktop.policykit.owner annotation so that user
+# may still check authorizations. That would change the D-Bus and polkit policies too.
+#
+# Sandboxing notes and trade-offs
+# -------------------------------
+# * /sys must stay writable for exactly the allowlisted attributes, so ProtectKernelTunables=yes
+#   (read-only /sys) is not used. Instead all of /sys is ReadOnlyPaths= and only those attributes are opened
+#   again with ReadWritePaths= (systemd: nest ReadWritePaths= inside ReadOnlyPaths=). That also
+#   keeps efivarfs, /sys/kernel and the cgroup tree read-only. The /proc half of
+#   ProtectKernelTunables is covered by ProcSubset=pid, which hides /proc/sys,
+#   /proc/sysrq-trigger, /proc/acpi (so /proc/acpi/call too) and every other non-process entry.
+#   Trade-offs:
+#   - systemd resolves the /sys/class and /sys/bus symlinks and bind-mounts the device attribute
+#     itself. If a driver is unbound/re-bound or its module reloaded while the daemon runs, the
+#     mount keeps the dead kernfs node and writes fail with io.github.legioncontrol.Error.Io until
+#     the service is restarted.
+#   - The '-' prefix tolerates attributes that do not exist at start (module not loaded yet); such
+#     an attribute stays read-only until the next start. The daemon detects capabilities once at
+#     start-up too, so it reports that feature as unavailable rather than failing on write.
+#   - The paths are those of the reference laptop (VPC2004:00), and BAT0 or BAT1. Another machine
+#     with other names needs a drop-in that lists its paths.
+#   - The firmware attributes of lenovo-wmi-other are listed for lenovo-wmi-other-0 and -1 (the
+#     daemon uses no other number), each file written out: systemd takes no globs here. The
+#     device is created again when its driver is reloaded; until the service restarts, a write
+#     then fails as above and Custom mode is left for Balanced.
+# * Root with one capability: the sysfs attributes are owned by root with mode 0644 (0200 for the
+#   write-only ones), so the owner bit grants the write and CAP_DAC_OVERRIDE is not needed. Should
+#   a kernel add a capable() check to one of these stores, writes fail closed with an Io error.
+#   CAP_SYS_ADMIN is kept ONLY for GPU overclocking: the NVIDIA driver lets just an administrator
+#   (capable(CAP_SYS_ADMIN) when NVML opens its client) set clock offsets. Its broad uses stay
+#   blocked: mount/namespace/bpf/module system calls are outside @system-service or in
+#   @privileged (both filtered below), RestrictNamespaces=yes, ProtectKernelModules=yes.
+# * Devices (GPU overclocking through NVML): PrivateDevices=yes still gives a private
+#   /dev; only the NVIDIA control and GPU nodes are bound into it and allowed in the device
+#   cgroup (not /dev/nvidia-uvm: that is CUDA's unified memory, which NVML does not use).
+#   The '-' prefix tolerates a missing node (driver not loaded, iGPU-only mode).
+# * State (docs/DESIGN.md 4): StateDirectory= keeps the user's explicit choices
+#   across reboots (/var/lib/legion-controld), among them the GPU mode for the next start-ups that
+#   legion-control-gpu-boot.service reads before udev; RuntimeDirectory= with
+#   RuntimeDirectoryPreserve=yes keeps facts valid until the next boot, such as a pending GPU MUX
+#   change (/run is a tmpfs).
+# * PrivatePIDs=yes (systemd >= 257; older versions ignore it with a warning): without it, uid 0
+#   could signal every other root process even with no capabilities. In its own PID namespace
+#   the daemon sees and can signal only itself. It runs there as PID 1, where the kernel drops a
+#   SIGTERM that has no handler, so the daemon handles SIGTERM itself (finishing a write in
+#   progress first).
+# * UnsetEnvironment=LEGION_CONTROL_SYSFS_ROOT: the variable only matters in --session-bus
+#   development mode and the daemon ignores it on the system bus anyway; this keeps a stray
+#   `systemctl set-environment` from even reaching it.
+# * Environment=LEGION_CONTROL_BOOT_ID=%b: this boot's ID, so that the charging mode chosen in the
+#   app can be set back after a start in which something changed it while the laptop was off
+#   (docs/ARCHITECTURE.md, rule 15). ProcSubset=pid hides /proc/sys/kernel/random/boot_id, so
+#   systemd hands it over (the specifier %b, filled in when the unit is loaded at boot).
+# * PrivateUsers= is not used: in a user namespace root is mapped away and can no longer write
+#   root-owned sysfs files.
+# * PrivateDevices=yes hides /dev and drops CAP_SYS_RAWIO / CAP_MKNOD. With /proc/acpi hidden and
+#   no capabilities there is no path to raw ACPI, EC, I/O port or memory access.
+# * PrivateNetwork=yes: the system bus is a path-based Unix socket, which stays reachable from a
+#   private network namespace; nothing else needs the network. AF_NETLINK is for the kernel's
+#   events (a charger connected or removed), which it sends to every network namespace of the host.
+#   Without it the daemon looks at the charger every 5 s instead, while it has to know.
+
+[Unit]
+Description=Legion Control settings service (unofficial Lenovo Legion laptop control)
+Documentation=https://github.com/MortyNiners/legion-control
+
+[Service]
+Type=dbus
+BusName=io.github.legioncontrol.Daemon
+ExecStart=/usr/libexec/legion-controld
+Restart=on-failure
+RestartSec=2s
+UnsetEnvironment=LEGION_CONTROL_SYSFS_ROOT
+Environment=LEGION_CONTROL_BOOT_ID=%b
+
+# File system
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=no
+ReadOnlyPaths=/sys
+ReadWritePaths=-/sys/firmware/acpi/platform_profile
+# Custom mode: the legacy file above refuses `custom`, so it is written to the GameZone
+# handler's own profile file. Its number depends on registration order (found by name at run
+# time), hence the first few are listed; the daemon writes only the lenovo-wmi-gamezone one.
+ReadWritePaths=-/sys/class/platform-profile/platform-profile-0/profile
+ReadWritePaths=-/sys/class/platform-profile/platform-profile-1/profile
+ReadWritePaths=-/sys/class/platform-profile/platform-profile-2/profile
+ReadWritePaths=-/sys/class/platform-profile/platform-profile-3/profile
+# Custom mode through lenovo-wmi-other (only on a machine type whose owner tested it): the four
+# CPU limits, in Custom mode only. Never another of its settings.
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-1/attributes/ppt_pl1_spl/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-1/attributes/ppt_pl2_sppt/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-1/attributes/ppt_pl3_fppt/current_value
+ReadWritePaths=-/sys/class/firmware-attributes/lenovo-wmi-other-1/attributes/cpu_temp/current_value
+# The battery is BAT0 on most models and BAT1 on some; the daemon writes only the laptop's own
+# (type Battery, not another device's), and only under one of these two names.
+ReadWritePaths=-/sys/class/power_supply/BAT0/charge_types
+ReadWritePaths=-/sys/class/power_supply/BAT1/charge_types
+ReadWritePaths=-/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock
+ReadWritePaths=-/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging
+ReadWritePaths=-/sys/class/leds/platform::kbd_backlight/brightness
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/win_key_lock
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/touchpad_lock
+# Firmware settings of our kernel module, all on its WMI device (kernel/README.md).
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/panel_overdrive
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_fullspeed
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_curve
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/custom_prepare
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl1_spl
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl2_sppt
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl3_fppt
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/cpu_temp
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ctgp
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ppab
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_temp_limit
+ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_mux
+# Not igpu_mode / dgpu_notify: iGPU only is applied at start-up by legion-control-gpu-boot.service
+# (the daemon only stores the choice in its StateDirectory and reads that helper's status in
+# /run/legion-control-gpu-boot), never by the firmware ejecting the GPU while the desktop runs.
+StateDirectory=legion-controld
+StateDirectoryMode=0700
+RuntimeDirectory=legion-controld
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ProtectProc=invisible
+ProcSubset=pid
+PrivatePIDs=yes
+UMask=0077
+
+# Kernel
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# Devices: NVML only (see above)
+BindPaths=-/dev/nvidiactl -/dev/nvidia0
+DeviceAllow=/dev/nvidiactl rw
+DeviceAllow=/dev/nvidia0 rw
+
+# Privileges
+NoNewPrivileges=yes
+# GPU overclocking only (see above).
+CapabilityBoundingSet=CAP_SYS_ADMIN
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+KeyringMode=private
+DevicePolicy=closed
+
+# Network: none but the bus and the kernel's events
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+
+# System calls
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

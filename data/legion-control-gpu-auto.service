@@ -1,0 +1,93 @@
+# systemd unit of the lock service of Hybrid-Auto, a GPU mode of Legion Control
+# (unofficial, not affiliated with Lenovo).
+# Install to: /usr/lib/systemd/system/legion-control-gpu-auto.service, then
+#             systemctl enable legion-control-gpu-auto.service (graphical.target.wants)
+# Binary:     /usr/libexec/legion-controld (the daemon's binary, run with --gpu-auto)
+#
+# What it does (docs/DESIGN.md 4.2, crates/legion-controld/src/gpu/auto/)
+# ----------------------------------------------------------------------------
+# It runs from boot while Hybrid-Auto is chosen in the app (the first condition below), without the
+# app, the daemon or our kernel module. Plugged in it does nothing. On battery it attaches a device
+# filter to the root cgroup (bpf(2), the interface behind systemd's own DevicePolicy=) that refuses
+# every new open of the NVIDIA GPU's device files, for root too. Programs that had the GPU open keep
+# it until they exit. It changes no file, permission, device or driver, and ends no program.
+#
+# It fails open. The filter is not pinned, so it is gone with the process: after a crash, a kill, a
+# missed watchdog or `systemctl stop` the laptop is plain Hybrid. On every look it checks that the
+# GPU's device files really are refused; if not, it unlocks and says so in
+#   /run/legion-control-gpu-auto/status.json    (world-readable, read by the daemon and the app)
+# systemd removes that directory when the service stops.
+#
+# To leave the mode, choose Hybrid in the app; that works without our kernel module too. Without the
+# app: `systemctl stop legion-control-gpu-auto.service` unlocks until the next boot, and removing
+# /var/lib/legion-controld/gpu-auto.json leaves the mode for good. Do not disable the unit instead:
+# the app starts it but does not enable it, so Hybrid-Auto chosen again would end with that boot.
+#
+# Sandbox notes
+# -------------
+# * Capabilities: CAP_BPF and CAP_NET_ADMIN, which the kernel wants together for this kind of
+#   filter; CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to see which processes of other users have the
+#   GPU open (/proc/PID/fd, only looked at). These are strong, so the service takes no input but
+#   the kernel's own files and events, logind, and whether the condition's file exists. It has no
+#   bus name.
+# * Must NOT be set, each for its own reason:
+#   - PrivateDevices=, DevicePolicy=, DeviceAllow=, ProtectClock= (it implies DeviceAllow=): systemd
+#     would put its own device filter on this unit, and the check could not tell the two apart (the
+#     service then reports "unverifiable" and does not lock).
+#   - ProcSubset=, ProtectProc=, PrivatePIDs=: the filter names processes by their real IDs.
+#   - RuntimeDirectoryPreserve=: a status file must not outlive the service.
+# * SystemCallFilter=bpf comes after the line that removes @privileged, which contains it.
+# * PrivateNetwork=yes: the kernel sends its events to every network namespace of the host; the
+#   system bus is a Unix socket.
+# * ExecStopPost= only starts what a killed service could not: switcheroo-control, if it was paused
+#   (GNOME launches "discrete GPU" apps normally without it), and nvidia-powerd, if it ended while
+#   the GPU was locked (the filter refuses its new process).
+
+[Unit]
+Description=Legion Control: keep new programs off the NVIDIA GPU on battery (Hybrid-Auto)
+Documentation=https://github.com/MortyNiners/legion-control
+After=dbus.service systemd-logind.service nvidia-persistenced.service nvidia-powerd.service
+ConditionPathExists=/var/lib/legion-controld/gpu-auto.json
+ConditionPathExists=!/run/modprobe.d/legion-control-igpu-only.conf
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=notify
+ExecStart=/usr/libexec/legion-controld --gpu-auto
+ExecStopPost=-/usr/libexec/legion-controld --gpu-auto-stopped
+Restart=on-failure
+RestartSec=2s
+WatchdogSec=3min
+RuntimeDirectory=legion-control-gpu-auto
+UMask=0022
+
+# Privileges
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+
+# File system
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+# Kernel
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+# Network: none but the bus and the kernel's events
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+# System calls
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=bpf
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=graphical.target

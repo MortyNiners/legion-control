@@ -1,0 +1,49 @@
+# Legion Pro 7 16IAX10H (83F5) on Linux 6.19, with the mainline drivers only. Its NVIDIA GPU is
+# at 02:00.0; another device sits at 01:00.0. Hybrid here: for dGPU-only mode the NVIDIA GPU
+# becomes the boot display and the Intel GPU does not (tests switch boot_vga).
+# Real:
+# - the model's name and machine type,
+#   https://pcsupport.lenovo.com/us/en/products/laptops-and-netbooks/legion-series/legion-pro-7-16iax10h/83f5
+# - the GameZone names on 6.19 for a firmware with Extreme, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.19
+# Made up: the PCI addresses (reported for this model, not checked here), that the firmware has
+# Extreme, and every other file and value.
+
+/proc/sys/kernel/osrelease = 6.19.3
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 83F5
+/sys/class/dmi/id/product_version = Legion Pro 7 16IAX10H
+/sys/class/dmi/id/bios_version = Q7CN30WW
+
+/sys/firmware/acpi/platform_profile = low-power
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 55
+/sys/class/power_supply/BAT0/status = Charging
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 1
+
+# An NVMe drive where the 82RG has its GPU.
+/sys/bus/pci/devices/0000:01:00.0/class = 0x010802
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x144d
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0x7d67
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:02:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:02:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:02:00.0/device = 0x2c02
+/sys/bus/pci/devices/0000:02:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:02:00.0/power/runtime_status = suspended
+
+/sys/class/hwmon/hwmon6/name = coretemp
+/sys/class/hwmon/hwmon6/temp1_input = 50000

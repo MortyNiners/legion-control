@@ -1,0 +1,2 @@
+One stylesheet per page (e.g. battery.css). build.rs appends them after app.css in name order.
+Use the @define-color names and utility classes generated from resources/style/tokens.json.

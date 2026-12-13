@@ -1,0 +1,22 @@
+# The Legion 7 16IAX10 of 83ky-linux-6.17 on Linux 6.18, with a second platform-profile handler
+# that has only three modes (ideapad-laptop's). The legacy list then looks normal, but
+# performance still means Extreme on GameZone.
+# Real:
+# - the GameZone names on 6.18, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.18
+# - ideapad-laptop's handler lists low-power, balanced and performance,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/ideapad-laptop.c?h=v6.18
+# - the legacy list holds only the names every handler has, and a legacy write goes to every
+#   handler, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/acpi/platform_profile.c?h=v6.18
+# Made up: that both handlers are there on one Legion, and every other file and value.
+# A tree is not a kernel: the legacy profile is the same file as GameZone's (a legacy write
+# reaches it), the other handler's profile is a file of its own.
+
+include 83ky-linux-6.17
+/proc/sys/kernel/osrelease = 6.18.2
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance
+/sys/class/platform-profile/platform-profile-0/name = ideapad-laptop
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance
+/sys/class/platform-profile/platform-profile-0/profile = balanced
+/sys/class/platform-profile/platform-profile-1/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-1/choices = low-power balanced balanced-performance performance custom
+/sys/class/platform-profile/platform-profile-1/profile == /sys/firmware/acpi/platform_profile

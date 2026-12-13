@@ -1,0 +1,42 @@
+# systemd unit that starts legion-controld at boot while it has something to do then, in Legion
+# Control (unofficial, not affiliated with Lenovo): "Switch mode when the charger is connected or
+# removed" is on, or a charging mode was chosen in the app. The name is from the first of them.
+# Install to: /usr/lib/systemd/system/legion-control-power-modes.service, then
+#             systemctl enable legion-control-power-modes.service (graphical.target.wants)
+#
+# legion-controld is started on demand by D-Bus, so without the app nothing would start it. This
+# unit does, if one of the conditions' files exists (triggering conditions, "|"): the daemon creates
+# the first when the switch is turned on and removes it when it is turned off (docs/DESIGN.md
+# 4.4); it creates the second with the first charging mode chosen through it (4.5).
+#
+# * The conditions are here and not on legion-controld.service, where they would break the
+#   activation.
+# * ExecStart= and not Wants=: systemd starts a unit's dependencies whether or not its own condition
+#   holds.
+# * Late in the boot on purpose. The daemon looks for the laptop's features once, when it starts, and
+#   its sandbox binds the driver files that exist then. power-profiles-daemon restores its own last
+#   profile when it starts, so the mode for the charger has to come after it.
+# * The charging mode: the daemon compares it with the last one it read, in the boot before, and
+#   sets the chosen one back if it changed while the laptop was off (docs/ARCHITECTURE.md, rule 15).
+#   Started here, it reads it before anybody can change it in a session, and at shutdown it reads it
+#   once more. After UPower: while GNOME's "Preserve battery health" is on, UPower sets Conservation
+#   at its start (before it takes its bus name, so before its start ends), and the daemon must see
+#   that as the change in this boot it is, not as one made while the laptop was off.
+# * No sandbox, although systemd-analyze security rates it high: the unit only runs systemctl, and
+#   PID 1 lets a caller on its private socket start a unit only with CAP_SYS_ADMIN (or polkit, which
+#   a direct connection has no bus name for). A dropped capability set would make the start fail at
+#   boot, with nothing on screen, and the charging-mode restore with it.
+
+[Unit]
+Description=Legion Control: start the settings service at boot (thermal mode per charger, charging mode)
+Documentation=https://github.com/MortyNiners/legion-control
+After=multi-user.target display-manager.service power-profiles-daemon.service upower.service
+ConditionPathExists=|/var/lib/legion-controld/power-modes-on.json
+ConditionPathExists=|/var/lib/legion-controld/charging-mode.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block start legion-controld.service
+
+[Install]
+WantedBy=graphical.target

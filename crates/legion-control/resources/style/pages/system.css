@@ -1,0 +1,87 @@
+/* System page (pages/system). Rows, cards and the compatibility list follow those of the other
+ * pages (the rows of the Battery and Graphics pages, `.crow` of the compatibility list). */
+
+/* Key/value rows of "This laptop": key caption over the value, hairline between rows. */
+.sys-kv {
+  border-top: 1px solid @border;
+  padding: 10px 0;
+}
+.sys-kv-list > .sys-kv:first-child { border-top: none; padding-top: 4px; }
+
+/* Firmware devices (`.row` with 12 px rhythm). */
+.sys-fw-row {
+  border-top: 1px solid @border;
+  padding: 12px 0;
+}
+.sys-fw-row:first-child { border-top: none; padding-top: 0; }
+.sys-fw-status { padding: 4px 0; }
+.sys-fw-note { padding-top: 12px; border-top: 1px solid @border; }
+
+/* Sensor cards: label / value rows like the dGPU app list of the Graphics page. */
+.sys-sensor-row {
+  border-top: 1px solid @border;
+  padding: 6px 0;
+}
+.sys-sensor-row label.t-caption { line-height: 18px; }
+
+/* Compatibility list (`.crow`): icon, name + reason, verdict. */
+.sys-compat-row {
+  border-top: 1px solid @border;
+  padding: 10px 0;
+}
+.sys-compat-list > .sys-compat-row:first-child { border-top: none; padding-top: 4px; }
+.sys-dim { color: @ink_muted; }
+
+/* "Known for this model" under "Detected on this laptop", parted by a hairline. */
+.sys-compat-group + .sys-compat-group {
+  border-top: 1px solid @border;
+  padding-top: 20px;
+}
+
+/* "Send my model's data": the report in a box, the buttons under it (dialog and its preview). */
+.sys-report { padding: 24px; color: @ink; }
+.sys-report scrolledwindow.sys-report-scroller {
+  border: 1px solid @border;
+  border-radius: 10px;
+  background-color: @bg_200;
+}
+.sys-report label.sys-report-text {
+  padding: 10px 12px;
+  color: @ink;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+}
+.sys-report button.btn.sys-report-primary {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+}
+.sys-report button.btn.sys-report-primary:hover {
+  background-color: @accent_hover;
+  border-color: @accent_hover;
+}
+.sys-report button.btn.sys-report-primary:disabled { opacity: 0.45; color: @on_accent; }
+dialog.sys-report-dialog floating-sheet > sheet,
+dialog.sys-report-dialog bottom-sheet > sheet {
+  background-color: @bg_100;
+  color: @ink;
+}
+dialog.sys-report-dialog floating-sheet > sheet {
+  border-radius: 16px;
+  outline: 1px solid @border;
+  outline-offset: -1px;
+  box-shadow: 0 12px 32px @overlay;
+}
+dialog.sys-report-dialog floating-sheet > dimming,
+dialog.sys-report-dialog bottom-sheet > dimming { background-color: @overlay; }
+/* Screenshot preview (LEGION_CONTROL_DEMO_DIALOG=model-report). */
+.sys-report-stage { background-color: @overlay; }
+.sys-report.sys-report-card {
+  background-color: @bg_100;
+  border: 1px solid @border;
+  border-radius: 16px;
+}
+
+/* A button whose text may take two lines: as high as the others with one (22 + 2 × 6 = 34), with room
+ * above and below two. */
+button.btn.wraps { min-height: 22px; padding-top: 6px; padding-bottom: 6px; }

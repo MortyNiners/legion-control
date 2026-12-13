@@ -1,0 +1,75 @@
+{
+  "model": "Legion 5 Pro 16ARH7H (82RG)",
+  "bios_version": "JUCN68WW",
+  "thermal_modes": [
+    "quiet",
+    "balanced",
+    "performance"
+  ],
+  "battery_modes": [
+    "normal",
+    "conservation",
+    "rapid"
+  ],
+  "fn_lock": true,
+  "usb_charging": true,
+  "keyboard_backlight_max": 2,
+  "fan_sensors": true,
+  "win_key_lock": true,
+  "touchpad_lock": true,
+  "panel_overdrive": true,
+  "fan_full_speed": true,
+  "fan_curve": null,
+  "custom_limits": [],
+  "gpu_modes": [
+    "hybrid"
+  ],
+  "gpu_auto_lock": true,
+  "gpu_overclock": null,
+  "power_source_modes": true,
+  "battery_mode_restore": true,
+  "unavailable": [
+    {
+      "feature": "thermal-mode",
+      "value": "custom",
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "fan-curve",
+      "value": null,
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "custom-limits",
+      "value": null,
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "gpu-overclock",
+      "value": null,
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": "dgpu",
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": "auto",
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": "igpu-only",
+      "reason": "the NVIDIA graphics card is not on the PCI bus",
+      "code": "gpu-not-found"
+    }
+  ]
+}

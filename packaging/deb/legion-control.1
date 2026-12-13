@@ -1,0 +1,59 @@
+.TH LEGION-CONTROL 1 2026-12-13 "Legion Control 0.2.0~beta1" "User Commands"
+.SH NAME
+legion-control \- unofficial control app for Lenovo Legion and LOQ laptops
+.SH SYNOPSIS
+.B legion-control
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+Legion Control is an unofficial alternative to the gaming features of Lenovo
+Vantage: thermal modes, battery charging modes and keyboard settings, and on
+the tested laptop (Legion 5 Pro 16ARH7H, machine type 82RG) also fan speeds, a
+fan curve, power limits, GPU modes and overclocking.
+It is not affiliated with, endorsed or sponsored by Lenovo.
+.PP
+The app runs as the user and stays in the top bar.
+Every change goes through its system service,
+.BR legion-controld ,
+which asks polkit first.
+.SH OPTIONS
+.TP
+.BI \-\-page " PAGE"
+Open a page: dashboard, performance, graphics, battery, keyboard, macros,
+game-tools, system or settings.
+.TP
+.BR \-\-theme " " dark | light | system
+Colour scheme for this run.
+.TP
+.B \-\-demo
+Show sample data instead of this laptop.
+.TP
+.B \-\-background
+Start hidden, with only the tray icon (top bar menu); the login autostart entry
+that the app's settings make uses it.
+.TP
+.B \-\-refresh-rate-service
+Run the adaptive refresh rate without a window; the systemd user unit
+legion-control-refresh-rate.service starts it once its switch is on.
+.TP
+.BR \-h ", " \-\-help
+Show all options, also those for screenshots.
+.TP
+.BR \-V ", " \-\-version
+Show the version.
+.SH ENVIRONMENT
+.TP
+.B LEGION_CONTROL_LANG
+The language to start with, as a tag such as ro or pt_BR.
+.SH FILES
+.TP
+.I ~/.config/legion-control/
+The app's settings, macros and games.
+.TP
+.I /var/lib/legion-controld/
+The settings the service keeps: custom limits, fan curve, GPU overclock, GPU
+modes, modes per charger, charging mode.
+.SH SEE ALSO
+.BR legion-control-keyboard-access (8),
+.I /usr/share/doc/legion-control/README.Debian
+.PP
+https://github.com/MortyNiners/legion-control

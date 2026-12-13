@@ -1,0 +1,363 @@
+/* Component styles of Legion Control. Colours come only from the @define-color tokens that
+ * build.rs generates from resources/style/tokens.json, so this sheet serves both themes.
+ * Class names follow the components in src/widgets. */
+
+/* ---- base ---- */
+window.lc-window,
+window.lc-window.background,
+.lc-root {
+  background-color: @bg_000;
+  color: @ink;
+  font-family: "Inter", "Cantarell", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.lc-root label { min-height: 0; }
+
+/* Screenshot mode on the user's display: an invisible 1×1 helper window. */
+window.lc-offscreen,
+window.lc-offscreen.background {
+  background: none;
+  box-shadow: none;
+  border: none;
+}
+.muted { color: @ink_muted; }
+.faint { color: @ink_faint; }
+.ink { color: @ink; }
+.accent-text { color: @accent_text; }
+
+lc-icon { color: inherit; }
+
+.m-quiet { color: @info; }
+.m-bal { color: @ink; }
+.m-perf { color: @accent_text; }
+.m-cust { color: @mode_custom; }
+
+.dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+  background-color: currentColor;
+}
+
+.app-logo {
+  border-radius: 6px;
+}
+
+/* ---- surfaces ---- */
+.panel {
+  background-color: @bg_100;
+  border: 1px solid @border;
+  border-radius: 16px;
+  padding: 24px;
+}
+
+/* `.card` is also a libadwaita class: drop its shadow and focus ring ("cards stay flat"). */
+.card {
+  background-color: @bg_200;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: none;
+  outline: none;
+}
+
+/* ---- page ---- */
+/* Narrow top bar. It stays pinned (it carries the window controls); 12 + 36 + 8 plus the page's
+ * 16 px top margin put the header at its place. */
+.mbar {
+  background-color: @bg_000;
+  padding: 12px 16px 8px 16px;
+}
+.mbar.scrolled, .wbar.scrolled { box-shadow: inset 0 -1px @border; }
+
+/* Strip with the window controls of the real window (the app has no title bar). Its 32 px stand
+ * in for the page's top padding, so the header stays at its place, and the page
+ * scrolls below the controls, never under them. */
+.wbar {
+  background-color: @bg_000;
+  min-height: 32px;
+}
+.wbar windowcontrols { margin: 4px 8px 4px 0; }
+.lc-root windowcontrols > button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: 0;
+}
+
+/* ---- badges ---- */
+.badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: @bg_300;
+  color: @ink_muted;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.badge.b-pos { background-color: @positive_soft; color: @positive; }
+.badge.b-neg { background-color: @negative_soft; color: @negative; }
+.badge.b-warn { background-color: @warning_soft; color: @warning; }
+.badge.b-acc { background-color: @accent_soft; color: @accent_text; }
+
+.beta {
+  font-size: 11px;
+  line-height: 16px;
+  color: @ink_muted;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 0 6px;
+}
+
+/* ---- buttons ---- */
+button.btn {
+  min-height: 34px;
+  min-width: 0;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid @border_strong;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: @ink;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+button.btn:hover { background-color: @bg_300; }
+button.btn:active { background-color: @bg_400; }
+button.btn:disabled { color: @ink_faint; border-color: @border; background-color: transparent; }
+button.btn.btn-q { border-color: transparent; }
+/* 34 + the 1 px (transparent) border on each side = a 36 px icon button. */
+button.btn.btn-i { min-width: 34px; min-height: 34px; padding: 0; }
+button.btn.inherit { color: inherit; border-color: currentColor; }
+/* Quiet 28 px action inside a toast. */
+button.btn.btn-s { min-height: 26px; padding: 0 8px; }
+/* The browser keeps "Change…" at 90.5 px; GTK rounds the label up, so take 1 px off each side or
+ * the GPU-mode caption beside it wraps in the 400 px layout. */
+button.btn.gpu-mode { padding: 0 13px; }
+
+button:focus-visible,
+button.btn:focus-visible,
+lc-toggle:focus-visible {
+  outline: 2px solid @accent;
+  outline-offset: 2px;
+}
+
+/* Cards that navigate (Shortcuts). */
+button.link-card {
+  background-color: @bg_200;
+  background-image: none;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: none;
+  color: @ink;
+  font-weight: 400;
+  min-height: 0;
+}
+button.link-card:hover { background-color: @bg_300; }
+button.link-card:active { background-color: @bg_400; }
+
+/* Text link with a chevron to another page ("Performance & cooling ›"). */
+button.page-link {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  color: @accent_text;
+}
+button.page-link:hover { color: @accent_hover; background: none; }
+button.page-link:active { background: none; }
+button.page-link label { text-decoration-line: underline; }
+
+/* ---- toggle switch (.tg) ---- */
+lc-toggle {
+  min-width: 40px;
+  min-height: 24px;
+  border-radius: 999px;
+  background-color: @bg_400;
+}
+lc-toggle > .knob {
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 999px;
+  background-color: @ink_muted;
+}
+lc-toggle.on { background-color: @accent; }
+lc-toggle.on > .knob { background-color: @on_accent; }
+lc-toggle:disabled { opacity: 0.4; }
+
+/* ---- meter (.bar) ---- */
+lc-meter {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @bg_400;
+}
+lc-meter > .fill { border-radius: 999px; min-height: 6px; }
+lc-meter > .fill.tone-info { background-color: @info; }
+lc-meter > .fill.tone-warning { background-color: @warning; }
+lc-meter > .fill.tone-positive { background-color: @positive; }
+lc-meter > .fill.tone-negative { background-color: @negative; }
+lc-meter > .fill.tone-accent { background-color: @accent; }
+
+/* ---- segmented control (.seg) ---- */
+lc-flex.seg {
+  padding: 3px;
+  background-color: @bg_300;
+  border-radius: 10px;
+}
+/* Segments have no fixed 10 px padding; the content is centred instead (see segmented.rs) so
+ * that the breathing room shrinks before a label has to be ellipsized. */
+button.seg-btn {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: @ink_muted;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  outline-offset: 2px;
+}
+button.seg-btn:hover { color: @ink; background-color: transparent; }
+button.seg-btn:checked {
+  background-color: @bg_100;
+  color: @ink;
+  box-shadow: 0 0 0 1px @border;
+}
+button.seg-btn:disabled { color: @ink_faint; }
+button.seg-btn:disabled lc-icon { color: @ink_faint; }
+
+/* ---- quick settings rows (.row) ---- */
+.qs-row {
+  border-top: 1px solid @border;
+  padding: 14px 0;
+}
+.qs-row.unavailable .row-title { color: @ink_faint; }
+/* circle-x in front of an "Unavailable · …" caption (compatibility list). */
+.reason-icon { color: @negative; }
+
+/* ---- sidebar ---- */
+.lc-root .sidebar-pane,
+.lc-root .sidebar-pane:backdrop {
+  background-color: @bg_100;
+  color: @ink;
+  box-shadow: inset -1px 0 @border;
+}
+.lc-root overlay-split-view > dimming { background-color: @overlay; }
+
+lc-sidebar {
+  padding: 20px 16px 24px 16px;
+  background: none;
+  border: none;
+  color: @ink;
+}
+/* The brand's drag handle covers the sidebar's padding around it. */
+lc-sidebar > windowhandle { margin: -20px -16px 0 -16px; }
+lc-sidebar .brand { padding: 24px 20px 0 20px; }
+lc-sidebar .device-card {
+  background-color: @bg_200;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 12px;
+}
+lc-sidebar .divider { min-height: 1px; background-color: @border; }
+lc-sidebar .service-status { padding: 0 12px; }
+
+button.nv {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: @ink_muted;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+button.nv:hover { background-color: @bg_300; color: @ink; }
+button.nv.on,
+button.nv.on:hover { background-color: @accent_soft; color: @accent_text; }
+
+/* ---- banners ---- */
+.banner {
+  padding: 12px 16px;
+  border-radius: 10px;
+}
+.banner.neg { background-color: @negative_soft; color: @negative; }
+.banner.warn { background-color: @warning_soft; color: @warning; }
+/* Information that is no fault, such as "Basic functions on this laptop". */
+.banner.neutral { background-color: @bg_200; border: 1px solid @border; color: @ink; }
+.banner .cap-inherit { color: inherit; }
+.banner label link,
+.banner link { color: inherit; }
+
+/* ---- empty state ---- */
+.empty-tile {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  background-color: @bg_300;
+  color: @ink_muted;
+}
+
+/* ---- floating notices ---- */
+/* The "waiting for authorization" card floats over the page, so it gets the pop shadow
+ * (`.shadow-pop`, generated from the token) unlike flat cards. */
+.notice {
+  background-color: @bg_200;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+}
+.lc-toast {
+  background-color: @bg_300;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.toast-badge {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 999px;
+}
+.toast-badge.pos { background-color: @positive_soft; color: @positive; }
+.toast-badge.neg { background-color: @negative_soft; color: @negative; }
+
+/* ---- misc ---- */
+.semibold { font-weight: 600; }
+.st-ok { color: @positive; }
+.st-bad { color: @negative; }
+.st-wait { color: @warning; }
+.panel.empty { padding: 32px; }
+.numeric { font-feature-settings: "tnum"; }
+
+/* ---- selects (.sel) ---- */
+.lc-root dropdown.sel > button {
+  min-height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid @border_strong;
+  background-color: @bg_300;
+  background-image: none;
+  box-shadow: none;
+  color: @ink;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  filter: none;
+}
+.lc-root dropdown.sel:disabled { opacity: 0.5; }
+.lc-root dropdown.sel:disabled > button { color: @ink; filter: none; opacity: 1; }

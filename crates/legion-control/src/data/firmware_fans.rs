@@ -1,0 +1,297 @@
+//! The fan speeds of `lenovo-wmi-other` (Linux 7.0 and later, where the firmware describes its
+//! fans), for the Dashboard and the Performance page of a machine type whose owner tested them
+//! (`Support::firmware_fans`, docs/ARCHITECTURE.md rule 6).
+//!
+//! Every reading of `fanN_input` is a firmware call. So the whole app reads each file of the chip
+//! at most every [`EVERY`], through one cache ([`read_shared`]) that the System page's sensors and
+//! the metrics thread share. Only `fanN_input` and `fanN_max` are read for the two pages, never
+//! `fanN_target`, `fanN_div` or `fanN_min`, and the metrics thread reads them only while one of the
+//! two pages can be seen ([`FanViews`]).
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock, Mutex, PoisonError,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use legion_control_core::read::read_trimmed;
+
+/// The hwmon `name` of the chip.
+pub const CHIP: &str = "lenovo_wmi_other";
+/// How often each file of the chip is read at most.
+pub const EVERY: Duration = Duration::from_secs(5);
+/// How many fans the Dashboard and the Performance page show: the first ones by number.
+pub const SHOWN: usize = 2;
+
+/// A fan as the kernel numbers it. The kernel does not say which part it cools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FirmwareFan {
+    /// From 1.
+    pub number: u32,
+    /// Revolutions per minute; `None` when the reading failed.
+    pub rpm: Option<u32>,
+    /// Its top speed from the driver's table; `None` when unknown.
+    pub max: Option<u32>,
+}
+
+impl FirmwareFan {
+    /// How much of its top speed it runs at, 100 at most.
+    pub fn percent(&self) -> Option<f64> {
+        let (rpm, max) = (self.rpm?, self.max?);
+        Some((f64::from(rpm) / f64::from(max) * 100.0).min(100.0))
+    }
+}
+
+/// The last reading of each file, by its path, failures too.
+#[derive(Debug, Default)]
+pub struct Throttle(HashMap<PathBuf, (Instant, Option<String>)>);
+
+impl Throttle {
+    /// The value of `path`: the last reading while it is younger than [`EVERY`], else a new one
+    /// through `read`.
+    pub fn read(
+        &mut self,
+        path: &Path,
+        now: Instant,
+        read: impl FnOnce(&Path) -> Option<String>,
+    ) -> Option<String> {
+        // Old readings go, so the cache stays as small as the files read in the last seconds.
+        self.0
+            .retain(|_, (at, _)| now.saturating_duration_since(*at) < EVERY);
+        if let Some((_, value)) = self.0.get(path) {
+            return value.clone();
+        }
+        let value = read(path);
+        self.0.insert(path.to_owned(), (now, value.clone()));
+        value
+    }
+}
+
+/// The app's one cache of the chip's files.
+static THROTTLE: LazyLock<Mutex<Throttle>> = LazyLock::new(Mutex::default);
+
+/// Reads a file of the chip through the app's one cache. The lock is held during the read, so two
+/// threads never read the same file at once. Blocks on sysfs; call from a worker thread.
+pub fn read_shared(path: &Path) -> Option<String> {
+    let mut throttle = THROTTLE.lock().unwrap_or_else(PoisonError::into_inner);
+    throttle.read(path, Instant::now(), read_trimmed)
+}
+
+/// The first [`SHOWN`] fans of the chip in `dir`, by number: each one that has `fanN_input`.
+/// Reads `fanN_input` and `fanN_max` through `read` and no other file.
+pub fn read_fans(dir: &Path, mut read: impl FnMut(&Path) -> Option<String>) -> Vec<FirmwareFan> {
+    let mut numbers: Vec<u32> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.strip_prefix("fan")?
+                .strip_suffix("_input")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers.truncate(SHOWN);
+    let mut value = |number: u32, file: &str| {
+        let path = dir.join(format!("fan{number}_{file}"));
+        read(&path)?.parse::<u32>().ok()
+    };
+    numbers
+        .into_iter()
+        .map(|number| FirmwareFan {
+            number,
+            rpm: value(number, "input"),
+            // 0 says that the driver's table has no top speed for it.
+            max: value(number, "max").filter(|&max| max > 0),
+        })
+        .collect()
+}
+
+/// True when the hwmon device or one of its parents (up to the PCI device) is runtime-suspended.
+pub fn parent_suspended(device: &Path) -> bool {
+    device
+        .ancestors()
+        .take_while(|p| p.starts_with("/sys/devices") && *p != Path::new("/sys/devices"))
+        .any(|p| read_trimmed(&p.join("power/runtime_status")).as_deref() == Some("suspended"))
+}
+
+/// A page that shows these fans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FanView {
+    Dashboard = 1,
+    Performance = 2,
+}
+
+/// Which of the pages that show these fans can be seen right now. Shared with the metrics thread,
+/// which reads the fans only while one of them can.
+#[derive(Clone, Debug, Default)]
+pub struct FanViews(Arc<AtomicU8>);
+
+impl FanViews {
+    /// Whether `view` can be seen.
+    pub fn set(&self, view: FanView, shown: bool) {
+        let bit = view as u8;
+        if shown {
+            self.0.fetch_or(bit, Ordering::Relaxed);
+        } else {
+            self.0.fetch_and(!bit, Ordering::Relaxed);
+        }
+    }
+
+    /// One of the pages can be seen.
+    pub fn any(&self) -> bool {
+        self.0.load(Ordering::Relaxed) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use legion_control_core::fake::FakeLaptop;
+
+    use super::*;
+
+    /// A hwmon device of the chip in a fake tree, with these files.
+    fn chip(files: &[(&str, &str)]) -> (FakeLaptop, PathBuf) {
+        let laptop = FakeLaptop::new("82wm-linux-7.3");
+        let dir = "/sys/class/hwmon/hwmon9";
+        laptop.put(&format!("{dir}/name"), CHIP);
+        for (file, value) in files {
+            laptop.put(&format!("{dir}/{file}"), value);
+        }
+        let dir = laptop.sysfs().path(dir);
+        (laptop, dir)
+    }
+
+    #[test]
+    fn reads_each_file_at_most_every_five_seconds() {
+        let (laptop, dir) = chip(&[("fan1_input", "2000")]);
+        let file = dir.join("fan1_input");
+        let mut throttle = Throttle::default();
+        let reads = RefCell::new(0);
+        let start = Instant::now();
+        let mut read = |at: Duration| {
+            throttle.read(&file, start + at, |path| {
+                *reads.borrow_mut() += 1;
+                read_trimmed(path)
+            })
+        };
+        assert_eq!(read(Duration::ZERO).as_deref(), Some("2000"));
+        laptop.put("/sys/class/hwmon/hwmon9/fan1_input", "3000");
+        assert_eq!(read(Duration::from_secs(4)).as_deref(), Some("2000"));
+        assert_eq!(*reads.borrow(), 1);
+        assert_eq!(read(EVERY).as_deref(), Some("3000"));
+        assert_eq!(*reads.borrow(), 2);
+        // A failure is kept as long: the firmware is not asked again at once.
+        laptop.remove("/sys/class/hwmon/hwmon9/fan1_input");
+        let later = EVERY * 2;
+        assert_eq!(read(later), None);
+        laptop.put("/sys/class/hwmon/hwmon9/fan1_input", "4000");
+        assert_eq!(read(later + Duration::from_secs(4)), None);
+        assert_eq!(*reads.borrow(), 3);
+        assert_eq!(read(later + EVERY).as_deref(), Some("4000"));
+        // Old readings do not stay in the cache.
+        assert_eq!(throttle.0.len(), 1);
+    }
+
+    #[test]
+    fn reads_only_input_and_max() {
+        let files = [
+            ("fan1_input", "2400"),
+            ("fan1_target", "0"),
+            ("fan1_div", "100"),
+            ("fan1_min", "0"),
+            ("fan1_max", "5000"),
+            ("fan2_input", "2600"),
+            ("fan2_target", "0"),
+            ("fan2_div", "100"),
+            ("fan2_min", "0"),
+            ("fan2_max", "5200"),
+        ];
+        let (_laptop, dir) = chip(&files);
+        let mut read = Vec::new();
+        let fans = read_fans(&dir, |path| {
+            read.push(path.to_owned());
+            read_trimmed(path)
+        });
+        assert_eq!(fans.len(), 2);
+        let names: Vec<_> = read
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["fan1_input", "fan1_max", "fan2_input", "fan2_max"]);
+        for name in &names {
+            assert!(
+                !["_target", "_div", "_min"]
+                    .iter()
+                    .any(|s| name.ends_with(s)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_fans_parses_what_the_driver_shows() {
+        let fans = |files: &[(&str, &str)]| {
+            let (_laptop, dir) = chip(files);
+            read_fans(&dir, read_trimmed)
+        };
+        let fan = |number, rpm, max| FirmwareFan { number, rpm, max };
+        // Three fans: the first two.
+        let three = fans(&[
+            ("fan1_input", "2200"),
+            ("fan1_max", "5000"),
+            ("fan2_input", "2400"),
+            ("fan2_max", "5200"),
+            ("fan3_input", "2600"),
+        ]);
+        assert_eq!(
+            three,
+            [
+                fan(1, Some(2200), Some(5000)),
+                fan(2, Some(2400), Some(5200))
+            ]
+        );
+        // A value that is no number, a top speed of 0 or none.
+        let odd = fans(&[
+            ("fan1_input", "abc"),
+            ("fan1_max", "0"),
+            ("fan2_input", "1800"),
+        ]);
+        assert_eq!(odd, [fan(1, None, None), fan(2, Some(1800), None)]);
+        // The kernel's numbers, also where one is left out.
+        assert_eq!(fans(&[("fan4_input", "3000")]), [fan(4, Some(3000), None)]);
+        assert_eq!(fans(&[]), []);
+
+        assert_eq!(fan(1, Some(2500), Some(5000)).percent(), Some(50.0));
+        assert_eq!(fan(1, Some(5600), Some(5000)).percent(), Some(100.0));
+        assert_eq!(fan(1, None, Some(5000)).percent(), None);
+        assert_eq!(fan(1, Some(2500), None).percent(), None);
+    }
+
+    #[test]
+    fn fan_views() {
+        let views = FanViews::default();
+        let thread = views.clone();
+        assert!(!thread.any());
+        views.set(FanView::Dashboard, true);
+        assert!(thread.any());
+        views.set(FanView::Dashboard, true);
+        views.set(FanView::Performance, true);
+        views.set(FanView::Dashboard, false);
+        assert!(thread.any(), "Performance can still be seen");
+        views.set(FanView::Performance, false);
+        assert!(!thread.any());
+        views.set(FanView::Performance, true);
+        assert!(thread.any());
+    }
+}

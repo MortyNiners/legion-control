@@ -1,0 +1,184 @@
+/* Graphics & display page and the GPU mode dialog. Colours only by token name; every selector
+ * is scoped to gfx-*
+ * classes so other pages are not affected. */
+
+/* ---- GPU mode option cards (.opt, buttons) ---- */
+.gfx-page button.gfx-opt {
+  background-color: @bg_200;
+  background-image: none;
+  border: 1px solid @border;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: none;
+  color: @ink;
+  font-weight: 400;
+  min-height: 0;
+  min-width: 0;
+  outline-offset: 2px;
+  filter: none;
+}
+.gfx-page button.gfx-opt:hover { background-color: @bg_300; }
+.gfx-page button.gfx-opt:active { background-color: @bg_400; }
+/* aria-pressed: accent border, 2 px in total through the inset ring. */
+.gfx-page button.gfx-opt.pressed {
+  border-color: @accent;
+  box-shadow: inset 0 0 0 1px @accent;
+}
+/* Locked: full opacity, faint name, the reason line below. A locked card can
+ * still be the selected one (read-only while the service is down). */
+.gfx-page button.gfx-opt:disabled {
+  background-color: @bg_200;
+  color: @ink;
+  filter: none;
+  opacity: 1;
+}
+.gfx-page button.gfx-opt:disabled .gfx-opt-title { color: @ink_faint; }
+.gfx-page button.gfx-opt.pressed:disabled .gfx-opt-title { color: @ink; }
+
+/* ---- what Hybrid-Auto is doing (neutral; .banner.warn while nothing is locked) ---- */
+.gfx-page .banner.gfx-auto:not(.warn) {
+  background-color: @bg_200;
+  color: @ink;
+}
+.gfx-page .banner.gfx-auto:not(.warn) .gfx-icon { color: @ink_muted; }
+
+/* ---- restart-pending banner ---- */
+.gfx-page .banner button.btn.gfx-inherit { color: inherit; }
+.gfx-page .banner button.btn.gfx-inherit.btn-q { border-color: transparent; }
+.gfx-page .banner button.btn.gfx-inherit.gfx-outline { border-color: currentColor; }
+.gfx-page .banner button.btn.gfx-inherit:hover { background-color: alpha(currentColor, 0.08); }
+.gfx-page .banner button.btn.gfx-inherit:disabled {
+  color: inherit;
+  background-color: transparent;
+  opacity: 0.5;
+}
+
+/* ---- apps using the dGPU (.row with 10 px padding) ---- */
+.gfx-app-row {
+  border-top: 1px solid @border;
+  padding: 10px 0;
+}
+/* "4 apps have it open ⌄": a quiet disclosure in caption size, not an action. */
+button.gfx-disclosure {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: @ink_muted;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+button.gfx-disclosure:hover { color: @ink; background: none; }
+
+/* ---- display rows (.row) ---- */
+.gfx-row {
+  border-top: 1px solid @border;
+  padding: 14px 0;
+}
+.gfx-row.first { border-top: none; }
+.gfx-row.locked .gfx-row-title { color: @ink_faint; }
+.gfx-reason { color: @ink_muted; }
+
+/* "Open display settings ↗": a link in the accent text colour. */
+button.gfx-link {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: @accent_text;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+button.gfx-link:hover { color: @accent_hover; background: none; }
+button.gfx-link label { text-decoration-line: underline; }
+button.gfx-link:disabled { color: @ink_faint; }
+
+/* ---- GPU mode dialog ---- */
+.gfx-dialog {
+  padding: 24px;
+  color: @ink;
+}
+.gfx-dialog .gfx-dialog-body {
+  font-size: 14px;
+  line-height: 20px;
+}
+.gfx-dialog-tile {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  background-color: @warning_soft;
+  color: @warning;
+}
+.gfx-transition {
+  padding: 12px 16px;
+  border-radius: 10px;
+  background-color: @bg_200;
+  border: 1px solid @border;
+}
+.gfx-dialog-note { color: @ink; }
+.gfx-dialog .gfx-dialog-error { color: @negative; }
+.gfx-dialog button.btn { padding: 0 16px; }
+/* Accent pill button. */
+.gfx-dialog button.btn.gfx-primary {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  border-radius: 999px;
+}
+.gfx-dialog button.btn.gfx-primary:hover {
+  background-color: @accent_hover;
+  border-color: @accent_hover;
+}
+.gfx-dialog button.btn.gfx-primary:disabled {
+  background-color: @accent;
+  border-color: @accent;
+  color: @on_accent;
+  opacity: 0.45;
+}
+
+/* The real dialog: libadwaita's floating sheet in the app's colours (the 1 px border is an
+ * inset outline, so the sheet stays 480 px wide, border included). */
+dialog.gfx-gpu-dialog floating-sheet > sheet,
+dialog.gfx-gpu-dialog bottom-sheet > sheet {
+  background-color: @bg_100;
+  color: @ink;
+}
+dialog.gfx-gpu-dialog floating-sheet > sheet {
+  border-radius: 16px;
+  outline: 1px solid @border;
+  outline-offset: -1px;
+  box-shadow: 0 12px 32px @overlay;
+}
+dialog.gfx-gpu-dialog floating-sheet > dimming,
+dialog.gfx-gpu-dialog bottom-sheet > dimming {
+  background-color: @overlay;
+}
+
+/* Screenshot preview of the dialog (demo, LEGION_CONTROL_DEMO_DIALOG=gpu-mode). */
+.gfx-dialog-stage { background-color: @overlay; }
+.gfx-dialog.gfx-dialog-card {
+  background-color: @bg_100;
+  border: 1px solid @border;
+  border-radius: 16px;
+}
+/* Below libadwaita's dialog breakpoint the real dialog is a bottom sheet: full width, rounded
+ * top corners and a drag handle (libadwaita's own metrics). */
+.gfx-dialog.gfx-dialog-card.gfx-sheet {
+  border-bottom: none;
+  border-radius: 15px 15px 0 0;
+}
+.gfx-drag-handle {
+  min-width: 54px;
+  min-height: 6px;
+  margin: 15px;
+  border-radius: 99px;
+  background-color: alpha(@ink, 0.25);
+}

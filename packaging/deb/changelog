@@ -1,0 +1,16 @@
+legion-control (0.2.0~beta1-1) unstable; urgency=medium
+
+  * First beta and first Debian package, for Ubuntu 26.04 (also Debian 13).
+  * Tested on one laptop, the Legion 5 Pro 16ARH7H (82RG) with RTX 3070 Ti and
+    BIOS JUCN68WW; other Lenovo Legion and LOQ laptops get the functions of
+    the standard Linux drivers. Fan speeds, GPU modes and Custom mode through
+    those drivers are ready for newer models, but off until their owners
+    test them.
+  * The kernel module is built with DKMS on the 82RG only. A module that cannot
+    be built or loaded (missing kernel headers, a Secure Boot key that is not
+    enrolled yet) does not stop the installation: it says why, and so does the
+    app's System page.
+  * Keyboard access for macros is off until
+    "sudo legion-control-keyboard-access enable".
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Sun, 13 Dec 2026 12:00:00 +0000

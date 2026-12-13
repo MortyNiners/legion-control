@@ -1,0 +1,26 @@
+[package]
+name = "legion-control-core"
+description = "Shared types, sysfs readers and D-Bus API of Legion Control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Fake laptops (src/fake.rs, tests/models/): for the tests of every crate and for running the
+# service and the app against a fake laptop. No shipped binary has it.
+fake-laptops = []
+
+[[example]]
+name = "fake-laptop"
+required-features = ["fake-laptops"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zbus.workspace = true
+tracing.workspace = true
+# The kernel's event socket (src/uevents.rs) and uname() (the kernel version, src/read.rs);
+# already in the tree through zbus.
+rustix = { version = "1.1", default-features = false, features = ["std", "net", "system"] }

@@ -1,0 +1,61 @@
+{
+  "model": "Legion 5 Pro 16ARH7H (82RG)",
+  "bios_version": "JUCN68WW",
+  "thermal_modes": [
+    "quiet",
+    "balanced",
+    "performance"
+  ],
+  "battery_modes": [
+    "normal",
+    "conservation",
+    "rapid"
+  ],
+  "fn_lock": true,
+  "usb_charging": true,
+  "keyboard_backlight_max": 2,
+  "fan_sensors": true,
+  "win_key_lock": true,
+  "touchpad_lock": true,
+  "panel_overdrive": true,
+  "fan_full_speed": true,
+  "fan_curve": null,
+  "custom_limits": [],
+  "gpu_modes": [],
+  "gpu_auto_lock": true,
+  "gpu_overclock": null,
+  "power_source_modes": true,
+  "battery_mode_restore": true,
+  "unavailable": [
+    {
+      "feature": "thermal-mode",
+      "value": "custom",
+      "reason": "tested with another graphics card only",
+      "code": "tested-with-other-gpu"
+    },
+    {
+      "feature": "fan-curve",
+      "value": null,
+      "reason": "tested with another graphics card only",
+      "code": "tested-with-other-gpu"
+    },
+    {
+      "feature": "custom-limits",
+      "value": null,
+      "reason": "tested with another graphics card only",
+      "code": "tested-with-other-gpu"
+    },
+    {
+      "feature": "gpu-overclock",
+      "value": null,
+      "reason": "tested with another graphics card only",
+      "code": "tested-with-other-gpu"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": null,
+      "reason": "tested with another graphics card only",
+      "code": "tested-with-other-gpu"
+    }
+  ]
+}

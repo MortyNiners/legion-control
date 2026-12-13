@@ -1,0 +1,101 @@
+# systemd unit of the GPU start-up helper of Legion Control
+# (unofficial, not affiliated with Lenovo).
+# Install to: /usr/lib/systemd/system/legion-control-gpu-boot.service, then
+#             systemctl enable legion-control-gpu-boot.service (sysinit.target.wants)
+# Binary:     /usr/libexec/legion-controld (the daemon's binary, run with --gpu-boot)
+#
+# What it does (docs/DESIGN.md 4.2, crates/legion-controld/src/gpu/boot.rs)
+# ----------------------------------------------------------------------------
+# Once per boot, before systemd-udevd and systemd-modules-load, it reads the GPU mode chosen in
+# the app (/var/lib/legion-controld/gpu-boot.json). For "iGPU only", and only if the hardware
+# checks pass (a machine type of the support list with its tested GPU: 0000:01:00.0 on the 82RG,
+# found by its PCI ids elsewhere; that NVIDIA GPU reporting that it is NOT the boot display, an
+# AMD/Intel GPU is, no NVIDIA driver loaded yet), it writes two files that libkmod and udevd read
+# natively:
+#   /run/modprobe.d/legion-control-igpu-only.conf      blacklist + install /bin/false for the
+#                                                      NVIDIA drivers (and nouveau/nova)
+#   /run/udev/rules.d/70-legion-control-igpu-only.rules  udev sets driver_override (no driver
+#                                                      can bind) and runtime PM "auto" on the
+#                                                      NVIDIA functions
+# so no driver can take the GPU and the root port can cut its power. Drop-ins skip gpu-manager
+# and nvidia-powerd in such a boot. It always writes
+#   /run/legion-control-gpu-boot/status.json           what it applied and why (world-readable)
+# Everything is in /run, which a restart empties: each boot is decided again. Any doubt leaves
+# the boot in Hybrid (it fails open). It never deletes a file, never writes /etc, /usr or /boot,
+# never writes /sys itself (udev applies the rule), and never calls the firmware. Once
+# status.json exists a second run changes nothing, so restarting this unit mid-session cannot
+# load or block a driver.
+#
+# One boot in Hybrid without the app: add systemd.mask=legion-control-gpu-boot.service to the
+# kernel command line in the boot menu. For good: choose Hybrid in the app and restart (or
+# `systemctl disable legion-control-gpu-boot.service`).
+#
+# Ordering and sandbox notes
+# --------------------------
+# * DefaultDependencies=no: it must finish before udev starts, so it cannot wait for
+#   sysinit.target. No PrivateTmp= and no StateDirectory=: both add RequiresMountsFor= on /tmp or
+#   /var, which orders the unit after local-fs and so after udev (an ordering cycle). The request
+#   is read from the root file system; a separate /var is not mounted yet, and the boot is then
+#   Hybrid (fail open). The service then reports iGPU only as not applied, with its own reason
+#   (a request stored before the boot that the helper did not see), and clears the request.
+# * ProtectSystem=strict with ReadWritePaths=/run: everything but /run is read-only (/sys too,
+#   through ProtectKernelTunables=yes). The state store is only read.
+# * Root without capabilities (empty CapabilityBoundingSet=): the files it reads and writes belong
+#   to root, so the owner bits suffice.
+# * No network, no devices, no other namespaces; @system-service minus @privileged/@resources.
+
+[Unit]
+Description=Legion Control: apply the GPU mode chosen for this start-up
+Documentation=https://github.com/MortyNiners/legion-control
+DefaultDependencies=no
+Before=systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/legion-controld --gpu-boot
+TimeoutStartSec=10s
+UnsetEnvironment=LEGION_CONTROL_SYSFS_ROOT
+RuntimeDirectory=legion-control-gpu-boot
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+
+# File system
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# Kernel
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# Privileges
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+
+# Network: none (logging goes through the journal's stdout stream, a Unix socket)
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+# System calls
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=sysinit.target

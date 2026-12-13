@@ -1,0 +1,43 @@
+# The Legion 7 16IAX10 (83KY) of 83ky-linux-6.17 under the machine type of mainline-tested, with
+# the three CPU power limits that lenovo-wmi-other shows before Linux 7.2. Only the support list of
+# test builds names it (legion_control_core::fake::MAINLINE_TESTED), and only on a fake tree;
+# shipped programs see an untested Lenovo (docs/ARCHITECTURE.md, rule 6).
+# Real:
+# - what 83ky-linux-6.17 says is real
+# - from 6.17 to 7.1 lenovo-wmi-other's device is lenovo-wmi-other-<N> with three settings,
+#   ppt_pl1_spl, ppt_pl2_sppt and ppt_pl3_fppt, each with these files,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-other.c?h=v6.17
+# - its hwmon device with the fans came with 7.0, so there is none here,
+#   https://docs.kernel.org/7.0/wmi/devices/lenovo-wmi-other.html
+# - coretemp's temp1 is "Package id 0", https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/hwmon/coretemp.c?h=v6.17
+# Made up: the machine type, the BIOS, the GPU's id and every value (the limits are copied from the
+# AMD 82WM of 82wm-linux-7.3).
+# A tree cannot show that a limit is refused outside Custom mode (EBUSY) or outside its range
+# (EINVAL).
+
+include 83ky-linux-6.17
+
+/sys/class/dmi/id/product_name = fake-mainline
+/sys/class/dmi/id/bios_version = Q7CN30WW
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2c02
+/sys/class/hwmon/hwmon5/temp1_label = Package id 0
+
+# name: current, default, min, max, step
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/default_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/min_value = 40
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/current_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/default_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/min_value = 55
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/max_value = 130
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/current_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/default_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/min_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/max_value = 150
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/scalar_increment = 1

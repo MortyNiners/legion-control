@@ -1,0 +1,89 @@
+{
+  "model": "Legion Slim 5 14APH8 (82Y5)",
+  "bios_version": "M2CN24WW",
+  "thermal_modes": [],
+  "battery_modes": [],
+  "fn_lock": true,
+  "usb_charging": true,
+  "keyboard_backlight_max": 2,
+  "fan_sensors": false,
+  "win_key_lock": false,
+  "touchpad_lock": false,
+  "panel_overdrive": false,
+  "fan_full_speed": false,
+  "fan_curve": null,
+  "custom_limits": [],
+  "gpu_modes": [],
+  "gpu_auto_lock": true,
+  "gpu_overclock": null,
+  "power_source_modes": false,
+  "battery_mode_restore": false,
+  "unavailable": [
+    {
+      "feature": "thermal-mode",
+      "value": null,
+      "reason": "this kernel has no thermal modes for Lenovo laptops (lenovo-wmi-gamezone came with Linux 6.17)",
+      "code": "kernel-too-old"
+    },
+    {
+      "feature": "battery-mode",
+      "value": null,
+      "reason": "this kernel has no charging modes for Lenovo laptops (charge_types came with Linux 6.17)",
+      "code": "kernel-too-old"
+    },
+    {
+      "feature": "fan-sensors",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "win-key-lock",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "touchpad-lock",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "panel-overdrive",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "fan-full-speed",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "fan-curve",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "custom-limits",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "gpu-overclock",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": null,
+      "reason": "not tested on this laptop model: only the standard Linux drivers are used",
+      "code": "not-tested"
+    }
+  ]
+}

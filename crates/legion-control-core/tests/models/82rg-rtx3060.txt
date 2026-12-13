@@ -1,0 +1,7 @@
+# The reference laptop with the other graphics card the 82RG was sold with, an RTX 3060 Laptop GPU.
+# Real: the PCI id of that GPU, https://pci-ids.ucw.cz/read/PC/10de/2520
+# Made up: that this laptop's firmware and files are otherwise those of the reference laptop; the
+# limit ranges of this GPU differ (the firmware chooses its tables by board and GPU).
+
+include 82rg
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2520

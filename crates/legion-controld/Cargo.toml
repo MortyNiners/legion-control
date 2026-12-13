@@ -1,0 +1,34 @@
+[package]
+name = "legion-controld"
+description = "Privileged system service of Legion Control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+legion-control-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zbus.workspace = true
+# zbus 6's own default runtime (already in the tree through zbus): block_on, timers, blocking
+# pool, async mutex, events and SIGTERM handling. See the "Runtime" note in main.rs.
+zruntime = { version = "0.2.4", default-features = false, features = ["helper", "unblock", "lock", "event", "signal"] }
+# poll(POLLPRI) on platform_profile, geteuid() and O_NOFOLLOW; for Hybrid-Auto statx, faccessat,
+# the kernel's event socket and the clocks. Already in the tree through zbus/zruntime.
+rustix = { version = "1.1", default-features = false, features = ["std", "event", "process", "fs", "net", "time"] }
+
+# Stream trait of zbus signal streams (logind PrepareForSleep); already in the tree through zbus.
+futures-core = "0.3"
+
+# dlopen of the NVIDIA management library (GPU clock offsets, src/gpu/nvml.rs) and bpf(2) for
+# Hybrid-Auto's device filter (src/gpu/auto/filter.rs); already in the tree through rustix/zbus.
+libc = "0.2"
+
+[dev-dependencies]
+# The fake laptops of the core's tests/models/.
+legion-control-core = { workspace = true, features = ["fake-laptops"] }
+tempfile = "3"

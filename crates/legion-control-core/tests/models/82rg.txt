@@ -1,0 +1,94 @@
+# Legion 5 Pro 16ARH7H (82RG) with an RTX 3070 Ti Laptop GPU, BIOS JUCN68WW, Linux 7.0 and
+# our kernel module: the project's reference laptop (docs/ARCHITECTURE.md).
+# Real: which files there are, the names, ids, lists and ranges (read on that laptop, Linux 7.0).
+# Made up: the readings (battery, sensors, fans, limits), the hwmon numbers and the boot's ID, which
+# change with every boot.
+
+/proc/sys/kernel/osrelease = 7.0.0-48-generic
+/proc/sys/kernel/random/boot_id = 5d1c9e0a-7b3f-4e62-9a18-c04f6b2d8e75
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 82RG
+/sys/class/dmi/id/product_version = Legion 5 Pro 16ARH7H
+/sys/class/dmi/id/bios_version = JUCN68WW
+
+# One handler, so the legacy files and its own are one: the kernel keeps them in step.
+/sys/firmware/acpi/platform_profile = performance
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = [Fast] Standard Long_Life
+/sys/class/power_supply/BAT0/capacity = 95
+/sys/class/power_supply/BAT0/status = Not charging
+/sys/class/power_supply/BAT0/cycle_count = 367
+/sys/class/power_supply/BAT0/energy_full = 69890000
+/sys/class/power_supply/BAT0/energy_full_design = 80000000
+/sys/class/power_supply/BAT0/energy_now = 66000000
+/sys/class/power_supply/BAT0/power_now = 12345678
+/sys/class/power_supply/BAT0/voltage_now = 17389000
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 1
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fan_mode = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 0
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+# Hybrid: the AMD iGPU is the boot display, the NVIDIA GPU sleeps.
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x24e0
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+/sys/bus/pci/devices/0000:34:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:34:00.0/vendor = 0x1002
+/sys/bus/pci/devices/0000:34:00.0/device = 0x1681
+/sys/bus/pci/devices/0000:34:00.0/boot_vga = 1
+/sys/bus/pci/devices/0000:34:00.0/power/runtime_status = active
+
+/sys/class/hwmon/hwmon4/name = k10temp
+/sys/class/hwmon/hwmon4/temp1_input = 55000
+
+# Our kernel module (kernel/README.md). The EC's GPU sensor cannot be read while the GPU sleeps.
+/sys/class/hwmon/hwmon11/name = legion_control
+/sys/class/hwmon/hwmon11/fan1_input = 1900
+/sys/class/hwmon/hwmon11/fan1_label = Fan 1
+/sys/class/hwmon/hwmon11/fan2_input = 2100
+/sys/class/hwmon/hwmon11/fan2_label = Fan 2
+/sys/class/hwmon/hwmon11/temp1_input = 62000
+/sys/class/hwmon/hwmon11/temp1_label = EC CPU
+/sys/class/hwmon/hwmon11/temp2_label = EC GPU
+/sys/class/hwmon/hwmon11/fan_fullspeed = 0
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/win_key_lock = 0
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/touchpad_lock = 0
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/thermal_mode_selected = 3
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/thermal_mode_effective = 3
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ac_full_power = 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/panel_overdrive = 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_fullspeed = 0
+# Reads nothing until the module wrote a curve.
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_curve =
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_curve_min = 1 2 3 4 5 6 7 8 9 9
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/custom_prepare =
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl1_spl = 50
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl1_spl_range = 15 90 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl2_sppt = 54
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl2_sppt_range = 30 95 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl3_fppt = 65
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/ppt_pl3_fppt_range = 35 95 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/cpu_temp = 90
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/cpu_temp_range = 85 100 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ctgp = 10
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ctgp_range = 0 10 5
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ppab = 15
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_ppab_range = 0 15 5
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_temp_limit = 87
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_temp_limit_range = 76 87 1
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_mux = 0
+# Exported by the module, never written (docs/ARCHITECTURE.md, safety rule 2).
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/igpu_mode = 0
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/dgpu_notify =
+/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_oc_supported = 1

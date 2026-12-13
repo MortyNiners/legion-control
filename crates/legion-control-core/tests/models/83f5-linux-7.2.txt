@@ -1,0 +1,94 @@
+# The Legion Pro 7 16IAX10H (83F5) of 83f5 on Linux 7.2, with a firmware that gives
+# lenovo-wmi-other everything: firmware attributes and an hwmon device with two fans. An untested
+# model, as 83f5 is: the twin of mainline-tested, which differs only in its machine type.
+# Real:
+# - what 83f5 says is real
+# - lenovo-wmi-other's device is lenovo-wmi-other-<N> ("%s-%u" since 6.17) with these files per
+#   attribute; 7.2 has 22 attributes, each only where the capability data 01 marks it supported,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-other.c?h=v7.2
+#   and https://docs.kernel.org/7.2/wmi/devices/lenovo-wmi-other.html
+# - its hwmon device (since 7.0): fanN_input, fanN_target (0 is automatic), fanN_div, and fanN_min
+#   and fanN_max from the fan test data, https://docs.kernel.org/7.0/wmi/devices/lenovo-wmi-other.html
+# - fans 1 and 2 on an 83KY, https://lkml.iu.edu/hypermail/linux/kernel/2601.2/06138.html
+# - coretemp's temp1 is "Package id 0", https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/hwmon/coretemp.c?h=v7.2
+# Made up: that this firmware has the capability data 00 and 01 and the fan test data, which
+# attributes it marks supported, every value (the limits are copied from the AMD 82WM of
+# 82wm-linux-7.3), the hwmon number and the PCI addresses.
+# A tree cannot show that a limit is refused outside Custom mode (EBUSY) or outside its range
+# (EINVAL).
+
+include 83f5
+
+/proc/sys/kernel/osrelease = 7.2.1
+
+/sys/class/hwmon/hwmon6/temp1_label = Package id 0
+
+/sys/class/hwmon/hwmon7/name = lenovo_wmi_other
+/sys/class/hwmon/hwmon7/fan1_input = 2400
+/sys/class/hwmon/hwmon7/fan1_target = 0
+/sys/class/hwmon/hwmon7/fan1_div = 100
+/sys/class/hwmon/hwmon7/fan1_min = 0
+/sys/class/hwmon/hwmon7/fan1_max = 5000
+/sys/class/hwmon/hwmon7/fan2_input = 2600
+/sys/class/hwmon/hwmon7/fan2_target = 0
+/sys/class/hwmon/hwmon7/fan2_div = 100
+/sys/class/hwmon/hwmon7/fan2_min = 0
+/sys/class/hwmon/hwmon7/fan2_max = 5200
+
+# name: current, default, min, max, step
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/default_value = 70
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/min_value = 40
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/current_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/default_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/min_value = 55
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/max_value = 130
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/current_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/default_value = 102
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/min_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/max_value = 150
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl3_fppt/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/current_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/default_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/min_value = 85
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/max_value = 100
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/current_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/default_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/max_value = 20
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/current_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/default_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/max_value = 95
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/current_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/default_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/min_value = 75
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/max_value = 87
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_temp/scalar_increment = 1
+# Two attributes whose meaning nobody checked: they are there so that tests can show that nothing
+# reads or writes them.
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/current_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/default_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/max_value = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_mode/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/current_value = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/default_value = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/min_value = 0
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/max_value = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/dgpu_enable/scalar_increment = 1

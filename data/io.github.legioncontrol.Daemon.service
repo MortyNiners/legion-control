@@ -1,0 +1,11 @@
+# D-Bus system bus activation for legion-controld.
+# Install to: /usr/share/dbus-1/system-services/io.github.legioncontrol.Daemon.service
+#
+# The bus hands activation to systemd (SystemdService=), which starts the hardened unit.
+# Exec= is required by the format but only used without systemd, which is not supported:
+# /bin/false makes such an activation fail instead of running the daemon unsandboxed.
+[D-BUS Service]
+Name=io.github.legioncontrol.Daemon
+Exec=/bin/false
+User=root
+SystemdService=legion-controld.service

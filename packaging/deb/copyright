@@ -1,0 +1,122 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Legion Control
+Upstream-Contact: https://github.com/MortyNiners/legion-control/issues
+Source: https://github.com/MortyNiners/legion-control
+Disclaimer: Legion Control is an unofficial project, not affiliated with,
+ endorsed or sponsored by Lenovo. Lenovo, Legion, LOQ and Vantage are
+ trademarks of Lenovo; NVIDIA, GeForce and RTX are trademarks of NVIDIA
+ Corporation. They are used only to say which hardware and software this
+ works with. No Lenovo code, text or assets are included; only
+ interoperability facts (GUIDs, method IDs, argument and result encodings) are
+ used.
+Comment: The programs in /usr/bin and /usr/libexec also contain Rust libraries
+ (crates) by other authors, linked in when they were built, under the MIT,
+ Apache-2.0, Unlicense and Unicode-3.0 licences. Their names, versions,
+ licences and notices are in
+ /usr/share/doc/legion-control/third-party-licenses.txt.gz.
+ /usr/bin/legion-control also contains the line icons of Lucide (ISC and MIT),
+ see crates/legion-control/resources/icons/* below.
+
+Files: *
+Copyright: 2026 Legion Control contributors
+License: GPL-3.0+
+
+Files: crates/legion-control/resources/icons/*
+Copyright: 2026 Lucide Icons and Contributors
+           2013-present Cole Bemis
+           2026 Legion Control contributors
+License: ISC and MIT
+Comment: Line icons of Lucide (https://lucide.dev), some of them changed, and a
+ few drawn after them in the same style; compiled into /usr/bin/legion-control.
+ Parts of Lucide come from Feather, by Cole Bemis, under the MIT licence. In
+ the source code the notice is in
+ crates/legion-control/resources/icons/LICENSE.lucide.
+
+Files: crates/legion-control/resources/icons/app-logo.svg
+Copyright: 2026 Legion Control contributors
+License: GPL-3.0+
+Comment: The app's own logo, also installed as its icon in /usr/share/icons.
+
+Files: kernel/*
+Copyright: 2026 Legion Control contributors
+License: GPL-2.0
+Comment: The kernel module legion_control_wmi, installed as its source in
+ /usr/src/legion-control-wmi-* and built there by DKMS.
+
+Files: data/io.github.legioncontrol.LegionControl.metainfo.xml
+Copyright: 2026 Legion Control contributors
+License: CC0-1.0
+Comment: The AppStream metadata, installed as
+ /usr/share/metainfo/io.github.legioncontrol.LegionControl.metainfo.xml.
+
+License: GPL-3.0+
+ This program is free software: you can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by the Free
+ Software Foundation, either version 3 of the License, or (at your option)
+ any later version.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ details.
+ .
+ You should have received a copy of the GNU General Public License along
+ with this program. If not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+License: GPL-2.0
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU General Public License version 2 as published by
+ the Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ details.
+ .
+ You should have received a copy of the GNU General Public License along
+ with this program. If not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in "/usr/share/common-licenses/GPL-2".
+
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to
+ deal in the Software without restriction, including without limitation the
+ rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+ sell copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+
+License: CC0-1.0
+ To the extent possible under law, the authors have waived all copyright and
+ related or neighboring rights to this file.
+ .
+ On Debian systems, the complete text of the Creative Commons CC0 1.0
+ Universal license can be found in "/usr/share/common-licenses/CC0-1.0".

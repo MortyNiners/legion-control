@@ -1,0 +1,50 @@
+# LOQ 15IRX9 (83DV) on Linux 6.19, with the mainline drivers only. Its battery is BAT1.
+# Real:
+# - the model's name and machine type,
+#   https://pcsupport.lenovo.com/us/en/products/laptops-and-netbooks/gaming-series/loq-15irx9/83dv
+# - the GameZone names on 6.19 for a firmware without Extreme, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.19
+# Made up: that the battery is BAT1 (reported for this and a few other LOQ and Legion models,
+# not checked here), that the firmware has no Extreme, and every other file and value.
+
+/proc/sys/kernel/osrelease = 6.19.3
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 83DV
+/sys/class/dmi/id/product_version = LOQ 15IRX9
+/sys/class/dmi/id/bios_version = NKCN39WW
+
+/sys/firmware/acpi/platform_profile = balanced
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP1/type = Mains
+/sys/class/power_supply/ADP1/online = 1
+/sys/class/power_supply/BAT1/type = Battery
+/sys/class/power_supply/BAT1/scope = System
+/sys/class/power_supply/BAT1/charge_types = Fast Standard [Long_Life]
+/sys/class/power_supply/BAT1/capacity = 78
+/sys/class/power_supply/BAT1/status = Not charging
+/sys/class/power_supply/BAT1/energy_full = 57000000
+/sys/class/power_supply/BAT1/energy_full_design = 60000000
+/sys/class/power_supply/BAT1/energy_now = 44460000
+/sys/class/power_supply/BAT1/power_now = 0
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 1
+/sys/class/leds/platform::kbd_backlight/max_brightness = 1
+
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0xa788
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x28a1
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+
+/sys/class/hwmon/hwmon4/name = coretemp
+/sys/class/hwmon/hwmon4/temp1_input = 47000

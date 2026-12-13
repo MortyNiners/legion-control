@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: CC0-1.0
+
+  AppStream metadata of Legion Control (unofficial, not affiliated with Lenovo), for software
+  centres such as GNOME Software. Install to:
+  /usr/share/metainfo/io.github.legioncontrol.LegionControl.metainfo.xml
+
+  The translations (the lines with xml:lang) are written by `cargo run -p legion-control-l10n`
+  from po/: edit only the English lines, each text in one line. Release notes stay in English.
+-->
+<component type="desktop-application">
+  <id>io.github.legioncontrol.LegionControl</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Legion Control</name>
+  <summary>Thermal, charging and keyboard settings for Lenovo Legion and LOQ laptops (unofficial)</summary>
+  <summary xml:lang="de">Thermische Modi, Laden und Tastatureinstellungen für Lenovo-Legion- und LOQ-Laptops (inoffiziell)</summary>
+  <summary xml:lang="es">Ajustes térmicos, de carga y del teclado para portátiles Lenovo Legion y LOQ (no oficial)</summary>
+  <summary xml:lang="fr">Paramètres thermiques, de charge et du clavier des portables Lenovo Legion et LOQ (non officiel)</summary>
+  <summary xml:lang="it">Impostazioni termiche, di ricarica e della tastiera per portatili Lenovo Legion e LOQ (non ufficiale)</summary>
+  <summary xml:lang="pl">Ustawienia termiczne, ładowania i klawiatury laptopów Lenovo Legion i LOQ (aplikacja nieoficjalna)</summary>
+  <summary xml:lang="pt_BR">Configurações térmicas, de carga e do teclado para notebooks Lenovo Legion e LOQ (não oficial)</summary>
+  <summary xml:lang="ro">Configurări termice, de încărcare și ale tastaturii pentru laptopurile Lenovo Legion și LOQ (aplicație neoficială)</summary>
+  <summary xml:lang="ru">Тепловые режимы, зарядка и настройки клавиатуры для ноутбуков Lenovo Legion и LOQ (неофициально)</summary>
+  <summary xml:lang="zh_CN">Lenovo Legion 和 LOQ 笔记本电脑的散热、充电和键盘设置（非官方）</summary>
+  <developer id="io.github.mortyniners">
+    <name translate="no">Legion Control contributors</name>
+  </developer>
+  <description>
+    <p>An unofficial alternative to the gaming features of Lenovo Vantage, for Lenovo Legion and LOQ laptops on Linux:</p>
+    <p xml:lang="de">Eine inoffizielle Alternative zu den Gaming-Funktionen von Lenovo Vantage, für Laptops der Reihen Lenovo Legion und LOQ unter Linux:</p>
+    <p xml:lang="es">Una alternativa no oficial a las funciones para juegos de Lenovo Vantage, para portátiles Lenovo Legion y LOQ con Linux:</p>
+    <p xml:lang="fr">Une alternative non officielle aux fonctions de jeu de Lenovo Vantage, pour les ordinateurs portables Lenovo Legion et LOQ sous Linux :</p>
+    <p xml:lang="it">Un’alternativa non ufficiale alle funzioni per il gioco di Lenovo Vantage, per i portatili Lenovo Legion e LOQ su Linux:</p>
+    <p xml:lang="pl">Nieoficjalna alternatywa dla funkcji dla graczy z Lenovo Vantage, dla laptopów Lenovo Legion i LOQ z systemem Linux:</p>
+    <p xml:lang="pt_BR">Uma alternativa não oficial aos recursos para jogos do Lenovo Vantage, para notebooks Lenovo Legion e LOQ no Linux:</p>
+    <p xml:lang="ro">O alternativă neoficială la funcțiile pentru jocuri din Lenovo Vantage, pentru laptopurile Lenovo Legion și LOQ cu Linux:</p>
+    <p xml:lang="ru">Неофициальная альтернатива игровым функциям Lenovo Vantage для ноутбуков Lenovo Legion и LOQ в Linux:</p>
+    <p xml:lang="zh_CN">Lenovo Vantage 游戏功能的非官方替代品，适用于运行 Linux 的 Lenovo Legion 和 LOQ 笔记本电脑：</p>
+    <ul>
+      <li>Quiet, Balanced and Performance, also following the charger</li>
+      <li xml:lang="de">Leise, Ausgeglichen und Leistung, auf Wunsch je nach Netzteil</li>
+      <li xml:lang="es">Silencioso, Equilibrado y Rendimiento, también según el cargador</li>
+      <li xml:lang="fr">Silencieux, Équilibré et Performance, aussi selon le chargeur</li>
+      <li xml:lang="it">Silenziosa, Bilanciata e Prestazioni, anche in base al caricatore</li>
+      <li xml:lang="pl">Cichy, Zrównoważony i Wydajność, także zależnie od zasilacza</li>
+      <li xml:lang="pt_BR">Silencioso, Equilibrado e Desempenho, também de acordo com o carregador</li>
+      <li xml:lang="ro">Silențios, Echilibrat și Performanță, inclusiv în funcție de încărcător</li>
+      <li xml:lang="ru">Режимы «Тихий», «Баланс» и «Мощность», в том числе в зависимости от питания</li>
+      <li xml:lang="zh_CN">安静、平衡和性能模式，也可随电源切换</li>
+      <li>Normal, Conservation and Rapid charging</li>
+      <li xml:lang="de">Laden: Normal, Akkuschonung und Schnellladen</li>
+      <li xml:lang="es">Carga Normal, Conservación y Carga rápida</li>
+      <li xml:lang="fr">Modes de charge Normal, Conservation et Charge rapide</li>
+      <li xml:lang="it">Ricarica Normale, Conservazione e Ricarica rapida</li>
+      <li xml:lang="pl">Tryby ładowania: Normalny, Ochronny i Szybkie ładowanie</li>
+      <li xml:lang="pt_BR">Carga Normal, Conservação e Carga rápida</li>
+      <li xml:lang="ro">Moduri de încărcare: Normal, Conservare și Încărcare rapidă</li>
+      <li xml:lang="ru">Зарядка: «Обычный», «Щадящий» и «Быстрая зарядка»</li>
+      <li xml:lang="zh_CN">充电模式：标准、养护和快速充电</li>
+      <li>Fn lock, always-on USB charging and keyboard backlight</li>
+      <li xml:lang="de">Fn-Sperre, dauerhaftes USB-Laden und Tastaturbeleuchtung</li>
+      <li xml:lang="es">Bloqueo de Fn, carga USB siempre activa y retroiluminación del teclado</li>
+      <li xml:lang="fr">Verrouillage Fn, charge USB permanente et rétroéclairage du clavier</li>
+      <li xml:lang="it">Blocco Fn, ricarica USB sempre attiva e retroilluminazione della tastiera</li>
+      <li xml:lang="pl">Blokada Fn, zawsze włączone USB i podświetlenie klawiatury</li>
+      <li xml:lang="pt_BR">Bloqueio do Fn, carga USB sempre ativa e iluminação do teclado</li>
+      <li xml:lang="ro">Blocare Fn, încărcare USB permanentă și iluminarea tastaturii</li>
+      <li xml:lang="ru">Блокировка Fn, постоянное питание USB и подсветка клавиатуры</li>
+      <li xml:lang="zh_CN">Fn 锁定、USB 关机充电和键盘背光</li>
+      <li>Macros on the numpad and actions when a game starts</li>
+      <li xml:lang="de">Makros auf dem Ziffernblock und Aktionen beim Spielstart</li>
+      <li xml:lang="es">Macros en el teclado numérico y acciones al iniciar un juego</li>
+      <li xml:lang="fr">Macros sur le pavé numérique et actions au lancement d’un jeu</li>
+      <li xml:lang="it">Macro sul tastierino numerico e azioni all’avvio di un gioco</li>
+      <li xml:lang="pl">Makra na bloku numerycznym i działania po uruchomieniu gry</li>
+      <li xml:lang="pt_BR">Macros no teclado numérico e ações quando um jogo inicia</li>
+      <li xml:lang="ro">Macrocomenzi pe blocul numeric și acțiuni la pornirea unui joc</li>
+      <li xml:lang="ru">Макросы на цифровом блоке и действия при запуске игры</li>
+      <li xml:lang="zh_CN">小键盘宏，以及游戏启动时的操作</li>
+    </ul>
+    <p>This is a beta, tested on one laptop: the Legion 5 Pro 16ARH7H (82RG). There it also shows the fan speeds and controls a Custom mode with power limits and a fan curve, the GPU modes and GPU overclocking. Other models get what the standard Linux drivers offer, as far as their kernel supports it, and are not tested until somebody reports them.</p>
+    <p xml:lang="de">Dies ist eine Beta, getestet auf einem Laptop: dem Legion 5 Pro 16ARH7H (82RG). Dort zeigt sie auch die Lüfterdrehzahlen und steuert den Modus „Individuell“ mit Leistungsgrenzen und Lüfterkurve, die GPU-Modi und die GPU-Übertaktung. Andere Modelle erhalten, was die Standard-Linux-Treiber bieten, soweit ihr Kernel es unterstützt, und gelten als ungetestet, bis jemand sie meldet.</p>
+    <p xml:lang="es">Es una beta, probada en un solo portátil: el Legion 5 Pro 16ARH7H (82RG). En él también muestra la velocidad de los ventiladores y controla el modo Personalizado con límites de potencia y curva de ventiladores, los modos de la GPU y el overclock de la GPU. Los demás modelos obtienen lo que ofrecen los controladores estándar de Linux, en la medida en que su kernel lo admita, y no se consideran probados hasta que alguien informe sobre ellos.</p>
+    <p xml:lang="fr">C’est une version bêta, testée sur un seul ordinateur portable : le Legion 5 Pro 16ARH7H (82RG). Sur celui-ci, elle affiche aussi la vitesse des ventilateurs et pilote le mode Personnalisé avec limites de puissance et courbe de ventilation, les modes du GPU et le surcadençage du GPU. Les autres modèles obtiennent ce que proposent les pilotes Linux standard, dans la mesure où leur noyau le permet, et ne sont pas considérés comme testés tant que personne ne les a signalés.</p>
+    <p xml:lang="it">È una beta, testata su un solo portatile: il Legion 5 Pro 16ARH7H (82RG). Su questo mostra anche la velocità delle ventole e controlla la modalità Personalizzata con limiti di potenza e curva delle ventole, le modalità della GPU e l’overclock della GPU. Gli altri modelli ottengono ciò che offrono i driver standard di Linux, per quanto il loro kernel lo supporti, e non sono considerati testati finché qualcuno non li segnala.</p>
+    <p xml:lang="pl">To wersja beta, przetestowana na jednym laptopie: Legion 5 Pro 16ARH7H (82RG). Na nim pokazuje też prędkości wentylatorów i steruje trybem Własny z limitami mocy i krzywą wentylatorów, trybami GPU oraz podkręcaniem GPU. Inne modele otrzymują to, co oferują standardowe sterowniki Linuksa, o ile obsługuje to ich jądro, i nie są uznawane za przetestowane, dopóki ktoś ich nie zgłosi.</p>
+    <p xml:lang="pt_BR">Esta é uma versão beta, testada em um só notebook: o Legion 5 Pro 16ARH7H (82RG). Nele, também mostra as velocidades das ventoinhas e controla o modo Personalizado com limites de potência e curva das ventoinhas, os modos da GPU e o overclock da GPU. Outros modelos recebem o que os drivers padrão do Linux oferecem, na medida em que o kernel deles permite, e não são considerados testados até que alguém os relate.</p>
+    <p xml:lang="ro">Este o versiune beta, testată pe un singur laptop: Legion 5 Pro 16ARH7H (82RG). Pe acesta afișează și turațiile ventilatoarelor și controlează modul Personalizat, cu limite de putere și curba ventilatoarelor, modurile GPU și overclockul GPU. Celelalte modele primesc ce oferă driverele standard din Linux, în măsura în care kernelul lor permite, și nu sunt considerate testate până nu le raportează cineva.</p>
+    <p xml:lang="ru">Это бета-версия, проверенная на одном ноутбуке: Legion 5 Pro 16ARH7H (82RG). На нём она также показывает скорость вентиляторов и управляет режимом «Свой» с ограничениями мощности и кривой вентиляторов, режимами GPU и разгоном GPU. Другие модели получают то, что дают стандартные драйверы Linux, насколько это поддерживает их ядро, и считаются непроверенными, пока кто-нибудь о них не сообщит.</p>
+    <p xml:lang="zh_CN">这是测试版，仅在一台笔记本电脑上测试过：Legion 5 Pro 16ARH7H (82RG)。在这台电脑上，它还会显示风扇转速，并控制带功率限制和风扇曲线的自定义模式、GPU 模式和 GPU 超频。其他型号可使用标准 Linux 驱动提供的功能（取决于其内核的支持），在有人报告之前均视为未经测试。</p>
+    <p>Not endorsed or sponsored by Lenovo. “Lenovo” and “Legion” are trademarks of Lenovo, used here only to say which laptops this app works with. No Lenovo code, text or assets are included.</p>
+    <p xml:lang="de">Weder von Lenovo gebilligt noch gesponsert. „Lenovo“ und „Legion“ sind Marken von Lenovo und werden hier nur verwendet, um anzugeben, mit welchen Laptops diese App funktioniert. Die App enthält weder Code noch Texte noch Ressourcen von Lenovo.</p>
+    <p xml:lang="es">Esta aplicación no está avalada ni patrocinada por Lenovo. «Lenovo» y «Legion» son marcas comerciales de Lenovo, usadas aquí solo para indicar con qué portátiles funciona esta aplicación. No incluye código, textos ni recursos de Lenovo.</p>
+    <p xml:lang="fr">Ni approuvé ni parrainé par Lenovo. « Lenovo » et « Legion » sont des marques de Lenovo, utilisées ici uniquement pour indiquer avec quels ordinateurs portables cette application fonctionne. Aucun code, texte ou élément graphique de Lenovo n’est inclus.</p>
+    <p xml:lang="it">Non approvata né sponsorizzata da Lenovo. «Lenovo» e «Legion» sono marchi di Lenovo, usati qui solo per indicare con quali portatili funziona questa app. Non include codice, testi o risorse di Lenovo.</p>
+    <p xml:lang="pl">Aplikacja nie jest popierana ani sponsorowana przez firmę Lenovo. „Lenovo” i „Legion” są znakami towarowymi firmy Lenovo, użytymi tu wyłącznie w celu wskazania laptopów, z którymi działa ta aplikacja. Nie zawiera ona żadnego kodu, tekstów ani zasobów firmy Lenovo.</p>
+    <p xml:lang="pt_BR">Não endossado nem patrocinado pela Lenovo. “Lenovo” e “Legion” são marcas comerciais da Lenovo, usadas aqui apenas para indicar com quais notebooks este aplicativo funciona. Nenhum código, texto ou recurso da Lenovo está incluído.</p>
+    <p xml:lang="ro">Nu este aprobat sau sponsorizat de Lenovo. „Lenovo” și „Legion” sunt mărci comerciale ale Lenovo, folosite aici doar pentru a indica laptopurile cu care funcționează această aplicație. Nu sunt incluse coduri, texte sau resurse Lenovo.</p>
+    <p xml:lang="ru">Lenovo не одобряет и не спонсирует это приложение. «Lenovo» и «Legion» — товарные знаки Lenovo; здесь они используются только для того, чтобы указать, с какими ноутбуками работает приложение. Приложение не содержит кода, текстов или других материалов Lenovo.</p>
+    <p xml:lang="zh_CN">本应用未获得 Lenovo 的认可或赞助。“Lenovo”和“Legion”是 Lenovo 的商标，此处仅用于说明本应用适用于哪些笔记本电脑。本应用不包含任何 Lenovo 的代码、文本或资源。</p>
+  </description>
+  <launchable type="desktop-id">io.github.legioncontrol.LegionControl.desktop</launchable>
+  <url type="homepage">https://github.com/MortyNiners/legion-control</url>
+  <url type="bugtracker">https://github.com/MortyNiners/legion-control/issues</url>
+  <url type="vcs-browser">https://github.com/MortyNiners/legion-control</url>
+  <url type="translate">https://github.com/MortyNiners/legion-control/blob/main/po/README.md</url>
+  <url type="contribute">https://github.com/MortyNiners/legion-control/blob/main/CONTRIBUTING.md</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>How your laptop is doing right now</caption>
+      <caption xml:lang="de">So geht es Ihrem Laptop gerade</caption>
+      <caption xml:lang="es">El estado de tu portátil ahora mismo</caption>
+      <caption xml:lang="fr">L’état actuel de votre ordinateur</caption>
+      <caption xml:lang="it">Lo stato attuale del portatile</caption>
+      <caption xml:lang="pl">Bieżący stan laptopa</caption>
+      <caption xml:lang="pt_BR">Como está o seu notebook agora</caption>
+      <caption xml:lang="ro">Starea actuală a laptopului</caption>
+      <caption xml:lang="ru">Состояние ноутбука прямо сейчас</caption>
+      <caption xml:lang="zh_CN">笔记本电脑的实时状态</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/dashboard.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Thermal modes, your own power limits and fan curves</caption>
+      <caption xml:lang="de">Thermische Modi, eigene Leistungsgrenzen und Lüfterkurven</caption>
+      <caption xml:lang="es">Modos térmicos, tus límites de potencia y curvas de ventiladores</caption>
+      <caption xml:lang="fr">Modes thermiques, vos limites de puissance et courbes de ventilation</caption>
+      <caption xml:lang="it">Modalità termiche, limiti di potenza personali e curve delle ventole</caption>
+      <caption xml:lang="pl">Tryby termiczne, własne limity mocy i krzywe wentylatorów</caption>
+      <caption xml:lang="pt_BR">Modos térmicos, seus limites de potência e curvas das ventoinhas</caption>
+      <caption xml:lang="ro">Moduri termice, limite de putere proprii și curbele ventilatoarelor</caption>
+      <caption xml:lang="ru">Тепловые режимы, ваши лимиты мощности и кривые вентиляторов</caption>
+      <caption xml:lang="zh_CN">散热模式、自定义功耗限制和风扇曲线</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/performance.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>How the two GPUs share work, and how the screen refreshes</caption>
+      <caption xml:lang="de">Wie sich die beiden GPUs die Arbeit teilen und wie oft das Bild erneuert wird</caption>
+      <caption xml:lang="es">Cómo se reparten el trabajo las dos GPU y cómo se actualiza la pantalla</caption>
+      <caption xml:lang="fr">Comment les deux GPU se partagent le travail et comment l’écran se rafraîchit</caption>
+      <caption xml:lang="it">Come le due GPU si dividono il lavoro e come si aggiorna lo schermo</caption>
+      <caption xml:lang="pl">Podział pracy między dwoma GPU i odświeżanie ekranu</caption>
+      <caption xml:lang="pt_BR">Como as duas GPUs dividem o trabalho e como a tela se atualiza</caption>
+      <caption xml:lang="ro">Cum își împart munca cele două GPU-uri și cum se reîmprospătează ecranul</caption>
+      <caption xml:lang="ru">Как два GPU делят работу и как обновляется экран</caption>
+      <caption xml:lang="zh_CN">两块显卡如何分工，以及屏幕如何刷新</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/graphics.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Charge level, battery health and how the laptop charges</caption>
+      <caption xml:lang="de">Ladestand, Akkuzustand und wie der Laptop lädt</caption>
+      <caption xml:lang="es">Nivel de carga, salud de la batería y cómo se carga el portátil</caption>
+      <caption xml:lang="fr">Niveau de charge, santé de la batterie et mode de charge</caption>
+      <caption xml:lang="it">Livello di carica, salute della batteria e come si ricarica il portatile</caption>
+      <caption xml:lang="pl">Poziom naładowania, kondycja akumulatora i sposób ładowania</caption>
+      <caption xml:lang="pt_BR">Nível de carga, saúde da bateria e como o notebook carrega</caption>
+      <caption xml:lang="ro">Nivelul de încărcare, sănătatea bateriei și cum se încarcă laptopul</caption>
+      <caption xml:lang="ru">Уровень заряда, состояние батареи и режим зарядки</caption>
+      <caption xml:lang="zh_CN">电量、电池健康度和充电方式</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/battery.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>What happens when a game starts, and the GPU overclock</caption>
+      <caption xml:lang="de">Aktionen beim Spielstart und GPU-Übertaktung</caption>
+      <caption xml:lang="es">Qué ocurre al iniciar un juego, y el overclock de la GPU</caption>
+      <caption xml:lang="fr">Ce qui se passe au lancement d’un jeu, et le surcadençage du GPU</caption>
+      <caption xml:lang="it">Cosa succede all’avvio di un gioco e overclock della GPU</caption>
+      <caption xml:lang="pl">Działania po uruchomieniu gry i podkręcanie GPU</caption>
+      <caption xml:lang="pt_BR">O que acontece quando um jogo inicia, e o overclock da GPU</caption>
+      <caption xml:lang="ro">Ce se întâmplă când pornește un joc și overclockul GPU</caption>
+      <caption xml:lang="ru">Действия при запуске игры и разгон GPU</caption>
+      <caption xml:lang="zh_CN">游戏启动时的操作，以及 GPU 超频</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/game-tools.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Firmware, drivers and what this laptop supports</caption>
+      <caption xml:lang="de">Firmware, Treiber und was dieser Laptop unterstützt</caption>
+      <caption xml:lang="es">Firmware, controladores y lo que admite este portátil</caption>
+      <caption xml:lang="fr">Micrologiciel, pilotes et fonctions prises en charge par cet ordinateur</caption>
+      <caption xml:lang="it">Firmware, driver e funzioni supportate da questo portatile</caption>
+      <caption xml:lang="pl">Oprogramowanie sprzętowe, sterowniki i możliwości laptopa</caption>
+      <caption xml:lang="pt_BR">Firmware, drivers e o que este notebook suporta</caption>
+      <caption xml:lang="ro">Firmware, drivere și ce acceptă acest laptop</caption>
+      <caption xml:lang="ru">Прошивка, драйверы и возможности этого ноутбука</caption>
+      <caption xml:lang="zh_CN">固件、驱动以及本机支持的功能</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/MortyNiners/legion-control/main/docs/screenshots/system.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.2.0~beta1" type="development" date="2026-12-13">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.1</url>
+      <description>
+        <p>The first public beta: thermal, charging and keyboard settings on Lenovo Legion and LOQ laptops through the standard Linux drivers, and on the Legion 5 Pro 16ARH7H (82RG) also fans, Custom mode, GPU modes and overclocking. Ten languages. A Debian package for Ubuntu 26.04 and Debian 13.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <provides>
+    <binary>legion-control</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+  <keywords>
+    <keyword translate="no">Lenovo</keyword>
+    <keyword translate="no">Legion</keyword>
+    <keyword translate="no">LOQ</keyword>
+    <keyword translate="no">Vantage</keyword>
+  </keywords>
+</component>

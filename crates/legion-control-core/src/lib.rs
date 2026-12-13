@@ -1,0 +1,24 @@
+//! Legion Control shared crate: identifiers, data model and the D-Bus contract
+//! between the privileged daemon (`legion-controld`) and the GUI (`legion-control`).
+//!
+//! Rules that every component follows:
+//! * Reads come from world-readable sysfs/procfs (see [`paths`]); the GUI may read them directly.
+//! * Writes go ONLY through the daemon, which validates values against [`Capabilities`]
+//!   and writes a fixed allowlist of kernel interfaces. Never raw ACPI/EC/port access.
+//! * Unsupported or unsafe features are reported with a reason instead of being hidden silently.
+
+pub mod dbus;
+#[cfg(any(test, feature = "fake-laptops"))]
+pub mod fake;
+pub mod follow;
+pub mod ids;
+pub mod model;
+pub mod paths;
+pub mod profile;
+pub mod profiles;
+pub mod read;
+pub mod report;
+pub mod support;
+pub mod uevents;
+
+pub use model::*;
