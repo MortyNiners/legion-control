@@ -1,6 +1,6 @@
 //! The two rows under the thermal modes. Power-profile sync has no switch, because it needs none:
 //! power-profiles-daemon keeps GNOME's power mode and the thermal mode the same, and the row says
-//! whether it does. The mode per power source is the service's (docs/DESIGN.md 4.4), which
+//! whether it does. The mode per power source is the service's, which
 //! follows the charger with or without the app.
 
 use std::{

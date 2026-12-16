@@ -21,6 +21,8 @@ pub struct BatteryPanel {
     badge: Badge,
     meter: Meter,
     eta: gtk::Label,
+    /// The charging rate, or how long the laptop has been on battery.
+    power_line: gtk::Label,
     health: gtk::Label,
     capacity: gtk::Label,
     cycles: gtk::Label,
@@ -67,8 +69,15 @@ impl BatteryPanel {
         let meter = Meter::new(0.0, crate::widgets::meter::MeterTone::Positive);
         meter.add_css_class("bat-bar");
         left.append(&meter);
+        // The estimate and the power line read as one block.
+        let lines = vbox(2);
         let eta = wrapping("", Type::Caption);
-        left.append(&eta);
+        lines.append(&eta);
+        let power_line = wrapping("", Type::Caption);
+        power_line.add_css_class("numeric");
+        power_line.set_visible(false);
+        lines.append(&power_line);
+        left.append(&lines);
         root.push_flex(&left, Some(300), 1.0);
 
         // Right: cards.
@@ -101,6 +110,7 @@ impl BatteryPanel {
             badge,
             meter,
             eta,
+            power_line,
             health,
             capacity,
             cycles,
@@ -127,6 +137,10 @@ impl BatteryPanel {
                 ))]);
         }
         self.eta.set_text(&p.eta);
+        self.power_line.set_visible(p.power_line.is_some());
+        self.power_line
+            .set_text(p.power_line.as_deref().unwrap_or_default());
+        self.power_line.set_tooltip_text(p.power_line_tip);
         self.health.set_text(&p.health);
         self.capacity.set_text(&p.capacity);
         self.cycles.set_text(&p.cycles);

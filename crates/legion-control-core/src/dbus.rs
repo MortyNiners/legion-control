@@ -38,7 +38,7 @@ pub trait Daemon {
     #[zbus(allow_interactive_auth)]
     fn set_touchpad_lock(&self, enabled: bool) -> zbus::Result<()>;
 
-    // Firmware features and GPU modes (docs/DESIGN.md 3). SetThermalMode("custom") is accepted
+    // Firmware features and GPU modes. SetThermalMode("custom") is accepted
     // once the kernel module offers the Custom initialisation; it needs the full-power adapter.
 
     /// Panel overdrive. The daemon remembers an explicit choice and re-applies it after resume.

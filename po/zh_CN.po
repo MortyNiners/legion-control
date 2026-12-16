@@ -279,6 +279,11 @@ msgstr "已唤醒 · 无温度读数"
 msgid "Awake · temperature from the EC"
 msgstr "已唤醒 · 温度来自 EC"
 
+#. Dashboard. On the GPU’s tile: it does not sleep, and its temperature is read through LenovoLegionLinux, the name of another program; keep it. At most about 30 letters, the rest is cut off.
+#: crates/legion-control/src/strings.rs
+msgid "Awake · via LenovoLegionLinux"
+msgstr "已唤醒 · 来自 LenovoLegionLinux"
+
 #. Dashboard. Tooltip of a temperature. The embedded controller is a chip of the laptop; “EC” stays.
 #: crates/legion-control/src/strings.rs
 msgid "From the embedded controller (EC), which the fans follow"
@@ -472,6 +477,63 @@ msgstr "风扇 {number} · RPM"
 msgid "Updates every {n} second: each reading asks the firmware"
 msgid_plural "Updates every {n} seconds: each reading asks the firmware"
 msgstr[0] "每 {n} 秒更新：每次读取都需要询问固件"
+
+#. Sensors through LenovoLegionLinux. On the System page's card of the sensors of another program's driver (LenovoLegionLinux), under its name: they are read less often than the others, since on some laptops each reading asks the firmware and on others it does not. {n} is 5.
+#: crates/legion-control/src/strings.rs
+#, python-brace-format
+msgid "Updates every {n} second: a reading may ask the firmware"
+msgid_plural "Updates every {n} seconds: a reading may ask the firmware"
+msgstr[0] "每 {n} 秒更新：读取时可能需要询问固件"
+
+#. Sensors through LenovoLegionLinux. The temperatures and fan speeds of another program's driver, read only, never changed: the title of its card under Sensors on the System page (on every laptop where that driver is), and, on the models where the app reads them, the name of a line of the Compatibility list and the start of the note under those fan speeds. LenovoLegionLinux is the name of that program; keep it. About 40 letters fit.
+#: crates/legion-control/src/strings.rs
+msgid "Sensors through LenovoLegionLinux"
+msgstr "通过 LenovoLegionLinux 读取的传感器"
+
+#. Sensors through LenovoLegionLinux. The tooltip of fan speeds read through LenovoLegionLinux (the name of another program; keep it), and the note under them in the Dashboard's Fans panel: how often they are read. {n} is 5.
+#: crates/legion-control/src/strings.rs
+msgid "Sensors through LenovoLegionLinux · updates every second"
+msgstr "通过 LenovoLegionLinux 读取的传感器 · 每秒更新"
+
+#. Sensors through LenovoLegionLinux. The tooltip of fan speeds read through LenovoLegionLinux (the name of another program; keep it), and the note under them in the Dashboard's Fans panel: how often they are read. {n} is 5.
+#: crates/legion-control/src/strings.rs
+#, python-brace-format
+msgid "Sensors through LenovoLegionLinux · updates every {n} second"
+msgid_plural "Sensors through LenovoLegionLinux · updates every {n} seconds"
+msgstr[0] "通过 LenovoLegionLinux 读取的传感器 · 每 {n} 秒更新"
+
+#. Sensors through LenovoLegionLinux. Tooltip where there are no fan speeds through LenovoLegionLinux (the name of another program; keep it) right now, and the note of the Dashboard's Fans panel then: its driver is no longer in use, or another driver is. legion_hwmon is the name of that driver's sensors; keep it.
+#: crates/legion-control/src/strings.rs
+msgid "Fan speeds come from LenovoLegionLinux’s legion_hwmon, which shows none right now"
+msgstr "风扇转速来自 LenovoLegionLinux 的 legion_hwmon，但它当前未显示任何转速"
+
+#. Sensors through LenovoLegionLinux. Tooltip where there are no fan speeds through LenovoLegionLinux (the name of another program; keep it), and the note of the Dashboard's Fans panel then: its driver was loaded again after the system service started, perhaps with other settings, and the Dashboard and the Performance & cooling page read only the load of the driver that the system service checked at its start (System › Sensors still shows its sensors). Whether they show them again after the service's next start depends on that check. “Performance & cooling” is a page of the app.
+#: crates/legion-control/src/strings.rs
+msgid "LenovoLegionLinux was loaded again after the system service started, so the Dashboard and the Performance & cooling page don’t show its fan speeds. The system service checks it again at its next start (restart it, or the laptop)."
+msgstr "系统服务启动后 LenovoLegionLinux 又被重新加载，因此“仪表盘”和“性能与散热”页面不显示其风扇转速。系统服务会在下次启动时再次检查它（重启该服务或笔记本电脑）。"
+
+#. A message with “Undo”, for 10 seconds after a risky change. Button of that message: sets back what was just changed.
+#: crates/legion-control/src/strings.rs
+msgctxt "message"
+msgid "Undo"
+msgstr "撤销"
+
+#. A message with “Undo”, for 10 seconds after a risky change. That message: what was changed. {n} is how many power or temperature limits of Custom mode were set higher; “Custom” is a thermal mode. The fan curve is the one of the Performance page; “GPU overclock” is the setting of the Game tools page, now set to “Always”.
+#: crates/legion-control/src/strings.rs
+#, python-brace-format
+msgid "{n} Custom limit raised"
+msgid_plural "{n} Custom limits raised"
+msgstr[0] "已提高 {n} 项自定义模式限制"
+
+#. A message with “Undo”, for 10 seconds after a risky change. That message: what was changed. {n} is how many power or temperature limits of Custom mode were set higher; “Custom” is a thermal mode. The fan curve is the one of the Performance page; “GPU overclock” is the setting of the Game tools page, now set to “Always”.
+#: crates/legion-control/src/strings.rs
+msgid "Fan curve applied"
+msgstr "已应用风扇曲线"
+
+#. A message with “Undo”, for 10 seconds after a risky change. That message: what was changed. {n} is how many power or temperature limits of Custom mode were set higher; “Custom” is a thermal mode. The fan curve is the one of the Performance page; “GPU overclock” is the setting of the Game tools page, now set to “Always”.
+#: crates/legion-control/src/strings.rs
+msgid "GPU overclock on at all times"
+msgstr "GPU 超频始终开启"
 
 #. Messages about the system service. After “The Legion Control service isn’t running”.
 #: crates/legion-control/src/strings.rs
@@ -856,10 +918,20 @@ msgstr "仅在其他显卡上测试过"
 msgid "the graphics card can’t be found"
 msgstr "找不到显卡"
 
-#. Why something is not available. Short reason after “Unavailable · ”. LenovoLegionLinux is the name of another program; keep it. Both change the same settings, so this one stays off.
+#. Why something is not available. Short reason after “Unavailable · ”. LenovoLegionLinux is the name of another program; keep it. Its driver works with this laptop and changes the same settings, so this one stays off.
 #: crates/legion-control/src/strings.rs
-msgid "the LenovoLegionLinux module is loaded"
-msgstr "已加载 LenovoLegionLinux 模块"
+msgid "the LenovoLegionLinux module is in use"
+msgstr "LenovoLegionLinux 模块正在使用中"
+
+#. Why something is not available. Short reason after “Unavailable · ”. LenovoLegionLinux is the name of another program, GameZone the part of the firmware that the thermal modes go through: keep both. That program's driver took it before Linux's own driver could, for as long as the laptop runs this time.
+#: crates/legion-control/src/strings.rs
+msgid "LenovoLegionLinux holds the GameZone interface in this start"
+msgstr "LenovoLegionLinux 在本次启动中占用 GameZone 接口"
+
+#. Why something is not available. Short reason after “Unavailable · ”. LenovoLegionLinux is the name of another program, GameZone the part of the firmware that the thermal modes go through: keep both. Linux's own driver for it is not there, so only that program's driver could set the mode, and this app does not use it.
+#: crates/legion-control/src/strings.rs
+msgid "Linux’s GameZone driver is missing while LenovoLegionLinux is in use"
+msgstr "使用 LenovoLegionLinux 时缺少 Linux 自带的 GameZone 驱动"
 
 #. How far this laptop was tested. Badge next to the machine type on the System page: how far the app was tested on this laptop. At most about 18 letters. The project tested the app on this laptop model.
 #: crates/legion-control/src/strings.rs
@@ -1210,7 +1282,7 @@ msgstr "{h} 小时"
 msgid "{h} h {min} min"
 msgstr "{h} 小时 {min} 分钟"
 
-#. Tiles of the Dashboard. On the CPU’s tile: "4.52 GHz · 27 % load". At most about 20 letters with the number, the rest is cut off.
+#. Tiles of the Dashboard. On the CPU’s tile: "4.52 GHz · 27 % load". At most about 20 letters with the number, the rest is cut off. Where the service reports what the processor draws, the tile shows clock, load and power as the GPU's tile does, "4.52 GHz · 27 % · 38 W", without this text.
 #: crates/legion-control/src/strings.rs
 #, python-brace-format
 msgid "{percent} load"
@@ -1786,6 +1858,22 @@ msgstr "请选择一项。养护模式和快速充电不能同时运行，选择
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "如果在笔记本电脑关机期间有其他因素（例如 BIOS 设置）更改了此模式，Legion Control 会在下次启动时恢复您的选择。"
 
+#. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Turn it off"
+msgstr "关闭"
+
+#. Battery & power page: Charging mode. Title of a message after that button. “Preserve Battery Health” is the name of one of two choices in GNOME Settings › Power › Battery Charging (the other is “Maximize Charge”): use the name it has in your language's GNOME.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Couldn’t turn off “Preserve Battery Health”"
+msgstr "无法关闭“延长电池寿命”"
+
+#. Battery & power page: Charging mode. Under the charging modes while GNOME’s “Preserve Battery Health” is on and {mode} is chosen: Normal or Rapid charge. “Preserve Battery Health” is the name of one of two choices in GNOME Settings › Power › Battery Charging (the other is “Maximize Charge”): use the name it has in your language's GNOME. Conservation is a charging mode. A button “Turn it off” follows.
+#: crates/legion-control/src/pages/battery/strings.rs
+#, python-brace-format
+msgid "GNOME’s “Preserve Battery Health” is on: it sets Conservation again at the next start. Turn it off to keep {mode}."
+msgstr "GNOME 的“延长电池寿命”已开启：下次启动时会重新设为养护模式。关闭此选项即可保留“{mode}”。"
+
 #. Battery & power page: Charging mode. Title of a charging mode. The charging mode that is “Rapid” elsewhere. At most about 22 letters.
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Rapid charge"
@@ -1893,6 +1981,28 @@ msgstr "充满时 {full} Wh"
 msgid "Voltage {value} V"
 msgstr "电压 {value} V"
 
+#. Battery & power page: Battery panel. Under the time to full: how fast the battery takes in energy now. {power} is "22.3 W".
+#: crates/legion-control/src/pages/battery/strings.rs
+#, python-brace-format
+msgid "Charging at {power}"
+msgstr "充电功率 {power}"
+
+#. Battery & power page: Battery panel. Under the time left: how long the laptop has run on battery since the charger was unplugged, the time it slept included. Unplugged less than a minute ago.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "On battery for less than a minute"
+msgstr "使用电池不到一分钟"
+
+#. Battery & power page: Battery panel. Under the time left: how long the laptop has run on battery since the charger was unplugged, the time it slept included. {time} is “1 h 10 min”.
+#: crates/legion-control/src/pages/battery/strings.rs
+#, python-brace-format
+msgid "On battery for {time}"
+msgstr "已使用电池 {time}"
+
+#. Battery & power page: Battery panel. Tooltip of “On battery for 1 h 10 min”. Asleep: in suspend, with the lid closed.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Since the charger was unplugged, time asleep included"
+msgstr "自拔下电源起计算，包括睡眠时间"
+
 #. Battery & power page: Battery panel. Under “Adapter”. {power} is what the laptop uses: "41.0 W".
 #: crates/legion-control/src/pages/battery/strings.rs
 #, python-brace-format
@@ -1950,6 +2060,11 @@ msgstr "功耗"
 #: crates/legion-control/src/pages/dashboard/panels/strings.rs
 msgid "The whole processor, its integrated graphics included"
 msgstr "整个处理器，包括其集成显卡"
+
+#. Details under a tile of the Dashboard: CPU. Tooltip of “Power” where the processor counts its own energy.
+#: crates/legion-control/src/pages/dashboard/panels/strings.rs
+msgid "The whole processor package, as it counts its own energy: the mean of 2 seconds or more, in whole watts"
+msgstr "整个处理器封装，按其自身的能耗计数：至少 2 秒的平均值，以整瓦计"
 
 #. Details under a tile of the Dashboard: CPU. Before two numbers: "8 / 16".
 #: crates/legion-control/src/pages/dashboard/panels/strings.rs
@@ -3117,6 +3232,24 @@ msgstr "锁定未生效"
 msgid "the lock isn’t running"
 msgstr "锁定服务未运行"
 
+#. Graphics & display page: The NVIDIA GPU awake on battery in plain Hybrid. Button next to the message that the NVIDIA GPU has stayed awake on battery, and in its notification. “Hybrid-Auto” is the name of a GPU mode: it stays.
+#: crates/legion-control/src/pages/graphics/strings.rs
+msgid "Use Hybrid-Auto"
+msgstr "使用 Hybrid-Auto"
+
+#. Graphics & display page: The NVIDIA GPU awake on battery in plain Hybrid. Under the GPU modes while Hybrid runs on battery and the NVIDIA GPU has not slept for minutes. {time} is "5 min" or "1 h 10 min".
+#: crates/legion-control/src/pages/graphics/strings.rs
+#, python-brace-format
+msgid "On battery, the NVIDIA GPU has been awake for {time}."
+msgstr "使用电池时，NVIDIA 显卡已保持唤醒 {time}。"
+
+#. Graphics & display page: The NVIDIA GPU awake on battery in plain Hybrid. After “On battery, the NVIDIA GPU has been awake for 5 min.”: the user's programs that have it open. {programs} is a list of names, such as “Blender and Steam”; the form goes by how many they are.
+#: crates/legion-control/src/pages/graphics/strings.rs
+#, python-brace-format
+msgid "Used by {programs}. Closing it may let the GPU sleep."
+msgid_plural "Used by {programs}. Closing them may let the GPU sleep."
+msgstr[0] "{programs} 正在使用它。关闭后，GPU 可能会进入休眠。"
+
 #. Graphics & display page: Message about a restart. Title: the GPU mode changes when the laptop restarts.
 #: crates/legion-control/src/pages/graphics/strings.rs
 msgid "Restart pending"
@@ -3513,6 +3646,40 @@ msgstr "此笔记本电脑暂不支持 RGB 灯光"
 #: crates/legion-control/src/pages/keyboard/strings.rs
 msgid "This laptop model was not tested with the app yet, so only the backlight and key settings the kernel reports are shown above."
 msgstr "此笔记本型号尚未经过本应用测试，因此上方仅显示内核报告的背光和按键设置。"
+
+#. Keyboard & lighting page: RGB lighting. Right of the heading “RGB lighting”, where the keyboard's lighting controller was found by its USB ids: the kind of keyboard. At most about 24 letters. Four parts of the keyboard light up, each in one colour.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+msgid "4-zone RGB keyboard"
+msgstr "4 区 RGB 键盘"
+
+#. Keyboard & lighting page: RGB lighting. Right of the heading “RGB lighting”, where the keyboard's lighting controller was found by its USB ids: the kind of keyboard. At most about 24 letters. Every key lights up in a colour of its own.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+msgid "Per-key RGB keyboard"
+msgstr "单键 RGB 键盘"
+
+#. Keyboard & lighting page: RGB lighting. Under “RGB lighting comes in a later version”, where the keyboard's lighting controller was found by its USB ids: other free apps that set its colours. {id} is the controller's USB vendor and product number, such as 048d:c975. OpenRGB and L5P-Keyboard-RGB are names of apps: they stay.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+#, python-brace-format
+msgid "OpenRGB and L5P-Keyboard-RGB list this controller (USB ID {id}) and can set its colours."
+msgstr "OpenRGB 和 L5P-Keyboard-RGB 的支持列表中有此控制器（USB ID {id}），可设置其颜色。"
+
+#. Keyboard & lighting page: RGB lighting. Under “RGB lighting comes in a later version”, where the keyboard's lighting controller was found by its USB ids: other free apps that set its colours. {id} is the controller's USB vendor and product number, such as 048d:c975. OpenRGB and L5P-Keyboard-RGB are names of apps: they stay.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+#, python-brace-format
+msgid "OpenRGB lists this controller (USB ID {id}) and can set its colours."
+msgstr "OpenRGB 的支持列表中有此控制器（USB ID {id}），可设置其颜色。"
+
+#. Keyboard & lighting page: RGB lighting. Under “RGB lighting comes in a later version”, where the keyboard's lighting controller was found by its USB ids: other free apps that set its colours. {id} is the controller's USB vendor and product number, such as 048d:c975. OpenRGB and L5P-Keyboard-RGB are names of apps: they stay.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+#, python-brace-format
+msgid "L5P-Keyboard-RGB lists this controller (USB ID {id}) and can set its colours."
+msgstr "L5P-Keyboard-RGB 的支持列表中有此控制器（USB ID {id}），可设置其颜色。"
+
+#. Keyboard & lighting page: RGB lighting. Under “RGB lighting comes in a later version”, where the keyboard's lighting controller was found by its USB ids: other free apps that set its colours. {id} is the controller's USB vendor and product number, such as 048d:c975. OpenRGB and L5P-Keyboard-RGB are names of apps: they stay.
+#: crates/legion-control/src/pages/keyboard/strings.rs
+#, python-brace-format
+msgid "Apps such as OpenRGB support many Lenovo keyboards: look for this controller (USB ID {id}) in their lists."
+msgstr "OpenRGB 等应用支持许多 Lenovo 键盘：请在其支持列表中查找此控制器（USB ID {id}）。"
 
 #. Macros page: State of the macros. Badge. The input service is the part of the app that records and plays macros.
 #: crates/legion-control/src/pages/macros/strings.rs
@@ -4080,8 +4247,8 @@ msgstr "自定义模式保持关闭"
 
 #. Performance & cooling page: Custom mode. Under “Custom mode stays off”. LenovoLegionLinux is the name of another program and legion_laptop the name of its kernel module: both stay. “Custom” is a thermal mode.
 #: crates/legion-control/src/pages/performance/strings.rs
-msgid "The LenovoLegionLinux kernel module (legion_laptop) is loaded and changes the same settings. Custom mode, power limits and the fan curve stay off while it is loaded."
-msgstr "已加载 LenovoLegionLinux 内核模块（legion_laptop），它会更改相同的设置。加载期间，自定义模式、功耗限制和风扇曲线保持关闭。"
+msgid "The LenovoLegionLinux kernel module (legion_laptop) is in use on this laptop and changes the same settings. Custom mode, power limits and the fan curve stay off while it is."
+msgstr "此笔记本电脑正在使用 LenovoLegionLinux 内核模块（legion_laptop），它会更改相同的设置。在其使用期间，自定义模式、功耗限制和风扇曲线保持关闭。"
 
 #. Performance & cooling page: Custom mode. Warning; also after “Unavailable · ” on the card of Custom mode and after “Custom unavailable · ” on the Dashboard: the app left Custom mode because the CPU’s temperature can’t be read. “Custom” and “Balanced” are thermal modes.
 #: crates/legion-control/src/pages/performance/strings.rs
@@ -4109,6 +4276,40 @@ msgstr "已从自定义模式切换到平衡模式 · CPU 温度 {temperature}"
 #, python-brace-format
 msgid "Where the stock modes differ from the firmware table ({limits}), the slider’s tooltip gives both values."
 msgstr "对于出厂模式与固件表不一致的项（{limits}），滑块的提示会同时显示两个数值。"
+
+#. Performance & cooling page: Custom mode. Before three buttons named after the thermal modes Quiet, Balanced and Performance; each sets the limits below to that mode's values. At most about 20 letters.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Start from"
+msgstr "起始值取自"
+
+#. Performance & cooling page: Custom mode. Tooltip of such a button. {mode} is “Quiet”, “Balanced” or “Performance”, a thermal mode as the laptop came with it; “Custom” is a thermal mode too. {limits} are names of sliders, such as “GPU temperature limit”.
+#: crates/legion-control/src/pages/performance/strings.rs
+#, python-brace-format
+msgid "Sets the limits to the values of {mode} mode, which the ticks under the sliders show."
+msgstr "将各项限制设为{mode}模式的数值，即滑块下方刻度所示的值。"
+
+#. Performance & cooling page: Custom mode. Tooltip of such a button. {mode} is “Quiet”, “Balanced” or “Performance”, a thermal mode as the laptop came with it; “Custom” is a thermal mode too. {limits} are names of sliders, such as “GPU temperature limit”.
+#: crates/legion-control/src/pages/performance/strings.rs
+#, python-brace-format
+msgid "Outside the Custom range, so left as they are: {limits}."
+msgstr "超出自定义模式的范围，因此保持不变：{limits}。"
+
+#. Performance & cooling page: Custom mode. Tooltip of such a button. {mode} is “Quiet”, “Balanced” or “Performance”, a thermal mode as the laptop came with it; “Custom” is a thermal mode too. {limits} are names of sliders, such as “GPU temperature limit”. After the first sentence, when the button has nothing left to change.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Every limit has this value already."
+msgstr "所有限制均已是此数值。"
+
+#. Performance & cooling page: Custom mode. Tooltip and name of the small button beside a slider's number, while the slider is not at its default: it sets the default again. {value} is “85 W” or “87 °C”.
+#: crates/legion-control/src/pages/performance/strings.rs
+#, python-brace-format
+msgid "Back to the default, {value}"
+msgstr "恢复默认值：{value}"
+
+#. Performance & cooling page: Custom mode. Under the slider “CPU short-term power limit” while it is lower than the CPU long-term power limit. {value} is the long-term limit, such as “85 W”.
+#: crates/legion-control/src/pages/performance/strings.rs
+#, python-brace-format
+msgid "Below the long-term limit of {value}: under long loads the CPU stays at this lower limit."
+msgstr "低于 {value} 的长时限制：长时间负载下，CPU 会保持在这个较低的限制。"
 
 #. Performance & cooling page: Custom mode. Name of a slider.
 #: crates/legion-control/src/pages/performance/strings.rs
@@ -4292,6 +4493,26 @@ msgstr "驱动未加载"
 #: crates/legion-control/src/pages/performance/strings.rs
 msgid "From the processor’s own sensor"
 msgstr "来自处理器自身的传感器"
+
+#. Performance & cooling page: Fans. Under the heading “Fans”: what decides how fast they turn right now, so that loud fans have a reason. Short; more than about 45 letters take two lines. The fans follow the firmware's own curve for the thermal mode.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Firmware curve in control"
+msgstr "由固件曲线控制"
+
+#. Performance & cooling page: Fans. Under the heading “Fans”: what decides how fast they turn right now, so that loud fans have a reason. Short; more than about 45 letters take two lines. The fan curve below, which the user drew. “Custom” is a thermal mode.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Your fan curve in control (Custom mode)"
+msgstr "由您的风扇曲线控制（自定义模式）"
+
+#. Performance & cooling page: Fans. Under the heading “Fans”: what decides how fast they turn right now, so that loud fans have a reason. Short; more than about 45 letters take two lines. The fans run at full speed because the switch “Fans at full speed”, below this line, is on.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Full speed · the switch below is on"
+msgstr "全速 · 下方的开关已开启"
+
+#. Performance & cooling page: Fans. Under the heading “Fans”: what decides how fast they turn right now, so that loud fans have a reason. Short; more than about 45 letters take two lines. The watchdog is the part of the app that turns the fans up when the laptop is too hot.
+#: crates/legion-control/src/pages/performance/strings.rs
+msgid "Full speed · temperature watchdog"
+msgstr "全速 · 过热保护"
 
 #. Performance & cooling page: Fan curve. Under the heading “Fan curve”. Level: one of ten speeds of the fans.
 #: crates/legion-control/src/pages/performance/strings.rs
@@ -4587,6 +4808,36 @@ msgstr "散热模式改变时通知"
 msgid "While the window is in the background, for example after Fn+Q or a change by another app"
 msgstr "窗口在后台时，例如按下 Fn+Q 或其他应用更改了模式后"
 
+#. Settings page: Start-up and notifications. Switch under “Start at login”, while the icon in the top bar is shown. The top bar is the desktop’s, with the clock.
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "Start hidden in the top bar"
+msgstr "启动时隐藏到顶栏"
+
+#. Settings page: Start-up and notifications. Under that switch. Game actions: what the app does when a game starts (Game tools page).
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "At login only the icon appears, not the window. Notifications and game actions work without it"
+msgstr "登录时只显示图标，不打开窗口。通知和游戏操作无需窗口也能运行"
+
+#. Settings page: Start-up and notifications. Switch. The NVIDIA GPU is the dedicated one, which can sleep.
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "Notify when the NVIDIA GPU stays awake on battery"
+msgstr "NVIDIA 显卡在使用电池时保持唤醒则通知"
+
+#. Settings page: Start-up and notifications. Under that switch. “Hybrid” is the name of a GPU mode: it stays.
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "In Hybrid, after 2 minutes, with the programs that use it. At most once until you plug in again"
+msgstr "在 Hybrid 模式下，2 分钟后通知，并列出使用它的程序。重新接通电源前最多通知一次"
+
+#. Settings page: Start-up and notifications. Switch. The charging mode: Normal, Conservation or Rapid charge, as chosen in the app.
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "Notify when the charging mode is set back"
+msgstr "充电模式恢复时通知"
+
+#. Settings page: Start-up and notifications. Under that switch. BIOS setup: the firmware’s own settings before the system starts.
+#: crates/legion-control/src/pages/settings/strings.rs
+msgid "After a start, when the firmware or BIOS setup had changed the mode you chose. If it can’t be set back, you are always told"
+msgstr "启动后，如果固件或 BIOS 设置更改了您选择的模式，则发出通知。如果无法恢复，则始终会通知您"
+
 #. Settings page: Start-up and notifications. How often the sensors are read; the choices are “1 second” to “5 seconds”.
 #: crates/legion-control/src/pages/settings/strings.rs
 msgid "Sensor refresh"
@@ -4837,6 +5088,37 @@ msgstr "未加载 · 只有签名所用的密钥注册后，Secure Boot 才会�
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Not used on this model"
 msgstr "此型号不使用"
+
+#. System page: This laptop. Under “LenovoLegionLinux” (the name of another program, whose driver is legion_laptop): its driver is loaded but works with nothing on this laptop, so the app keeps every setting (Ubuntu 26.04's version of it does so on Linux 7.0).
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Loaded, but not in use on this laptop · this app keeps all its functions"
+msgstr "已加载，但此笔记本电脑未使用 · 本应用的全部功能保持不变"
+
+#. System page: This laptop. Under “LenovoLegionLinux”, on a laptop where this app could offer these settings: its driver works with this laptop and changes them too, so the app leaves them alone while it does. “Custom” is a thermal mode.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "In use · Custom mode, the fan curve and the GPU modes stay off while it is in use"
+msgstr "正在使用 · 在其使用期间，自定义模式、风扇曲线和 GPU 模式保持关闭"
+
+#. System page: This laptop. Under “LenovoLegionLinux”: as above, and its driver took the part of the firmware that the thermal modes go through before Linux's own driver could, so no thermal mode can be chosen for as long as the laptop runs this time (at the next start the same may happen again). GameZone is the name of that part of the firmware; keep it. “Custom” is a thermal mode.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "In use and holds GameZone · no thermal modes in this start; Custom mode, the fan curve and the GPU modes stay off"
+msgstr "正在使用，且占用 GameZone 接口 · 本次启动无法选择散热模式；自定义模式、风扇曲线和 GPU 模式保持关闭"
+
+#. System page: This laptop. Under “LenovoLegionLinux”, on a laptop where this app offers only what Linux's own drivers do: its driver works with this laptop.
+#: crates/legion-control/src/pages/system/strings.rs
+msgctxt "LenovoLegionLinux"
+msgid "In use"
+msgstr "正在使用"
+
+#. System page: This laptop. Under “LenovoLegionLinux”, on such a laptop: its driver works with this laptop, and this app reads the temperatures and fan speeds it shows, never changing them. “Performance & cooling” is a page of the app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "In use · its sensors are read on the Dashboard and the Performance & cooling page"
+msgstr "正在使用 · “仪表盘”和“性能与散热”页面会读取其传感器"
+
+#. System page: This laptop. Under “LenovoLegionLinux”, on such a laptop: its driver took the part of the firmware that the thermal modes go through before Linux's own driver could, so no thermal mode can be chosen for as long as the laptop runs this time (at the next start the same may happen again). GameZone is the name of that part of the firmware; keep it.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "In use and holds GameZone · no thermal modes in this start"
+msgstr "正在使用，且占用 GameZone 接口 · 本次启动无法选择散热模式"
 
 #. System page: This laptop. State of the dedicated GPU, after its driver and “ · ”.
 #: crates/legion-control/src/pages/system/strings.rs
@@ -5604,6 +5886,16 @@ msgstr "只读，通过 legion_control_wmi 内核模块"
 msgid "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors"
 msgstr "只读，通过内核的 lenovo-wmi-other 驱动：见“传感器”"
 
+#. System page: Compatibility. Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page of the app; Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors, the Dashboard and the Performance & cooling page · not tested with Legion Control on this model"
+msgstr "只读，通过内核的 lenovo-wmi-other 驱动：见“传感器”、“仪表盘”和“性能与散热”页面 · 未在此型号上用 Legion Control 测试"
+
+#. System page: Compatibility. Under “Sensors through LenovoLegionLinux”: the temperatures and fan speeds of another program's driver are read, never changed; on this model they were not tested with this app. Sensors is the card above on this page; “Performance & cooling” is a page of the app; Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Read-only: fan speeds and the GPU temperature on the Dashboard and the Performance & cooling page, all of that module’s sensors under Sensors · not tested with Legion Control on this model"
+msgstr "只读：“仪表盘”和“性能与散热”页面上的风扇转速和 GPU 温度，以及“传感器”中该模块的全部传感器 · 未在此型号上用 Legion Control 测试"
+
 #. System page: Compatibility. Under a feature that the model has, but that doesn't work right now.
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Not detected right now: needs this version’s kernel module and system service"
@@ -5731,7 +6023,31 @@ msgstr "核心最高 {core}，显存最高 {memory} · 需要原装适配器"
 msgid "Core up to {core}, memory up to {memory}"
 msgstr "核心最高 {core}，显存最高 {memory}"
 
+#. The list of keyboard shortcuts (Ctrl+?). Title of the window that lists the keyboard shortcuts.
+#: crates/legion-control/src/shortcuts.rs
+msgid "Keyboard shortcuts"
+msgstr "键盘快捷键"
+
+#. The list of keyboard shortcuts (Ctrl+?). Heading in that list, over the names of the app's pages.
+#: crates/legion-control/src/shortcuts.rs
+msgctxt "shortcuts"
+msgid "Pages"
+msgstr "页面"
+
+#. The list of keyboard shortcuts (Ctrl+?). Heading in that list, over Settings, this list and Quit.
+#: crates/legion-control/src/shortcuts.rs
+msgctxt "shortcuts"
+msgid "General"
+msgstr "常规"
+
+#. The list of keyboard shortcuts (Ctrl+?). Ctrl+Z. After a risky change (a higher power limit, a fan curve), a message offers “Undo” for 10 seconds: the key does the same.
+#: crates/legion-control/src/shortcuts.rs
+msgid "Undo, while a message offers it"
+msgstr "撤销（在消息提供撤销时）"
+
+#. The list of keyboard shortcuts (Ctrl+?). Ends the app.
 #. Tray: Menu of the icon in the top bar. Ends the app.
+#: crates/legion-control/src/shortcuts.rs
 #: crates/legion-control/src/tray/strings.rs
 msgid "Quit"
 msgstr "退出"
@@ -5804,6 +6120,21 @@ msgstr "Hybrid-Auto 未生效"
 #: crates/legion-control/src/tray/strings.rs
 msgid "The NVIDIA GPU isn’t locked on battery."
 msgstr "使用电池时 NVIDIA 显卡未被锁定。"
+
+#. Tray: Notifications. Title, when the laptop runs on battery in the GPU mode Hybrid and the NVIDIA GPU has not slept for a while.
+#: crates/legion-control/src/tray/strings.rs
+msgid "NVIDIA GPU awake on battery"
+msgstr "NVIDIA 显卡在使用电池时保持唤醒"
+
+#. Tray: Notifications. Title, once: the NVIDIA GPU never sleeps on this laptop.
+#: crates/legion-control/src/tray/strings.rs
+msgid "The NVIDIA GPU can’t sleep"
+msgstr "NVIDIA 显卡无法休眠"
+
+#. Tray: Notifications. Under “The NVIDIA GPU can’t sleep”. Power saving: its runtime power management, which lets it sleep while unused. “RTX 30” is a series of NVIDIA GPUs: it stays.
+#: crates/legion-control/src/tray/strings.rs
+msgid "Its power saving is switched off, so it uses the battery even when idle. The NVIDIA driver switches it on by default only for RTX 30 and newer laptop GPUs."
+msgstr "其节能功能已关闭，因此即使空闲也会消耗电池电量。NVIDIA 驱动默认仅为 RTX 30 及更新的笔记本显卡开启此功能。"
 
 #. Tray: Notifications. Under “NVIDIA GPU still in use”: "Blender and Steam keep it on. Close them to save battery." {names} are programs; the form goes by how many they are.
 #: crates/legion-control/src/tray/strings.rs

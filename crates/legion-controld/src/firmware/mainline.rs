@@ -1,4 +1,4 @@
-//! Custom mode through the standard drivers (docs/DESIGN.md §4.1.1), on a machine type of
+//! Custom mode through the standard drivers, on a machine type of
 //! `support::MAINLINE_TESTED` whose owner tested it (`Capabilities::mainline_custom`): Custom is
 //! GameZone's `custom` profile, and its CPU limits are the `current_value` files of
 //! lenovo-wmi-other ([`Target::MainlineLimit`]). There is no slot initialisation, no fan curve and
@@ -394,7 +394,7 @@ fn mode_unknown(state: &State) -> bool {
     state.thermal_mode.is_none() && !state.extreme_active
 }
 
-/// The re-apply rules of Custom through lenovo-wmi-other (docs/DESIGN.md §4.1.1). Custom is the
+/// The re-apply rules of Custom through lenovo-wmi-other. Custom is the
 /// mode GameZone reports; plugged in is the laptop's own adapter input online.
 pub(super) fn mainline_decision(change: &Change<'_>, selected: bool) -> MainlineAction {
     let custom = change.after.thermal_mode == Some(ThermalMode::Custom);

@@ -447,6 +447,7 @@ pub fn model_report(ctx: report::Context) -> ModelReport {
                 files: words("fan1_input fan1_label fan2_input fan2_label"),
             }],
             firmware_attributes: Default::default(),
+            lenovo_legion_linux: None,
         },
         support: report::SupportPart {
             status: "verified",

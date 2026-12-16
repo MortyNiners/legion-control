@@ -1,4 +1,4 @@
-//! Numpad macro engine of the user session (docs/DESIGN.md §6): records key sequences and
+//! Numpad macro engine of the user session: records key sequences and
 //! plays them back through a uinput device when a numpad key is pressed with NumLock on. Runs in
 //! the app/tray process of the logged-in user, never in the root daemon; `/dev/uinput` and
 //! keyboard access come from `data/70-legion-control.rules` (uaccess), which is installed only on
@@ -37,7 +37,7 @@ const PACKAGE_COMMAND: &str = "/usr/sbin/legion-control-keyboard-access";
 
 /// How Legion Control was installed, which decides the commands that set up keyboard access and
 /// remove it: the Debian package's own command, or `scripts/install.sh` in the folder of the
-/// source code. Neither is run by the app: it is the user's choice (docs/ARCHITECTURE.md, rule 14).
+/// source code. Neither is run by the app: it is the user's choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Install {
     /// The Debian package: its command is installed.

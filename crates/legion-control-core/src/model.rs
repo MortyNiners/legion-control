@@ -91,7 +91,7 @@ impl PowerSource {
 }
 
 /// The thermal mode the daemon switches to when the charger is connected or removed
-/// (docs/DESIGN.md 4.4). Off by default; the modes are kept while it is off.
+/// Off by default; the modes are kept while it is off.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PowerSourceModes {
     pub enabled: bool,
@@ -165,8 +165,8 @@ impl BatteryMode {
 }
 
 /// The service set the user's charging mode back when it started in a new boot: something had
-/// changed it while Linux was not running, such as the firmware or BIOS setup (docs/ARCHITECTURE.md,
-/// rule 15). [`State::battery_mode_restore`] reports it for the rest of that boot.
+/// changed it while Linux was not running, such as the firmware or BIOS setup.
+/// [`State::battery_mode_restore`] reports it for the rest of that boot.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatteryModeRestore {
     /// The mode found at the start, set while the laptop was off.
@@ -191,7 +191,7 @@ pub enum Feature {
     FanSensors,
     WinKeyLock,
     TouchpadLock,
-    /// Firmware features (docs/DESIGN.md 2).
+    /// Firmware features.
     PanelOverdrive,
     FanFullSpeed,
     FanCurve,
@@ -222,7 +222,7 @@ pub enum CustomLimit {
 }
 
 impl CustomLimit {
-    /// The order the daemon writes them in after entering Custom (docs/DESIGN.md 4.1).
+    /// The order the daemon writes them in after entering Custom.
     pub const ALL: [CustomLimit; 7] = [
         Self::CpuLongTerm,
         Self::CpuShortTerm,
@@ -729,6 +729,27 @@ pub struct Capabilities {
     /// else changed it while the laptop was off (`State::battery_mode_restore`). False in an older
     /// service, without charging modes and where the service cannot tell one boot from another.
     pub battery_mode_restore: bool,
+    /// The service reports what the CPU package draws (`State::cpu_power_watts`), from the RAPL
+    /// energy counter of powercap, which only root may read. False where the kernel has no such
+    /// zone or the service cannot read it, and in an older service; left out of the JSON then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cpu_power: bool,
+    /// The app may read the sensors of the LenovoLegionLinux module (`support::LLL_CONFIRMED`,
+    /// "Sensors through LenovoLegionLinux"), read only, as `Support::lll_sensors` says and only
+    /// without that module's `force`, which only root can read. Nothing is offered or read by the
+    /// service for them. False everywhere else and in an older service; left out of the JSON then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lll_sensors: bool,
+    /// The load of that module that `lll_sensors` is for: the inode of `/sys/module/legion_laptop`
+    /// (`lll::instance`), the same before and after the service read its `force`. The app reads
+    /// only that load, so a later one (`rmmod`, then `modprobe`, perhaps with `force=1`) is read
+    /// only after the service's next start. Set with `lll_sensors` alone; left out of the JSON
+    /// otherwise.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_opt"
+    )]
+    pub lll_instance: Option<u64>,
     #[serde(deserialize_with = "lenient_vec")]
     pub unavailable: Vec<Unavailable>,
 }
@@ -799,7 +820,7 @@ pub struct State {
     pub temps: Vec<TempReading>,
     pub dgpu: DgpuPower,
 
-    // Firmware features (docs/DESIGN.md 2).
+    // Firmware features.
     /// The mode the firmware really runs (GZ 55; Custom when `custom_active`). Differs from
     /// `thermal_mode` while a mode is held back, e.g. Performance on battery.
     #[serde(deserialize_with = "lenient_opt")]
@@ -848,6 +869,12 @@ pub struct State {
     /// (filled by the daemon, for the whole boot).
     #[serde(deserialize_with = "lenient_opt")]
     pub battery_mode_restore: Option<BatteryModeRestore>,
+    /// What the CPU package drew, in whole watts: the mean over the last 2 to 10 seconds of the
+    /// RAPL energy counter (filled by the daemon with `Capabilities::cpu_power`, never the counter
+    /// itself). `None` until two of its reads lie far enough apart, and without the capability;
+    /// left out of the JSON then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_power_watts: Option<u32>,
 }
 
 /// Errors returned by daemon setters (mapped to D-Bus errors `io.github.legioncontrol.Error.*`).

@@ -40,6 +40,37 @@ failed is /var/lib/dkms/legion-control-wmi/<version>/build/make.log. A module
 loaded by hand (sudo modprobe legion_control_wmi) needs the service restarted
 too: sudo systemctl restart legion-controld.
 
+LenovoLegionLinux
+-----------------
+
+LenovoLegionLinux (https://github.com/johnfanv2/LenovoLegionLinux) is another
+project with a kernel module of its own, legion_laptop, which changes the same
+settings. This package does not need it, suggest it or remove it.
+
+- Ubuntu 26.04's lenovolegionlinux-dkms (0.0.20) does nothing on its Linux 7.0
+  kernel: the module loads (lsmod shows it), but it matches only the ACPI id
+  PNP0C09, which Linux 7.0's own acpi-ec driver holds, so it works with no
+  laptop. Legion Control then keeps everything; the System page says
+  "Loaded, but not in use on this laptop".
+- Newer upstream releases bind on Linux 7.x (on the tested laptop's BIOS
+  family from 0.0.27 on). While their module is in use (bound to the
+  laptop), Legion Control turns Custom mode, the power limits, the fan curve
+  and, on the tested laptop, the GPU modes off: both would change them.
+- On the tested laptop (82RG) installing it takes the thermal modes away: its
+  WMI driver legion_wmi holds the firmware's GameZone interface whenever it
+  binds before the kernel's lenovo-wmi-gamezone, and its configuration for
+  that BIOS family (JUCN) does not leave GameZone to the kernel. Then no
+  thermal mode can be chosen in that boot; the app says why. Remove it (or
+  keep it from loading) to have them back.
+- On the 20 models listed in the README of the project, the app shows that
+  module's fan speeds and GPU temperature, read only, as "Sensors through
+  LenovoLegionLinux", while it is in use and
+  legion_control_wmi is not, and only from the load of the module whose force
+  parameter legion-controld read at its start (N). After a reload of the
+  module the Dashboard and the Performance page read nothing of it and say so,
+  until legion-controld has checked it again at its next start (restart it,
+  or the laptop).
+
 The GPU mode iGPU only
 ----------------------
 
@@ -47,6 +78,11 @@ A helper applies it at the start of Linux, before other file systems are
 mounted, and reads the chosen mode from /var/lib/legion-controld. With /var on
 a partition of its own it cannot read it: the laptop starts in Hybrid, and the
 app's Graphics page says why iGPU only was not applied.
+
+The helper runs before udev, so it does not see LenovoLegionLinux's module
+unless the initramfs loads it, and applies iGPU only all the same. When
+legion-controld then finds that module in use at its start, it offers no GPU
+mode and stores Hybrid for the next starts.
 
 Keyboard access for macros
 --------------------------

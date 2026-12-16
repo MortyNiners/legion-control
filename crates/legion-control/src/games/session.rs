@@ -2,7 +2,7 @@
 //! action remembers what it changed and is undone only if the setting still has the value the
 //! action set (a change the user made meanwhile wins). An action that is switched on or off while a
 //! game runs does the same at once. The thermal mode may also belong to the service's switch with the
-//! charger (docs/DESIGN.md 4.4): then the old one is not brought back. The GPU overclock has its
+//! charger: then the old one is not brought back. The GPU overclock has its
 //! own rules ([`super::overclock`]).
 
 use legion_control_core::{PowerSource, ThermalMode};

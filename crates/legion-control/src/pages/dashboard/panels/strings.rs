@@ -29,6 +29,9 @@ texts! {
     pub const PACKAGE_POWER: &str = "watts" | "Power";
     /// Tooltip of “Power”.
     pub const PACKAGE_POWER_TIP: &str = "The whole processor, its integrated graphics included";
+    /// Tooltip of “Power” where the processor counts its own energy.
+    pub const PACKAGE_POWER_MEAN_TIP: &str = "The whole processor package, as it counts its own \
+         energy: the mean of 2 seconds or more, in whole watts";
     /// Before two numbers: "8 / 16".
     pub const CORES_AND_THREADS: &str = "Cores / threads";
     /// Heading above a bar for each core of the processor.

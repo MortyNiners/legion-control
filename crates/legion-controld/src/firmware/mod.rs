@@ -1,9 +1,9 @@
-//! Firmware features (docs/DESIGN.md §4.1): panel overdrive, fans at full
+//! Firmware features: panel overdrive, fans at full
 //! speed, the fan curve, Custom mode with its CPU/GPU limits, re-applying Custom after
 //! thermal-mode events, AC changes and resume, and the temperature watchdog ([`watchdog`]).
 //! On a machine type whose owner tested Custom through lenovo-wmi-other
 //! (`Capabilities::mainline_custom`), Custom, its CPU limits and the watchdog go through
-//! [`mainline`] instead (docs/DESIGN.md §4.1.1).
+//! [`mainline`] instead.
 //! The user's choices persist in [`crate::store::FIRMWARE_FILE`] ([`settings`]).
 //!
 //! The hardware is written only through the setter helpers: [`setter::write_value`] (the
@@ -75,7 +75,7 @@ struct Inner {
     mainline_custom_seen: bool,
 }
 
-/// What a state read asks of a selected Custom mode (docs/DESIGN.md §4.1, "Re-apply").
+/// What a state read asks of a selected Custom mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reapply {
     Nothing,
@@ -159,7 +159,7 @@ impl Firmware {
         wrote
     }
 
-    /// SetThermalMode("custom") (docs/DESIGN.md §4.1, "Enter Custom"): the
+    /// SetThermalMode("custom"): the
     /// full-power adapter, `custom_prepare` (slot initialisation), `platform_profile`
     /// Performance then `custom`, a check that the firmware runs Custom, every limit in
     /// [`CustomLimit::ALL`] order, then the stored fan curve. Any failure after the profile
@@ -576,7 +576,7 @@ impl Firmware {
     }
 
     /// A Custom choice stored where Custom may not be used (another BIOS after an update, a
-    /// conflicting module, also one loaded since the start, the GPU gone): forgotten. Balanced
+    /// conflicting module, also one bound since the start, the GPU gone): forgotten. Balanced
     /// only while the firmware still runs Custom, since its limits may be empty or untested; any
     /// other mode is left alone.
     fn forget_custom(&self, hw: &Hw, change: &Change<'_>, reason: &str) -> bool {
@@ -650,9 +650,12 @@ impl Inner {
 }
 
 /// Why Custom, its limits and the fan curve may not be used now, in English: the support list
-/// read again, since the LenovoLegionLinux module may have been loaded or the NVIDIA GPU may have
-/// left the PCI bus after the start-up capabilities were made (docs/ARCHITECTURE.md, rule 6).
-/// Reads DMI, the cached PCI ids and `/sys/module` only: no firmware call.
+/// read again, since the LenovoLegionLinux module may have been bound or the NVIDIA GPU may have
+/// left the PCI bus after the start-up capabilities were made.
+/// Reads what `support::of` reads: DMI, the cached PCI ids, `/sys/module`, the links of that
+/// module's two drivers and the `driver` link of GameZone's WMI device (and, on a machine type of
+/// `LLL_CONFIRMED`, which never gets here, the kernel release and the `name` of each hwmon
+/// device). No firmware call.
 fn custom_refused_now(hw: &Hw) -> Option<String> {
     hw.sysfs
         .support()
@@ -683,7 +686,7 @@ fn custom_refusal(hw: &Hw) -> String {
         )
 }
 
-/// The re-apply rules of docs/DESIGN.md §4.1 for a selected Custom mode.
+/// The re-apply rules for a selected Custom mode.
 /// `firmware_selected` reads GZ 45 == 255 (Custom selected in the firmware, active or armed on
 /// battery); it is called only when the decision needs it.
 fn reapply_decision(change: &Change<'_>, firmware_selected: impl Fn() -> Option<bool>) -> Reapply {

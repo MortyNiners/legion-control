@@ -20,6 +20,7 @@ use zruntime::Event;
 use zruntime::lock::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 
 use crate::charging::Charging;
+use crate::cpu_power::CpuPower;
 use crate::firmware::Firmware;
 use crate::gpu::{self, Gpu};
 use crate::hooks::{Cause, Change};
@@ -157,11 +158,12 @@ pub struct Ctx {
     pub sysfs: Sysfs,
     /// Detected once at start-up; the contract has no CapabilitiesChanged signal.
     caps: Arc<Capabilities>,
-    /// The feature modules (docs/DESIGN.md 4).
+    /// The feature modules.
     firmware: Arc<Firmware>,
     gpu: Arc<Gpu>,
     power_modes: Arc<PowerModes>,
     charging: Arc<Charging>,
+    cpu_power: Arc<CpuPower>,
     auth: Authorization,
     emitter: SignalEmitter<'static>,
     /// Serialises all hardware access: validate → write → verify for setters, and
@@ -196,6 +198,7 @@ impl Ctx {
             gpu: hw.gpu,
             power_modes: hw.power_modes,
             charging: hw.charging,
+            cpu_power: hw.cpu_power,
             auth,
             emitter,
             hardware: AsyncMutex::new(()),
@@ -221,6 +224,7 @@ impl Ctx {
             gpu: self.gpu.clone(),
             power_modes: self.power_modes.clone(),
             charging: self.charging.clone(),
+            cpu_power: self.cpu_power.clone(),
         }
     }
 
@@ -503,7 +507,7 @@ fn after_read(hw: &Hw, change: &Change<'_>) -> bool {
     firmware || gpu || charging
 }
 
-/// Whether a read asks the firmware for the thermal mode (docs/ARCHITECTURE.md, safety rule 12).
+/// Whether a read asks the firmware for the thermal mode.
 /// With our kernel module (the 82RG) every read. Elsewhere it is read at start, after a
 /// write and a resume, when the kernel signalled a change (Fn+Q does), when the charger changed
 /// ([`read_hw_state`]) and otherwise every [`MODE_INTERVAL`].
@@ -521,8 +525,10 @@ async fn read_state(hw: &Hw, keep: Option<State>) -> (State, bool) {
 }
 
 /// The snapshot, with what the feature modules add (stored curve and limits, pending GPU mode,
-/// watchdog warning, the modes per power source).
+/// watchdog warning, the modes per power source, the CPU package power).
 fn read_hw_state(hw: &Hw, keep: Option<&State>) -> (State, bool) {
+    // First, so that the time between two looks at the energy counter is that between two reads.
+    let cpu_power = hw.cpu_power.look();
     let (mut state, mode_read) = match keep {
         None => (hw.sysfs.state(), true),
         Some(last) => {
@@ -544,6 +550,7 @@ fn read_hw_state(hw: &Hw, keep: Option<&State>) -> (State, bool) {
     hw.gpu.fill_state(&hw.sysfs, &mut state);
     hw.power_modes.fill_state(&mut state);
     hw.charging.fill_state(&mut state);
+    state.cpu_power_watts = cpu_power;
     (state, mode_read)
 }
 
@@ -672,7 +679,7 @@ impl Daemon {
             .await
     }
 
-    // Firmware features and GPU modes (docs/DESIGN.md 3).
+    // Firmware features and GPU modes.
 
     /// Panel overdrive on/off.
     async fn set_panel_overdrive(
@@ -962,10 +969,10 @@ mod tests {
         }
     }
 
-    /// docs/ARCHITECTURE.md, safety rule 6: on a laptop the project did not test, starting the
+    /// On a laptop the project did not test, starting the
     /// service writes nothing to the hardware, whatever an earlier run stored (unless the mode
     /// follows the charger, which the user turns on, or a charging mode the user chose was changed
-    /// while Linux was off, rule 15, `charging::tests`). The one exception is the way out of a
+    /// while Linux was off, `charging::tests`). The one exception is the way out of a
     /// Custom mode the firmware still runs, which another tool may have entered on an 82RG
     /// with another graphics card: Balanced (`firmware::tests`). Where Custom goes through
     /// lenovo-wmi-other (`mainline-tested*`) it is offered, and a stored choice the firmware no
@@ -1143,7 +1150,8 @@ mod tests {
     /// the 82RG under another machine type (our module bound with `force=1`), on the 82RG after
     /// each decision of the GPU start-up helper, and on `mainline-tested` (GPU modes without the
     /// MUX) after the helper ran and in a boot with the display on the NVIDIA GPU: the files in
-    /// `testdata/dbus/`, one pair per case.
+    /// `testdata/dbus/`, one pair per case (the inode of the LenovoLegionLinux module's folder,
+    /// which differs in each tree, as a stand-in).
     /// Any change of behaviour there shows as a change of those files. Run the test with
     /// `LEGION_CONTROL_BLESS=1` to write them again, and read the difference before keeping it.
     #[test]
@@ -1261,13 +1269,28 @@ mod tests {
             }
             let hw = hw_started(sysfs, dir.path());
             let (state, _) = read_hw_state(&hw, None);
-            // Equal pretty JSON is equal compact JSON, which is what the bus carries.
+            // Equal pretty JSON is equal compact JSON, which is what the bus carries; but for the
+            // load of the LenovoLegionLinux module, the inode of its folder, which differs in each
+            // tree: checked here, and kept as a stand-in.
+            let mut caps = serde_json::to_string_pretty(&*hw.caps).unwrap();
+            if let Some(load) = hw.caps.lll_instance {
+                assert_eq!(
+                    Some(load),
+                    legion_control_core::lll::instance(&hw.sysfs),
+                    "{}",
+                    case.name
+                );
+                caps = caps.replace(
+                    &format!("\"lll_instance\": {load}"),
+                    "\"lll_instance\": \"(the inode of /sys/module/legion_laptop)\"",
+                );
+            }
             let answers = [
-                ("capabilities", serde_json::to_string_pretty(&*hw.caps)),
-                ("state", serde_json::to_string_pretty(&state)),
+                ("capabilities", caps),
+                ("state", serde_json::to_string_pretty(&state).unwrap()),
             ];
             for (what, json) in answers {
-                let text = json.unwrap() + "\n";
+                let text = json + "\n";
                 let file = format!("{}.{what}.json", case.name);
                 let path = folder.join(&file);
                 expected_files.push(file.clone());

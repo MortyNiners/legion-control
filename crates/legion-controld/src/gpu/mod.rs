@@ -1,4 +1,4 @@
-//! GPU features (docs/DESIGN.md 4.2):
+//! GPU features:
 //! * [`mux`]: the GPU working mode. The MUX (dGPU only) and iGPU only, which the
 //!   start-up helper in [`boot`] applies, are pending until the next boot (the daemon stores the
 //!   request and reports what the helper did). Hybrid-Auto, which the lock service in [`auto`]
@@ -25,7 +25,7 @@ use legion_control_core::read::{
     self, CODE_DRIVER_NOT_LOADED, CODE_GPU_BOOT_AFTER_RESTART, CODE_GPU_BOOT_NOT_RUN,
     CODE_GPU_BOOT_REQUEST_UNREAD, Sysfs,
 };
-use legion_control_core::support::GpuControl;
+use legion_control_core::support::{self, GpuControl};
 use legion_control_core::{
     Capabilities, ControlError, DgpuPower, Feature, GpuBootMode, GpuBootReason, GpuBootStatus,
     GpuMode, GpuOcLimits, GpuOverclock, State, ThermalMode, Unavailable, paths,
@@ -429,6 +429,37 @@ impl Gpu {
     }
 
     fn clear_stale_request(&self, inner: &mut Inner, hw: &Hw, change: &Change<'_>) -> bool {
+        let Some(why) = self.stale_reason(inner, hw, change) else {
+            return false;
+        };
+        match mux::save_request(&self.state, &mut inner.request, GpuBootMode::Hybrid) {
+            Ok(()) => {
+                info!("iGPU only request cleared, Hybrid stored for the next start-ups: {why}");
+                true
+            }
+            Err(err) => {
+                warn!("cannot clear the iGPU only request ({why}): {err}");
+                false
+            }
+        }
+    }
+
+    /// Why a stored iGPU-only request has to be cleared at the start, if it has to: for the log.
+    fn stale_reason(&self, inner: &Inner, hw: &Hw, change: &Change<'_>) -> Option<String> {
+        // The LenovoLegionLinux module bound at the start keeps every mode off, also Hybrid (it
+        // can move the MUX too): the request could not be taken back in the app. The start-up
+        // helper runs before udev, so it sees that module only where the initramfs loaded it.
+        let lll = hw.caps.unavailable.iter().find(|u| {
+            u.feature == Feature::GpuMode
+                && u.value.is_none()
+                && u.code == support::CODE_CONFLICTING_MODULE
+        });
+        if let Some(refusal) = lll.filter(|_| inner.request == GpuBootMode::IgpuOnly) {
+            return Some(format!(
+                "{}, so no GPU mode can be chosen in the app",
+                refusal.reason
+            ));
+        }
         let why = match self.interface {
             Interface::WithoutMux { display } => {
                 mux::stale_request_without_mux(inner.request, inner.boot.as_ref(), display)
@@ -447,23 +478,10 @@ impl Gpu {
         };
         // The helper could not read it in this boot, and will not in the next: a pending change
         // that no restart brings, as when a guard skips it.
-        let why = why.or_else(|| {
+        why.or_else(|| {
             (inner.request_unread && inner.request == GpuBootMode::IgpuOnly)
                 .then(|| "the start-up helper could not read it at this start-up".to_owned())
-        });
-        let Some(why) = why else {
-            return false;
-        };
-        match mux::save_request(&self.state, &mut inner.request, GpuBootMode::Hybrid) {
-            Ok(()) => {
-                info!("iGPU only request cleared, Hybrid stored for the next start-ups: {why}");
-                true
-            }
-            Err(err) => {
-                warn!("cannot clear the iGPU only request ({why}): {err}");
-                false
-            }
-        }
+        })
     }
 
     /// After a successful write of a stock thermal mode: Quiet resets the offsets to 0, the
@@ -483,8 +501,11 @@ impl Gpu {
     /// the choice of Hybrid-Auto are written ([`mux::set_mode_without_mux`]).
     pub fn set_gpu_mode(&self, hw: &Hw, mode: GpuMode) -> Result<Outcome, ControlError> {
         let mut inner = self.lock();
+        // Asked again: the LenovoLegionLinux module, bound after the start, can move the
+        // MUX too. Then Hybrid-Auto can still be left, which writes no firmware setting.
+        let lll = hw.sysfs.support().lll_refusal();
         if mode == GpuMode::Hybrid {
-            let mux_usable = hw.caps.gpu_modes.contains(&GpuMode::Hybrid);
+            let mux_usable = hw.caps.gpu_modes.contains(&GpuMode::Hybrid) && lll.is_none();
             let left = mux::leave_auto(
                 &hw.sysfs,
                 mux_usable,
@@ -500,6 +521,12 @@ impl Gpu {
             let name = serde_json::to_string(&mode).unwrap_or_default();
             return Err(ControlError::NotSupported(format!(
                 "GPU mode {name} on this machine"
+            )));
+        }
+        if let Some(refusal) = lll {
+            return Err(ControlError::NotSupported(format!(
+                "GPU modes: {}",
+                refusal.reason
             )));
         }
         let mut request = inner.request;

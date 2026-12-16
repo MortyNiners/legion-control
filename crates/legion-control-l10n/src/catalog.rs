@@ -48,7 +48,7 @@ pub fn template(texts: Vec<Entry>) -> Result<Catalog, String> {
     let header = Entry {
         notes: [
             "Texts of Legion Control, which is not affiliated with Lenovo.",
-            "Written by `cargo run -p legion-control-l10n`; see po/README.md.",
+            "Written by `cargo run -p legion-control-l10n`.",
         ]
         .map(str::to_owned)
         .to_vec(),

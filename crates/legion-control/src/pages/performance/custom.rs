@@ -1,6 +1,13 @@
 //! "Custom mode" panel: the risk banner, the lock banner while another mode is selected (with
 //! "Switch to Custom" and the first-entry note, which Custom through lenovo-wmi-other does not
-//! need), and one card per Custom limit.
+//! need), "Start from Quiet / Balanced / Performance" where the stock values are known, and one card
+//! per Custom limit.
+//!
+//! "Start from" sets every limit to the stock mode's own value, the one its tick shows
+//! ([`view::start_from`]); a value outside the Custom range is left as it is, and its tooltip says
+//! so. Each card has a small reset to its default while it is changed, and the short-term CPU limit
+//! says when it is below the long-term one ([`view::short_below_long`]). All of them send
+//! `SetCustomLimit` like the sliders, so the service checks every value again.
 //!
 //! Each card takes its range from the firmware (`m.custom_limit_range`), its value from the
 //! daemon (`m.custom_limit`) and sends `SetCustomLimit` when the slider is released (keyboard:
@@ -12,7 +19,7 @@
 //! offered (its getter is unsafe on this firmware).
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -52,6 +59,9 @@ pub struct CustomPanel {
     /// The first-entry note of the lock banner: our kernel module's slot initialisation.
     first_entry: gtk::Label,
     switch: gtk::Button,
+    /// "Start from" and the stock modes' buttons.
+    start: FlexWrap,
+    start_buttons: Vec<(ThermalMode, gtk::Button)>,
     grid: AutoGrid,
     cards: Vec<Rc<LimitCard>>,
     empty: gtk::Box,
@@ -123,6 +133,47 @@ impl CustomPanel {
         empty.set_visible(false);
         root.append(&empty);
 
+        // The cards' sliders, for the keyboard focus after "Start from", which turns insensitive.
+        let sliders: Rc<RefCell<Vec<glib::WeakRef<gtk::Scale>>>> = Rc::default();
+        // Start from a stock mode's values: one button per mode, after a caption.
+        let start = FlexWrap::new(tokens::SPACE_2).align(CrossAlign::Center);
+        let start_label = label(s::START_FROM(), Type::Caption);
+        start.push(&start_label);
+        let start_buttons: Vec<(ThermalMode, gtk::Button)> = view::START_FROM
+            .into_iter()
+            .map(|mode| {
+                let b = button(strings::mode_name(mode), &["btn-s"]);
+                // Read as “Start from Quiet”.
+                if let Some(name) = b.child() {
+                    b.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+                        start_label.upcast_ref(),
+                        name.upcast_ref(),
+                    ])]);
+                }
+                let (c, sliders) = (ctrl.clone(), sliders.clone());
+                b.connect_clicked(move |b| {
+                    let start = c.with_model(|m| view::start_from(m, profile, mode));
+                    // Nothing is left to do then, so the button turns insensitive: the focus goes
+                    // to the first card instead of the window.
+                    if b.has_focus() {
+                        let first = sliders.borrow().iter().find_map(|s| {
+                            s.upgrade().filter(|s| s.is_drawable() && s.is_sensitive())
+                        });
+                        if let Some(first) = first {
+                            first.grab_focus();
+                        }
+                    }
+                    for command in start.map(|s| s.commands).unwrap_or_default() {
+                        c.send(command);
+                    }
+                });
+                start.push(&b);
+                (mode, b)
+            })
+            .collect();
+        start.set_visible(false);
+        root.append(&start);
+
         let grid = AutoGrid::new(360, tokens::SPACE_3);
         let base_w = profile.map(|p| p.dgpu_base_tgp_w);
         let cards: Vec<Rc<LimitCard>> = CustomLimit::ALL
@@ -130,6 +181,7 @@ impl CustomPanel {
             .map(|limit| {
                 let card = LimitCard::new(ctrl, profile, limit, base_w);
                 grid.push(&card.root);
+                sliders.borrow_mut().push(card.scale.downgrade());
                 card
             })
             .collect();
@@ -170,6 +222,8 @@ impl CustomPanel {
             lock,
             first_entry,
             switch,
+            start,
+            start_buttons,
             grid,
             cards,
             empty,
@@ -200,9 +254,13 @@ impl CustomPanel {
 
         let mut any = false;
         let mut editable = false;
+        let below = view::short_below_long(m, self.profile);
         for card in &self.cards {
             let v = view::limit_view(m, self.profile, card.limit);
             card.update(&v, self.profile);
+            let reset = view::reset_command(m, self.profile, card.limit);
+            card.set_reset(v.editable && reset.is_some());
+            card.set_below(below.filter(|_| card.limit == CustomLimit::CpuShortTerm));
             any |= v.range.is_some();
             editable |= v.editable;
         }
@@ -218,6 +276,7 @@ impl CustomPanel {
         self.grid.set_visible(any);
         self.risk.set_visible(any);
         self.foot.set_visible(any);
+        self.update_start(m, any, editable);
         // Shown until Custom is really selected (also while it is being entered).
         let custom = m.settings.thermal_mode == Some(ThermalMode::Custom);
         self.lock.set_visible(any && (!custom || preparing));
@@ -246,6 +305,30 @@ impl CustomPanel {
         };
         self.reset.set_tooltip_text(Some(&tip));
     }
+
+    /// "Start from": only with the stock values (the tested model's profile).
+    fn update_start(&self, m: &UiModel, any: bool, editable: bool) {
+        let mut known = false;
+        for (mode, button) in &self.start_buttons {
+            let Some(start) = view::start_from(m, self.profile, *mode) else {
+                continue;
+            };
+            known = true;
+            let outside: Vec<&str> = start
+                .outside
+                .iter()
+                .map(|l| s::slider_name(l.key()))
+                .collect();
+            let nothing = start.commands.is_empty();
+            button.set_sensitive(editable && !nothing);
+            button.set_tooltip_text(Some(&s::start_from_tip(
+                *mode,
+                &outside,
+                editable && nothing,
+            )));
+        }
+        self.start.set_visible(any && known);
+    }
 }
 
 /// Input state of one card: what the user moved and has not been sent yet.
@@ -270,6 +353,8 @@ struct LimitCard {
     limit: CustomLimit,
     base_w: Option<u32>,
     root: gtk::Box,
+    /// Back to the default, while the value differs.
+    reset: gtk::Button,
     field: gtk::Entry,
     unit: gtk::Label,
     slot: gtk::Box,
@@ -279,6 +364,8 @@ struct LimitCard {
     default: gtk::Label,
     max: gtk::Label,
     note: gtk::Label,
+    /// The short-term limit is below the long-term one.
+    below: gtk::Label,
     input: Input,
 }
 
@@ -303,6 +390,12 @@ impl LimitCard {
         help.set_valign(gtk::Align::Center);
         help.set_tooltip_text(Some(s::slider_help(limit.key())));
         help.update_property(&[gtk::accessible::Property::Label(&s::about(name_text))]);
+        let reset = gtk::Button::new();
+        reset.add_css_class("perf-help");
+        reset.set_child(Some(&Icon::new("refresh", 16)));
+        reset.set_valign(gtk::Align::Center);
+        reset.set_visible(false);
+        head.append(&reset);
         head.append(&help);
         let field = gtk::Entry::new();
         field.add_css_class("perf-numin");
@@ -349,12 +442,16 @@ impl LimitCard {
         note.add_css_class("faint");
         note.set_visible(false);
         root.append(&note);
+        let below = wrapping("", Type::Caption);
+        below.set_visible(false);
+        root.append(&below);
         root.set_visible(false);
 
         let card = Rc::new(Self {
             limit,
             base_w,
             root,
+            reset,
             field,
             unit,
             slot,
@@ -364,6 +461,7 @@ impl LimitCard {
             default,
             max,
             note,
+            below,
             input: Input::default(),
         });
         card.connect(ctrl, profile);
@@ -371,6 +469,21 @@ impl LimitCard {
     }
 
     fn connect(self: &Rc<Self>, ctrl: &Controller, profile: Option<&'static HardwareProfile>) {
+        // Back to the default, as the model has it when clicked.
+        let (c, limit) = (ctrl.clone(), self.limit);
+        let weak = Rc::downgrade(self);
+        self.reset.connect_clicked(move |b| {
+            if let Some(command) = c.with_model(|m| view::reset_command(m, profile, limit)) {
+                // The button hides once the default is set: the focus goes to the card's slider
+                // instead of the window (not to its number, which would send what it shows when
+                // left).
+                if let Some(card) = weak.upgrade().filter(|_| b.has_focus()) {
+                    card.scale.grab_focus();
+                }
+                c.send(command);
+            }
+        });
+
         // The user moves the slider: snap to a firmware step, show it, send on release.
         let weak = Rc::downgrade(self);
         let c = ctrl.clone();
@@ -484,6 +597,25 @@ impl LimitCard {
                 ctrl.send(Command::SetCustomLimit(self.limit, v));
             }
             _ => self.show_value(self.input.value.get(), profile),
+        }
+    }
+
+    /// The reset beside the number, while the value differs from the default and can be changed.
+    fn set_reset(&self, shown: bool) {
+        self.reset.set_visible(shown);
+        if let Some(d) = self.input.default.get().filter(|_| shown) {
+            let tip = s::reset_limit(&self.fmt(d));
+            self.reset.set_tooltip_text(Some(&tip));
+            self.reset
+                .update_property(&[gtk::accessible::Property::Label(&tip)]);
+        }
+    }
+
+    /// The note under the short-term slider: `long` is the long-term limit above it.
+    fn set_below(&self, long: Option<u32>) {
+        self.below.set_visible(long.is_some());
+        if let Some(long) = long {
+            self.below.set_text(&s::below_long_term(&self.fmt(long)));
         }
     }
 

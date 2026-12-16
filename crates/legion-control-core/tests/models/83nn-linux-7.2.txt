@@ -1,0 +1,35 @@
+# The Legion Y7000P IRX10 (83NN) on Linux 7.2: the tree of 83f5-linux-7.2 under its machine type,
+# with its BIOS and the fan readings of lenovo-wmi-other that its owner published. The support list
+# names the 83NN only for those readings, which another project confirmed
+# (support::FAN_READINGS_CONFIRMED): the app shows them on the Dashboard and the Performance page,
+# and everything else is as on an untested model, so the twin of 83f5-linux-7.2.
+# Real:
+# - the machine type, the model's name and the BIOS S9CN19WW, from the dmidecode and dmesg in
+#   LenovoLegionLinux issue #506, https://github.com/johnfanv2/LenovoLegionLinux/issues/506 and
+#   https://github.com/johnfanv2/LenovoLegionLinux/issues/506#issuecomment-5870963484
+# - lenovo_wmi_other's fan1 and fan2 under load, 2300 and 2500 RPM, each with min 1700, max 5300
+#   and div 100, and only those two fans: the sensors output attached to
+#   https://github.com/johnfanv2/LenovoLegionLinux/issues/506#issuecomment-5871509977
+# - an Intel CPU (coretemp) and an NVIDIA GPU, from the same issue
+# - Linux 7.2.2 is the kernel of another 83NN owner in the same issue,
+#   https://github.com/johnfanv2/LenovoLegionLinux/issues/506#issuecomment-5524680440
+# - what 83f5-linux-7.2 says is real
+# Made up: which kernel the owner who posted the fan readings ran, fanN_target, and everything that
+# comes from 83f5-linux-7.2 (thermal modes, firmware attributes and their values, the GPU's PCI ids
+# and every PCI address, the battery, the hwmon numbers). Left out: ideapad's keyboard light
+# (platform::kbd_backlight), which the issue shows on the real laptop, so that the tree stays the
+# twin of 83f5-linux-7.2.
+
+include 83f5-linux-7.2
+
+/proc/sys/kernel/osrelease = 7.2.2
+/sys/class/dmi/id/product_name = 83NN
+/sys/class/dmi/id/product_version = Legion Y7000P IRX10
+/sys/class/dmi/id/bios_version = S9CN19WW
+
+/sys/class/hwmon/hwmon7/fan1_input = 2300
+/sys/class/hwmon/hwmon7/fan1_min = 1700
+/sys/class/hwmon/hwmon7/fan1_max = 5300
+/sys/class/hwmon/hwmon7/fan2_input = 2500
+/sys/class/hwmon/hwmon7/fan2_min = 1700
+/sys/class/hwmon/hwmon7/fan2_max = 5300

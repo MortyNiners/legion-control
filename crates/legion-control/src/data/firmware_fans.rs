@@ -1,12 +1,14 @@
 //! The fan speeds of `lenovo-wmi-other` (Linux 7.0 and later, where the firmware describes its
-//! fans), for the Dashboard and the Performance page of a machine type whose owner tested them
-//! (`Support::firmware_fans`, docs/ARCHITECTURE.md rule 6).
+//! fans), for the Dashboard and the Performance page of a machine type whose owner tested them,
+//! or whose readings another project or person confirmed (`Support::firmware_fans`).
 //!
 //! Every reading of `fanN_input` is a firmware call. So the whole app reads each file of the chip
 //! at most every [`EVERY`], through one cache ([`read_shared`]) that the System page's sensors and
 //! the metrics thread share. Only `fanN_input` and `fanN_max` are read for the two pages, never
 //! `fanN_target`, `fanN_div` or `fanN_min`, and the metrics thread reads them only while one of the
-//! two pages can be seen ([`FanViews`]).
+//! two pages can be seen ([`FanViews`]). The same cache serves the sensors of the
+//! LenovoLegionLinux module ([`super::lll_sensors`]), each file at most as often as that module
+//! reads it without a firmware call or with one ([`read_shared_every`]).
 
 use std::{
     collections::HashMap,
@@ -14,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, PoisonError,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -54,16 +56,33 @@ pub struct Throttle(HashMap<PathBuf, (Instant, Option<String>)>);
 impl Throttle {
     /// The value of `path`: the last reading while it is younger than [`EVERY`], else a new one
     /// through `read`.
+    #[cfg(test)]
     pub fn read(
         &mut self,
         path: &Path,
         now: Instant,
         read: impl FnOnce(&Path) -> Option<String>,
     ) -> Option<String> {
+        self.read_every(path, now, EVERY, read)
+    }
+
+    /// The value of `path`: the last reading while it is younger than `every` (at most
+    /// [`EVERY`]), else a new one through `read`. Who asks more often gets newer readings; nobody
+    /// gets one older than what they asked for.
+    pub fn read_every(
+        &mut self,
+        path: &Path,
+        now: Instant,
+        every: Duration,
+        read: impl FnOnce(&Path) -> Option<String>,
+    ) -> Option<String> {
         // Old readings go, so the cache stays as small as the files read in the last seconds.
         self.0
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < EVERY);
-        if let Some((_, value)) = self.0.get(path) {
+        let every = every.min(EVERY);
+        if let Some((at, value)) = self.0.get(path)
+            && now.saturating_duration_since(*at) < every
+        {
             return value.clone();
         }
         let value = read(path);
@@ -78,8 +97,13 @@ static THROTTLE: LazyLock<Mutex<Throttle>> = LazyLock::new(Mutex::default);
 /// Reads a file of the chip through the app's one cache. The lock is held during the read, so two
 /// threads never read the same file at once. Blocks on sysfs; call from a worker thread.
 pub fn read_shared(path: &Path) -> Option<String> {
+    read_shared_every(path, EVERY)
+}
+
+/// [`read_shared`], with a reading no older than `every` (at most [`EVERY`]).
+pub fn read_shared_every(path: &Path, every: Duration) -> Option<String> {
     let mut throttle = THROTTLE.lock().unwrap_or_else(PoisonError::into_inner);
-    throttle.read(path, Instant::now(), read_trimmed)
+    throttle.read_every(path, Instant::now(), every, read_trimmed)
 }
 
 /// The first [`SHOWN`] fans of the chip in `dir`, by number: each one that has `fanN_input`.
@@ -130,12 +154,26 @@ pub enum FanView {
     Performance = 2,
 }
 
-/// Which of the pages that show these fans can be seen right now. Shared with the metrics thread,
-/// which reads the fans only while one of them can.
+/// Which of the pages that show these fans can be seen right now, and which load of the
+/// LenovoLegionLinux module the capabilities allow its sensors to be read of
+/// (`UiModel::lll_load`). Shared with the metrics thread, which reads the fans only while one of
+/// the pages can be seen.
 #[derive(Clone, Debug, Default)]
-pub struct FanViews(Arc<AtomicU8>);
+pub struct FanViews(Arc<AtomicU8>, Arc<AtomicU64>);
 
 impl FanViews {
+    /// The load of the LenovoLegionLinux module whose sensors may be read
+    /// (`Capabilities::lll_instance`), or none.
+    pub fn allow_lll(&self, load: Option<u64>) {
+        // sysfs gives no folder the inode 0: it stands for none.
+        self.1.store(load.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// The load whose sensors may be read, if any.
+    pub fn lll_load(&self) -> Option<u64> {
+        Some(self.1.load(Ordering::Relaxed)).filter(|&load| load != 0)
+    }
+
     /// Whether `view` can be seen.
     pub fn set(&self, view: FanView, shown: bool) {
         let bit = view as u8;
@@ -200,6 +238,59 @@ mod tests {
         assert_eq!(*reads.borrow(), 3);
         assert_eq!(read(later + EVERY).as_deref(), Some("4000"));
         // Old readings do not stay in the cache.
+        assert_eq!(throttle.0.len(), 1);
+    }
+
+    /// Who asks for newer readings gets them (the sensors of the LenovoLegionLinux module where it
+    /// reads in the EC, every second); who asks less often gets what is in the cache, and nothing
+    /// older than [`EVERY`] is kept or given.
+    #[test]
+    fn a_reader_may_ask_for_newer_readings() {
+        let (laptop, dir) = chip(&[("fan1_input", "2000")]);
+        let file = dir.join("fan1_input");
+        let mut throttle = Throttle::default();
+        let reads = RefCell::new(0);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut read = |at, every| {
+            throttle.read_every(&file, at, every, |path| {
+                *reads.borrow_mut() += 1;
+                read_trimmed(path)
+            })
+        };
+        let second = Duration::from_secs(1);
+        assert_eq!(read(ms(0), second).as_deref(), Some("2000"));
+        laptop.put("/sys/class/hwmon/hwmon9/fan1_input", "2100");
+        assert_eq!(read(ms(500), second).as_deref(), Some("2000"), "cached");
+        assert_eq!(*reads.borrow(), 1);
+        assert_eq!(
+            read(ms(1000), second).as_deref(),
+            Some("2100"),
+            "read again"
+        );
+        assert_eq!(*reads.borrow(), 2);
+        // A five-second reader right after: the value read at 1 s.
+        laptop.put("/sys/class/hwmon/hwmon9/fan1_input", "2200");
+        assert_eq!(read(ms(1200), EVERY).as_deref(), Some("2100"));
+        assert_eq!(read(ms(5999), EVERY).as_deref(), Some("2100"));
+        assert_eq!(*reads.borrow(), 2);
+        // Older than EVERY: read again, whatever the reader asks for.
+        assert_eq!(read(ms(6000), EVERY).as_deref(), Some("2200"));
+        assert_eq!(*reads.borrow(), 3);
+        laptop.put("/sys/class/hwmon/hwmon9/fan1_input", "2300");
+        let long = Duration::from_secs(60);
+        assert_eq!(read(ms(10_999), long).as_deref(), Some("2200"));
+        assert_eq!(
+            read(ms(11_000), long).as_deref(),
+            Some("2300"),
+            "never older"
+        );
+        assert_eq!(*reads.borrow(), 4);
+        // What nobody read for EVERY is dropped.
+        let other = dir.join("fan2_input");
+        throttle.read_every(&other, ms(11_000), EVERY, |_| None);
+        assert_eq!(throttle.0.len(), 2);
+        throttle.read_every(&other, ms(16_000), EVERY, |_| None);
         assert_eq!(throttle.0.len(), 1);
     }
 

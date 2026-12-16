@@ -1,3 +1,19 @@
+legion-control (0.2.0~beta2-1) unstable; urgency=medium
+
+  * Second beta, tested on the Legion 5 Pro 16ARH7H (82RG).
+  * New: CPU power on the Dashboard, charging power and time on battery,
+    a warning when the NVIDIA GPU stays awake on battery, "Start from" and
+    Undo in Custom mode, keyboard shortcuts, more notification settings and
+    a choice to start hidden.
+  * Read-only fan speeds on the 83NN and the 83KY, and read-only sensors
+    through the LenovoLegionLinux module on 20 more models (not tested with
+    Legion Control yet).
+  * The LenovoLegionLinux module turns functions off only while it is in
+    use; while it is, the 82RG's GPU modes are off too, and so are the
+    thermal modes where it takes the firmware's GameZone interface.
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Wed, 16 Dec 2026 12:00:00 +0000
+
 legion-control (0.2.0~beta1-1) unstable; urgency=medium
 
   * First beta and first Debian package, for Ubuntu 26.04 (also Debian 13).

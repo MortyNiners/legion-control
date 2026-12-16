@@ -134,7 +134,8 @@ done
 
 DOC=$ROOT/usr/share/doc/$PACKAGE
 put 0644 $DEB/copyright "$DOC/copyright"
-put 0644 $DEB/README.Debian "$DOC/README.Debian"
+# Over 4 kB, so compressed as Debian's policy (12.3) asks of the documentation.
+gzip -9n <$DEB/README.Debian >"$DOC/README.Debian.gz"
 gzip -9n <$DEB/changelog >"$DOC/changelog.Debian.gz"
 # The licences of the Rust crates linked into the programs (the copyright file refers to it).
 cargo tree --locked -e normal,no-proc-macro --prefix none --format $'{p}\t{l}\t{r}' \

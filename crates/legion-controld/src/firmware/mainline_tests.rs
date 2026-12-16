@@ -957,10 +957,10 @@ fn the_watchdog_follows_the_cpu_limit_and_trips_without_a_reading() {
 }
 
 #[test]
-fn the_lenovo_legion_linux_module_loaded_later_leaves_custom() {
+fn the_lenovo_legion_linux_module_bound_later_leaves_custom() {
     let rig = Rig::new();
     rig.enter();
-    rig.put("/sys/module/legion_laptop/refcnt", "0\n");
+    legion_control_core::fake::bind_lll(&rig.hw.sysfs);
     let result = rig
         .fw()
         .set_custom_limit(&rig.hw, CustomLimit::CpuPeak, 110);
@@ -1019,7 +1019,7 @@ fn linux_6_17_has_three_limits() {
     );
 }
 
-/// Entry, a limit, a trip, a release and `legion_laptop` loaded later, as the service would see
+/// Entry, a limit, a trip, a release and `legion_laptop` bound later, as the service would see
 /// them one after another. Returns what each step answered and wrote.
 fn custom_round(rig: &Rig) -> Vec<String> {
     let (fw, hw) = (rig.fw(), &rig.hw);
@@ -1042,7 +1042,7 @@ fn custom_round(rig: &Rig) -> Vec<String> {
     rig.cpu(80);
     step(poll(&balanced_state, 6));
     step(format!("{:?}", fw.enter_custom(hw)));
-    rig.put("/sys/module/legion_laptop/refcnt", "0\n");
+    legion_control_core::fake::bind_lll(&rig.hw.sysfs);
     step(poll(&custom, 7));
     step(format!("{:?}", fw.enter_custom(hw)));
     steps

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let new: Vec<String> = std::env::args().skip(1).collect();
     if new.iter().any(|a| a.starts_with('-')) {
-        eprintln!("Usage: cargo run -p legion-control-l10n [-- LANGUAGE…]   (see po/README.md)");
+        eprintln!("Usage: cargo run -p legion-control-l10n [-- LANGUAGE…]");
         return ExitCode::from(2);
     }
     match legion_control_l10n::update(&legion_control_l10n::repository(), &new) {

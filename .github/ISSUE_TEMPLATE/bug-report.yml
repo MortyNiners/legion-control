@@ -1,5 +1,6 @@
-# A bug in Legion Control. Security problems go privately, see SECURITY.md; what works on a model
-# goes to the model report form (model-report.yml).
+# A bug in Legion Control. Security problems go privately, through GitHub's "Report a
+# vulnerability" (Security tab of the repository); what works on a model goes to the model report
+# form (model-report.yml).
 name: Bug report
 description: Something in Legion Control does not work as it should.
 labels: ["bug"]
@@ -7,14 +8,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you. Please search the open issues first. A **security problem** goes privately: see SECURITY.md. To tell us what works on your model, use the **Model report** form instead.
+        Thank you. Please search the open issues first. A **security problem** goes privately, through GitHub’s “Report a vulnerability” (Security tab of the repository). To tell us what works on your model, use the **Model report** form instead.
         This issue is public and shows your GitHub name. Please don’t post serial numbers, full logs or ACPI dumps.
   - type: input
     id: version
     attributes:
       label: Version
       description: Settings › About, or `legion-control --version`.
-      placeholder: 0.2.0-beta.1
+      placeholder: 0.2.0-beta.2
     validations:
       required: true
   - type: dropdown

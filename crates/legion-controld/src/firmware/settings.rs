@@ -1,5 +1,4 @@
-//! The firmware settings kept across reboots in [`crate::store::FIRMWARE_FILE`]
-//! (docs/DESIGN.md §4.1, "Persistence"):
+//! The firmware settings kept across reboots in [`crate::store::FIRMWARE_FILE`]:
 //!
 //! `{"version":1,"panel_overdrive":null|bool,"custom_selected":bool,
 //!   "custom_limits":[{"limit":"cpu-long-term","value":85},…],"fan_curve":null|{"mode":2,"levels":[…]}}`

@@ -1,0 +1,24 @@
+# The 82RG of `82rg` on Linux 7.0 with Ubuntu 26.04's lenovolegionlinux-dkms 0.0.20 installed: the
+# LenovoLegionLinux module loads but binds nothing, so nothing of this app stays off because of it.
+# Real:
+# - Ubuntu 26.04 (resolute) ships the LenovoLegionLinux package 0.0.20+ds-1.1, the version Debian
+#   has too, https://launchpad.net/ubuntu/+source/lenovolegionlinux and
+#   https://tracker.debian.org/pkg/lenovolegionlinux
+# - 0.0.20's platform driver `legion` matches only the ACPI id PNP0C09,
+#   https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.0.20/kernel_module/legion-laptop.c#L6351-L6355,
+#   which Linux 7.0's acpi-ec driver binds itself, https://github.com/johnfanv2/LenovoLegionLinux/issues/422:
+#   the module loads (lsmod shows it) and its driver is registered at load (L6372-L6384), but it
+#   never probes
+# - so it has no device, no files, no hwmon device and no platform-profile handler, and its WMI
+#   driver legion_wmi, which is registered in the probe (L6242), does not exist
+# - a platform driver's folder holds bind, uevent, unbind and the link `module`, and a link for each
+#   device it is bound to (the kernel's sysfs layout of drivers)
+# Made up: that it is installed on this laptop (nobody checked), and everything taken from `82rg`.
+
+include 82rg
+
+/sys/module/legion_laptop/refcnt = 0
+/sys/bus/platform/drivers/legion/bind =
+/sys/bus/platform/drivers/legion/uevent =
+/sys/bus/platform/drivers/legion/unbind =
+/sys/bus/platform/drivers/legion/module -> ../../../../module/legion_laptop

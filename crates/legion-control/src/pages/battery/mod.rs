@@ -1,7 +1,7 @@
 //! Battery & power page, with what the 82RG's firmware allows: the adapter is described by its
 //! class, never in watts ([`UiModel::adapter`](crate::data::UiModel::adapter)), the battery
 //! temperature is left out (not exposed; the voltage takes its place), "Also when on battery" is
-//! left out (ideapad-laptop does not expose it; docs/ROADMAP.md, "Known limits") and "Power on
+//! left out (ideapad-laptop does not expose it) and "Power on
 //! when the lid opens" says where BIOS setup has it instead of showing a switch.
 //!
 //! Only existing daemon setters change anything: the charging mode (the battery's
@@ -27,6 +27,8 @@ use gtk::prelude::*;
 use super::{Navigate, PageId, page_box, page_link, scroller, title_block};
 use crate::data::Controller;
 use data::{DemoMode, Details, Inputs};
+/// The message when GNOME's switch could not be turned off (`Controller::turn_off_charge_limit`).
+pub use strings::CHARGE_LIMIT_OFF_FAILED;
 /// The names of the charging modes as the page's cards have them, also for the tray's notification.
 pub use strings::mode_title;
 

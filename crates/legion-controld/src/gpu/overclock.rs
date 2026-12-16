@@ -1,5 +1,4 @@
-//! GPU clock offsets: the stored choice, when it applies, and what to do after each event
-//! (docs/DESIGN.md 4.2).
+//! GPU clock offsets: the stored choice, when it applies, and what to do after each event.
 //!
 //! Policy: the offsets are on in Balanced, Performance and Custom on the full-power adapter when
 //! the user enabled them, and 0 otherwise. They live in the NVIDIA driver and are volatile, so

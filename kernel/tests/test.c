@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Userspace test of legion_control_wmi.c: the real module source against fake
- * kernel APIs and a simulated 82RG firmware (facts measured on that laptop, see
- * kernel/README.md).
+ * kernel APIs and a simulated 82RG firmware (facts measured on that
+ * laptop).
  */
 #include "fake_kernel.h"
 

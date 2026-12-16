@@ -1,14 +1,14 @@
-//! When to tell that the service set the charging mode back after a start, or could not
-//! (docs/ARCHITECTURE.md, rule 15): once per restore, also when the app starts later in the same
+//! When to tell that the service set the charging mode back after a start, or could not:
+//! once per restore, also when the app starts later in the same
 //! boot. The service reports the restore for the whole boot; the one told last is kept in
 //! `settings.json` (`charging_restore_told`, by the service's time stamp), so neither a restart of
 //! the app nor another report of the same restore tells it again.
 //!
-//! Not bound to "Notify when the thermal mode changes": that switch is about the thermal mode, while
-//! this happens at most once per boot, says what the user could not see happen, and after a failure
-//! the battery charges in a mode they did not choose. Like the notifications of Hybrid-Auto, only
-//! the desktop's own setting for the app turns it off. It is not withdrawn: it stays in the
-//! desktop's list until it is dismissed.
+//! It has a switch of its own in Settings, "Notify when the charging mode is set back" (on by
+//! default), which keeps back only the message that it worked ([`told_now`]): after a failure the
+//! battery charges in a mode the user did not choose, so that one is always given, as is every
+//! message before the switch is known. Either way the restore counts as told. It is not withdrawn: it
+//! stays in the desktop's list until it is dismissed.
 
 use legion_control_core::BatteryModeRestore;
 
@@ -36,6 +36,11 @@ impl RestoreWatch {
         *told = Some(restore.at_unix_s);
         Some(*restore)
     }
+}
+
+/// Whether a restore is told now, or kept back by the Settings switch (`wanted`): a failure always is.
+pub fn told_now(restore: &BatteryModeRestore, wanted: bool) -> bool {
+    wanted || !restore.restored
 }
 
 #[cfg(test)]
@@ -85,6 +90,17 @@ mod tests {
         };
         assert_eq!(again.observe(Some(&failed)), Some(failed));
         assert_eq!(again.observe(Some(&failed)), None);
+    }
+
+    #[test]
+    fn the_switch_keeps_back_only_a_restore_that_worked() {
+        assert!(told_now(&RESTORED, true));
+        assert!(!told_now(&RESTORED, false));
+        let failed = BatteryModeRestore {
+            restored: false,
+            ..RESTORED
+        };
+        assert!(told_now(&failed, true) && told_now(&failed, false));
     }
 
     #[test]

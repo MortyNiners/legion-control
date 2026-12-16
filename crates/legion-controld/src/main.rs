@@ -17,6 +17,7 @@
 //! firmware-backed attributes can block for over a second.
 
 mod charging;
+mod cpu_power;
 mod firmware;
 mod gpu;
 mod hooks;
@@ -37,7 +38,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use anyhow::{Context as _, bail};
-use legion_control_core::read::{SYSFS_ROOT_ENV, Sysfs};
+use legion_control_core::read::{self, SYSFS_ROOT_ENV, Sysfs};
 use legion_control_core::{Capabilities, ids};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -48,6 +49,7 @@ use zruntime::signal::{Signal, Signals};
 use zruntime::{Shared, SharedRuntime};
 
 use crate::charging::Charging;
+use crate::cpu_power::CpuPower;
 use crate::firmware::Firmware;
 use crate::gpu::Gpu;
 use crate::hooks::Cause;
@@ -257,11 +259,16 @@ async fn run(options: Options) -> anyhow::Result<()> {
         ),
     }
     let charging = Arc::new(Charging::load(Store::state(options.session_bus), boot));
+    let cpu_power = {
+        let sysfs = sysfs.clone();
+        Arc::new(zruntime::unblock(move || CpuPower::find(&sysfs)).await)
+    };
     let caps = {
         let (sysfs, firmware, gpu) = (sysfs.clone(), firmware.clone(), gpu.clone());
         let (power_modes, charging) = (power_modes.clone(), charging.clone());
+        let cpu_power = cpu_power.clone();
         zruntime::unblock(move || {
-            setter::start_capabilities(&sysfs, &firmware, &gpu, &power_modes, &charging)
+            setter::start_capabilities(&sysfs, &firmware, &gpu, &power_modes, &charging, &cpu_power)
         })
         .await
     };
@@ -280,6 +287,7 @@ async fn run(options: Options) -> anyhow::Result<()> {
         gpu,
         power_modes,
         charging,
+        cpu_power,
     };
     let ctx = Arc::new(Ctx::new(hw, auth, emitter).await);
 
@@ -344,8 +352,8 @@ async fn until_signal(
     .await
 }
 
-/// What the capabilities came from: the tested configurations (ARCHITECTURE.md, safety rule 6;
-/// `legion_control_core::support`). An untested model gets the mainline drivers' functions only.
+/// What the capabilities came from: the tested configurations
+/// (`legion_control_core::support`). An untested model gets the mainline drivers' functions only.
 fn log_capabilities(sysfs: &Sysfs, caps: &Capabilities) {
     let support = sysfs.support();
     let machine_type = sysfs.machine_type();
@@ -374,9 +382,24 @@ fn log_capabilities(sysfs: &Sysfs, caps: &Capabilities) {
             "untested model; only the standard Linux drivers are used"
         ),
     }
+    let lll = support.lll();
     if support.conflicting_module() {
         warn!(
-            "the LenovoLegionLinux kernel module is loaded: Custom mode and the fan curve stay off"
+            "the LenovoLegionLinux kernel module is bound to this laptop: Custom mode and the fan \
+             curve stay off, and on a tested machine type the GPU modes too"
+        );
+    } else if lll.idle() {
+        info!(
+            "the LenovoLegionLinux kernel module is loaded but bound to nothing: it changes nothing"
+        );
+    }
+    if let Some(refusal) = read::lll_thermal_refusal(&lll, &sysfs.profiles()) {
+        warn!("{}: no thermal mode is offered", refusal.reason);
+    }
+    if let Some(load) = caps.lll_instance.filter(|_| caps.lll_sensors) {
+        info!(
+            "the app may read the sensors of the LenovoLegionLinux module (read only), of this \
+             load of it alone (inode {load} of /sys/module/legion_laptop)"
         );
     }
     info!(
@@ -399,6 +422,7 @@ fn log_capabilities(sysfs: &Sysfs, caps: &Capabilities) {
         gpu_overclock = caps.gpu_overclock.is_some(),
         power_source_modes = caps.power_source_modes,
         battery_mode_restore = caps.battery_mode_restore,
+        cpu_power = caps.cpu_power,
         "capabilities"
     );
     for missing in &caps.unavailable {

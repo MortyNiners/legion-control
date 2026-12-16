@@ -112,6 +112,8 @@ fn the_decision_table() {
 struct Rig {
     dir: TempDir,
     hw: Hw,
+    /// The driver's list of `charge_types` (a write leaves the value alone in a fake tree).
+    types: Vec<String>,
 }
 
 impl Rig {
@@ -120,8 +122,10 @@ impl Rig {
         let sysfs = fake_laptop(model, &dir.path().join("sys"));
         put(&sysfs, paths::BOOT_ID, &format!("{A}\n"));
         let hw = hw(sysfs, dir.path());
+        let text = fs::read_to_string(hw.sysfs.charge_types_path().unwrap()).unwrap();
+        let types = legion_control_core::read::parse_charge_types(&text).available;
         written::take();
-        Self { dir, hw }
+        Self { dir, hw, types }
     }
 
     fn file(&self) -> PathBuf {
@@ -139,13 +143,16 @@ impl Rig {
         self.restart();
     }
 
-    /// The firmware, BIOS setup, GNOME through UPower, another tool: past the service.
+    /// The firmware, BIOS setup, GNOME through UPower, another tool: past the service. The list
+    /// stays the driver's.
     fn set_elsewhere(&self, mode: BatteryMode) {
-        let list: Vec<String> = ["Fast", "Standard", "Long_Life"]
+        let types = &self.types;
+        assert!(types.iter().any(|t| t == mode.as_charge_type()), "{mode:?}");
+        let list: Vec<String> = types
             .iter()
-            .map(|t| match *t == mode.as_charge_type() {
+            .map(|t| match t == mode.as_charge_type() {
                 true => format!("[{t}]"),
-                false => (*t).to_owned(),
+                false => t.clone(),
             })
             .collect();
         fs::write(self.file(), format!("{}\n", list.join(" "))).unwrap();
@@ -505,7 +512,7 @@ fn a_change_read_before_a_sleep_without_a_resume_is_kept() {
     assert!(!rig.hw.charging.looks_before_sleep(&rig.hw.caps));
 }
 
-/// docs/ARCHITECTURE.md, rule 6: a laptop of the basic functions has the mainline drivers' charging
+/// A laptop of the basic functions has the mainline drivers' charging
 /// modes, so the choice is kept there too. This one's battery is BAT1.
 #[test]
 fn a_basic_laptop_gets_its_choice_back_too() {
@@ -542,6 +549,49 @@ fn a_basic_laptop_gets_its_choice_back_too() {
     fs::remove_file(rig.hw.sysfs.path(paths::BOOT_ID)).unwrap();
     rig.restart();
     assert!(!rig.hw.caps.battery_mode_restore);
+}
+
+/// Linux 7.2's lenovo-wmi-other on a Legion whose ideapad device has no battery methods: Normal and
+/// Conservation alone, through the same `charge_types` of BAT0, and the choice kept as anywhere
+/// else. Rapid charge is refused without a write, and `charge_behaviour` is never touched.
+#[test]
+fn the_charging_modes_of_lenovo_wmi_other_are_kept_too() {
+    let mut rig = Rig::new("wmi-other-battery-7.2");
+    assert_eq!(rig.hw.caps.battery_modes, [Normal, Conservation]);
+    assert!(rig.hw.caps.battery_mode_restore);
+    assert!(rig.file().ends_with("BAT0/charge_types"));
+    let behaviour = rig.file().with_file_name("charge_behaviour");
+    let behaviour_before = fs::read_to_string(&behaviour).unwrap();
+    rig.look();
+    let rapid = Request::battery_mode(Rapid.code()).unwrap();
+    assert!(setter::execute(&rig.hw, &rapid).is_err());
+    assert_eq!(rig.writes(), Vec::<String>::new());
+    assert_eq!(rig.mode(), Some(Normal));
+
+    rig.pick(Conservation);
+    assert_eq!(rig.writes(), ["Long_Life"]);
+    rig.hw.charging.before_off(&rig.hw);
+    // Changed while the laptop was off: set back once at the next start.
+    rig.set_elsewhere(Normal);
+    rig.boot(B);
+    assert!(rig.look());
+    assert_eq!(rig.mode(), Some(Conservation));
+    assert_eq!(rig.writes(), ["Long_Life"]);
+    assert_eq!(
+        rig.report().map(|r| (r.found, r.chosen, r.restored)),
+        Some((Normal, Conservation, true))
+    );
+    // GNOME's "Preserve battery health" put back by UPower at its start: the choice.
+    rig.pick(Normal);
+    assert_eq!(rig.writes(), ["Standard"]);
+    rig.hw.charging.before_off(&rig.hw);
+    rig.gnome_health(true);
+    rig.set_elsewhere(Conservation);
+    rig.boot(C);
+    assert!(!rig.look());
+    assert_eq!(rig.chosen(), Some(Conservation));
+    assert_eq!(rig.writes(), Vec::<String>::new());
+    assert_eq!(fs::read_to_string(&behaviour).unwrap(), behaviour_before);
 }
 
 #[test]

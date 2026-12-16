@@ -131,6 +131,23 @@ texts! {
     pub const AUTO_NOT_WORKING_BODY: &str = "The NVIDIA GPU isn’t locked on battery.";
 }
 
+// Plain Hybrid on battery: the NVIDIA GPU has not slept for 2 minutes. The text under the title is
+// the Graphics page's (“Used by Blender. Closing it may let the GPU sleep.”).
+texts! {
+    /// Title, when the laptop runs on battery in the GPU mode Hybrid and the NVIDIA GPU has not slept
+    /// for a while.
+    pub const GPU_AWAKE_TITLE: &str = "NVIDIA GPU awake on battery";
+    /// Title, once: the NVIDIA GPU never sleeps on this laptop.
+    pub const GPU_SLEEP_OFF_TITLE: &str = "The NVIDIA GPU can’t sleep";
+    /// Under “The NVIDIA GPU can’t sleep”. Power saving: its runtime power management, which lets it
+    /// sleep while unused. “RTX 30” is a series of NVIDIA GPUs: it stays.
+    // The NVIDIA driver's default enables runtime D3 only on Ampere and newer notebook GPUs; Turing
+    // needs NVreg_DynamicPowerManagement=0x02.
+    pub const GPU_SLEEP_OFF_BODY: &str = "Its power saving is switched off, so it uses the battery \
+         even when idle. The NVIDIA driver switches it on by default only for RTX 30 and newer laptop \
+         GPUs.";
+}
+
 /// Under “NVIDIA GPU still in use”: "Blender and Steam keep it on. Close them to save battery."
 /// {names} are programs; the form goes by how many they are.
 pub fn gpu_in_use_body(apps: &[&str]) -> String {

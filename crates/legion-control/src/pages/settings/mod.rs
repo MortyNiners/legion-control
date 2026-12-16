@@ -3,12 +3,18 @@
 //! * **Appearance**: theme through the existing `app.color-scheme` action (saved in `gui.ini`),
 //!   language through `app.language`, which makes the window's content again, this page included.
 //! * **Start-up and notifications**: the top-bar (tray) icon ([`show_tray_icon`]; what closing the
-//!   window does follows from it, see `crate::tray`), start at login (XDG autostart entry, starting
-//!   with the icon only while it is on), whether the tray's notification about thermal-mode
-//!   changes is wanted ([`notify_mode_changes`]), and how often the sensors are read
+//!   window does follows from it, see `crate::tray`), start at login (XDG autostart entry) and, while
+//!   the icon is on, whether that start opens the window or only the icon ("Start hidden in the top
+//!   bar", `--background`, on by default as before). Then the notifications, one switch per kind:
+//!   thermal-mode changes ([`notify_mode_changes`]), the NVIDIA GPU awake on battery
+//!   ([`notify_gpu_awake`], only on a laptop with one) and the charging mode set back after a start
+//!   ([`notify_charging_restore`], where the service sets one back, `battery_mode_restore`; one that
+//!   could not be set back is always told), all on by default. GNOME's own settings can still mute the whole app. Last, how
+//!   often the sensors are read
 //!   ([`sensor_refresh`] at start-up, `Controller::set_sensor_refresh` when it is changed here).
 //! * **System service**: whether `legion-controld` runs, with "Start service".
-//! * **About**: version, licence, source code, the unofficial / trademark notice.
+//! * **About**: version, licence, source code, the unofficial / trademark notice, and "Keyboard
+//!   shortcuts ›", which opens their list (`app.shortcuts`, Ctrl+?).
 //!
 //! Preferences live in `$XDG_CONFIG_HOME/legion-control/settings.json` ([`store`]). Every file
 //! access (loading, saving, the autostart entry) runs on the GIO thread pool; the loaded values
@@ -43,6 +49,7 @@ use crate::{
     widgets::{
         common::{Badge, BadgeTone, Type, app_logo, button, hbox, label, pointer, vbox, wrapping},
         flex::{CrossAlign, FlexWrap},
+        icon::Icon,
         segmented::{SegOption, Segmented},
         toggle::Toggle,
     },
@@ -86,6 +93,22 @@ pub fn build(ctrl: &Controller, _navigate: Navigate) -> (gtk::ScrolledWindow, gt
 /// Reads `settings.json`: blocks on the filesystem, so call it from a worker thread.
 pub fn notify_mode_changes() -> bool {
     store::load().notify_mode_change
+}
+
+/// Whether the user wants a notification when the NVIDIA GPU stays awake on battery in plain Hybrid
+/// (read by the tray module). Defaults to on.
+///
+/// Reads `settings.json`: blocks on the filesystem, so call it from a worker thread.
+pub fn notify_gpu_awake() -> bool {
+    store::load().notify_gpu_awake
+}
+
+/// Whether the user wants a notification when the service set the charging mode back after a start
+/// (read by the tray module). Defaults to on.
+///
+/// Reads `settings.json`: blocks on the filesystem, so call it from a worker thread.
+pub fn notify_charging_restore() -> bool {
+    store::load().notify_charging_restore
 }
 
 /// Whether the user wants the tray icon in the top bar, and closing the window to hide it there.
@@ -134,8 +157,20 @@ struct SettingsPage {
     login_caption: gtk::Label,
     /// An autostart write is running.
     login_busy: Cell<bool>,
+    /// "Start hidden in the top bar": only while the icon is on.
+    hidden_row: gtk::Box,
+    hidden: Toggle,
+    hidden_caption: gtk::Label,
     notify: Toggle,
     notify_caption: gtk::Label,
+    /// Its row: only on a laptop with an NVIDIA GPU.
+    gpu_awake_row: gtk::Box,
+    gpu_awake: Toggle,
+    gpu_awake_caption: gtk::Label,
+    /// Its row: only where the service sets a charging mode back.
+    charging_row: gtk::Box,
+    charging: Toggle,
+    charging_caption: gtk::Label,
     refresh: Segmented,
     refresh_caption: gtk::Label,
     service_badge: Badge,
@@ -175,8 +210,17 @@ impl SettingsPage {
         list.append(&row);
         let (row, login, login_caption) = toggle_row(s::START_AT_LOGIN(), login_sub(true));
         list.append(&row);
+        let (hidden_row, hidden, hidden_caption) =
+            toggle_row(s::START_HIDDEN(), s::START_HIDDEN_SUB());
+        list.append(&hidden_row);
         let (row, notify, notify_caption) = toggle_row(s::NOTIFY(), s::NOTIFY_SUB());
         list.append(&row);
+        let (gpu_awake_row, gpu_awake, gpu_awake_caption) =
+            toggle_row(s::NOTIFY_GPU_AWAKE(), s::NOTIFY_GPU_AWAKE_SUB());
+        list.append(&gpu_awake_row);
+        let (charging_row, charging, charging_caption) =
+            toggle_row(s::NOTIFY_CHARGING(), s::NOTIFY_CHARGING_SUB());
+        list.append(&charging_row);
         let refresh = Segmented::new(
             SENSOR_REFRESH_SECONDS
                 .into_iter()
@@ -223,8 +267,17 @@ impl SettingsPage {
             login,
             login_caption,
             login_busy: Cell::new(false),
+            hidden_row,
+            hidden,
+            hidden_caption,
             notify,
             notify_caption,
+            gpu_awake_row,
+            gpu_awake,
+            gpu_awake_caption,
+            charging_row,
+            charging,
+            charging_caption,
             refresh,
             refresh_caption,
             service_badge,
@@ -271,10 +324,30 @@ impl SettingsPage {
             }
         });
         let weak = Rc::downgrade(&view);
+        view.hidden.connect_user_toggled(move |_, on| {
+            if let Some(v) = weak.upgrade() {
+                v.set_start_hidden(on);
+            }
+        });
+        let weak = Rc::downgrade(&view);
         view.notify.connect_user_toggled(move |_, on| {
             if let Some(v) = weak.upgrade() {
                 v.settings.borrow_mut().notify_mode_change = on;
                 v.persist(&v.notify_caption, s::NOTIFY_SUB());
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.gpu_awake.connect_user_toggled(move |_, on| {
+            if let Some(v) = weak.upgrade() {
+                v.settings.borrow_mut().notify_gpu_awake = on;
+                v.persist(&v.gpu_awake_caption, s::NOTIFY_GPU_AWAKE_SUB());
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.charging.connect_user_toggled(move |_, on| {
+            if let Some(v) = weak.upgrade() {
+                v.settings.borrow_mut().notify_charging_restore = on;
+                v.persist(&v.charging_caption, s::NOTIFY_CHARGING_SUB());
             }
         });
         let weak = Rc::downgrade(&view);
@@ -321,9 +394,17 @@ impl SettingsPage {
     }
 
     fn set_sensitive(&self, sensitive: bool) {
-        for t in [&self.tray, &self.login, &self.notify] {
+        for t in [
+            &self.tray,
+            &self.login,
+            &self.notify,
+            &self.gpu_awake,
+            &self.charging,
+        ] {
             t.set_sensitive(sensitive);
         }
+        self.hidden
+            .set_sensitive(sensitive && self.settings.borrow().start_at_login);
         self.refresh.widget().set_sensitive(sensitive);
         self.language.set_sensitive(sensitive);
     }
@@ -336,8 +417,12 @@ impl SettingsPage {
             .set_text(tray_sub(settings.show_tray_icon));
         self.login.set_active(settings.start_at_login);
         self.login_caption
-            .set_text(login_sub(settings.show_tray_icon));
+            .set_text(login_sub(settings.background()));
+        self.hidden.set_active(settings.start_hidden);
+        self.hidden_row.set_visible(settings.show_tray_icon);
         self.notify.set_active(settings.notify_mode_change);
+        self.gpu_awake.set_active(settings.notify_gpu_awake);
+        self.charging.set_active(settings.notify_charging_restore);
         self.refresh.set_selected(
             SENSOR_REFRESH_SECONDS
                 .iter()
@@ -367,12 +452,14 @@ impl SettingsPage {
                 tone: ToastTone::Negative,
                 title: s::could_not_save(&e.to_string()),
                 detail: Some(e.to_string()),
+                undo: None,
             });
         }
     }
 
-    fn show_tray(&self) -> bool {
-        self.settings.borrow().show_tray_icon
+    /// The autostart entry starts with the icon only ([`AppSettings::background`]).
+    fn background(&self) -> bool {
+        self.settings.borrow().background()
     }
 
     fn set_show_tray(self: &Rc<Self>, on: bool) {
@@ -381,15 +468,32 @@ impl SettingsPage {
             st.show_tray_icon = on;
             st.start_at_login
         };
-        if !self.login_busy.get() {
-            self.login_caption.remove_css_class("set-error");
-            self.login_caption.set_text(login_sub(on));
-        }
+        self.hidden_row.set_visible(on);
         self.tray_caption.remove_css_class("set-error");
         self.tray_caption.set_text(tray_sub(on));
         self.persist(&self.tray_caption, tray_sub(on));
-        // The autostart entry starts with the icon only while the icon is on. A write already
-        // running picks the change up when it finishes.
+        self.background_changed(start_at_login);
+    }
+
+    /// "Start hidden in the top bar".
+    fn set_start_hidden(self: &Rc<Self>, on: bool) {
+        let start_at_login = {
+            let mut st = self.settings.borrow_mut();
+            st.start_hidden = on;
+            st.start_at_login
+        };
+        self.persist(&self.hidden_caption, s::START_HIDDEN_SUB());
+        self.background_changed(start_at_login);
+    }
+
+    /// The icon or "Start hidden" changed: the caption of "Start at login", and the autostart
+    /// entry, which starts with the icon only while both are on. A write already running picks
+    /// the change up when it finishes.
+    fn background_changed(self: &Rc<Self>, start_at_login: bool) {
+        if !self.login_busy.get() {
+            self.login_caption.remove_css_class("set-error");
+            self.login_caption.set_text(login_sub(self.background()));
+        }
         if start_at_login && !self.demo && !self.login_busy.get() {
             let v = self.clone();
             glib::spawn_future_local(async move {
@@ -401,6 +505,7 @@ impl SettingsPage {
     async fn set_start_at_login(self: Rc<Self>, on: bool) {
         if self.demo {
             self.settings.borrow_mut().start_at_login = on;
+            self.hidden.set_sensitive(on);
             return;
         }
         if self.clone().write_autostart(on).await.is_err() {
@@ -408,24 +513,26 @@ impl SettingsPage {
             return;
         }
         self.settings.borrow_mut().start_at_login = on;
-        self.persist(&self.login_caption, login_sub(self.show_tray()));
+        self.hidden.set_sensitive(on);
+        self.persist(&self.login_caption, login_sub(self.background()));
     }
 
     /// Writes (or removes) the autostart entry on the thread pool, with `--background` while the
-    /// tray icon is on, and shows a failure under the switch. The switch stays insensitive
-    /// meanwhile, so writes never overlap.
+    /// tray icon and "Start hidden in the top bar" are on, and shows a failure under the switch. The
+    /// switches stay insensitive meanwhile, so writes never overlap.
     async fn write_autostart(self: Rc<Self>, enabled: bool) -> std::io::Result<()> {
         self.login_busy.set(true);
         self.login.set_sensitive(false);
-        let mut background = self.show_tray();
+        self.hidden.set_sensitive(false);
+        let mut background = self.background();
         let result = loop {
             let r = gio::spawn_blocking(move || autostart::set_enabled(enabled, background))
                 .await
                 .unwrap_or_else(|_| {
                     Err(std::io::Error::other(verbatim!("the worker thread failed")))
                 });
-            // The icon was switched while writing: write again with the new flag.
-            let now = self.show_tray();
+            // The icon or "Start hidden" was switched while writing: write again with the new flag.
+            let now = self.background();
             if r.is_err() || !enabled || now == background {
                 break r;
             }
@@ -433,6 +540,9 @@ impl SettingsPage {
         };
         self.login_busy.set(false);
         self.login.set_sensitive(true);
+        // `set_start_at_login` sets it again once the switch above is saved.
+        self.hidden
+            .set_sensitive(self.settings.borrow().start_at_login);
         match &result {
             Ok(()) => {
                 self.login_caption.set_text(login_sub(background));
@@ -485,6 +595,13 @@ impl SettingsPage {
         if let Some(loaded) = self.pending.take() {
             self.apply_loaded(loaded);
         }
+        // The warning reads an NVIDIA GPU's files alone (an AMD one has none of it).
+        self.gpu_awake_row.set_visible(m.device.nvidia_dgpu);
+        // Only where the service sets a charging mode back; unknown while it does not run.
+        let running = matches!(m.service, ServiceStatus::Running { .. });
+        self.charging_row.set_visible(
+            !running || (m.caps.battery_mode_restore && !m.caps.battery_modes.is_empty()),
+        );
         let (text, tone) = match &m.service {
             ServiceStatus::Running { version } => {
                 (s::service_running(version.as_deref()), BadgeTone::Positive)
@@ -516,9 +633,9 @@ fn tray_sub(show_tray: bool) -> &'static str {
     }
 }
 
-/// "Start at login" caption: with the icon on, the app starts in the background.
-fn login_sub(show_tray: bool) -> &'static str {
-    if show_tray {
+/// "Start at login" caption: with the icon on and "Start hidden", the app starts in the background.
+fn login_sub(background: bool) -> &'static str {
+    if background {
         s::START_AT_LOGIN_BACKGROUND_SUB()
     } else {
         s::START_AT_LOGIN_SUB()
@@ -676,7 +793,36 @@ fn about_panel(demo: bool) -> gtk::Box {
         tilde(&store::path())
     };
     list.append(&value_row(s::SETTINGS_FILE(), &file, None, None));
+    list.append(&shortcuts_row());
     p
+}
+
+/// "Keyboard shortcuts ›", which opens their list (`app.shortcuts`), with its key at the end.
+fn shortcuts_row() -> gtk::Box {
+    let row = hbox(tokens::SPACE_4);
+    row.add_css_class("set-row");
+    let link = gtk::Button::new();
+    link.add_css_class("page-link");
+    link.set_valign(gtk::Align::Center);
+    link.set_halign(gtk::Align::Start);
+    link.set_hexpand(true);
+    pointer(&link);
+    let content = hbox(6);
+    content.append(&wrapping(crate::shortcuts::TITLE(), Type::Label));
+    content.append(&Icon::new("chevron-right", 16));
+    link.set_child(Some(&content));
+    link.update_property(&[gtk::accessible::Property::Label(crate::shortcuts::TITLE())]);
+    link.set_action_name(Some(&format!("app.{}", crate::shortcuts::DIALOG_ACTION)));
+    row.append(&link);
+    let keys = label(
+        &crate::shortcuts::keys(crate::shortcuts::DIALOG_ACCEL),
+        Type::Label,
+    );
+    keys.add_css_class("dim-label");
+    keys.set_valign(gtk::Align::Center);
+    link.update_relation(&[gtk::accessible::Relation::DescribedBy(&[keys.upcast_ref()])]);
+    row.append(&keys);
+    row
 }
 
 fn value_row(

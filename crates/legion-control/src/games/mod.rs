@@ -1,4 +1,4 @@
-//! Game detection and game-start actions of the user session (docs/DESIGN.md §6). Runs in
+//! Game detection and game-start actions of the user session. Runs in
 //! the app/tray process of the logged-in user, never in the root daemon; hardware changes
 //! (thermal mode, overclock, Super-key lock) go through the daemon via `Controller::send`.
 //!
@@ -35,7 +35,7 @@ use self::{
     procs::RunningGame,
     session::{Effect, Session, Snapshot},
 };
-use crate::data::{Command, Controller, UiModel};
+use crate::data::{Command, Controller, UiModel, undo};
 
 const POLL: Duration = Duration::from_secs(3);
 const LIBRARY_EVERY: Duration = Duration::from_secs(60);
@@ -230,13 +230,21 @@ impl Service {
         m.gpu_overclock().map(|oc| overclock::choice(app, oc))
     }
 
+    /// The user's choice. "Always" from another choice can be undone for a while (its toast).
     pub fn set_overclock(&self, choice: Choice) {
-        let oc = self
-            .ctrl
-            .with_model(|m| m.gpu_overclock().filter(|_| m.can_change()));
+        let (oc, before) = self.ctrl.with_model(|m| {
+            let oc = m.gpu_overclock().filter(|_| m.can_change());
+            (oc, self.overclock(m))
+        });
         if let Some(oc) = oc {
             self.overclock_asked.set(true);
-            self.take_step(overclock::pick(choice, self.in_game(), oc));
+            let step = overclock::pick(choice, self.in_game(), oc);
+            if let Some(before) = before.filter(|b| choice == Choice::Always && *b != choice) {
+                let command = step.send.map(Command::SetGpuOverclock);
+                self.ctrl
+                    .expect_undo(command, undo::Step::Overclock(before));
+            }
+            self.take_step(step);
         }
     }
 
@@ -615,6 +623,15 @@ pub fn set_quitting(quitting: bool) {
     let service = SERVICE.with(|s| s.get().cloned());
     if let Some(s) = service {
         s.set_quitting(quitting);
+    }
+}
+
+/// Undo of "Always" for the GPU overclock: the choice from before, as if the user picked it. Nothing
+/// without the service of the page that offered it.
+pub fn undo_overclock(choice: Choice) {
+    let service = SERVICE.with(|s| s.get().cloned());
+    if let Some(s) = service {
+        s.set_overclock(choice);
     }
 }
 

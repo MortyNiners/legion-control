@@ -1,5 +1,5 @@
 # The reference laptop with a BIOS version the project has not tested.
-# Real: everything of the reference laptop (docs/ARCHITECTURE.md).
+# Real: everything of the reference laptop.
 # Made up: the BIOS version.
 
 include 82rg

@@ -4,7 +4,7 @@
 
 use legion_control_core::{DgpuPower, GpuAutoReason, GpuBootReason, GpuMode, read};
 
-use super::state::{AppsLayout, AutoLine, Lock};
+use super::state::{AppsLayout, AutoLine, AwakeNow, Lock};
 pub use crate::strings::gpu_mode_name as mode_name;
 use crate::{
     i18n::{texts, tr, trn, verbatim},
@@ -135,7 +135,7 @@ pub fn start_up_reason(code: &str) -> Option<&'static str> {
 
 /// Tooltip of a GPU mode.
 // Only of those that are the app's own work rather than the firmware's. Hybrid-Auto: what can still wake
-// the GPU (docs/DESIGN.md 4.2).
+// the GPU.
 pub fn mode_tip(mode: GpuMode) -> Option<&'static str> {
     match mode {
         GpuMode::IgpuOnly => Some(tr!(
@@ -246,6 +246,52 @@ pub fn auto_short(line: AutoLine) -> Option<&'static str> {
         AutoLine::Failed(_) => tr!("the lock isn’t working"),
         AutoLine::NotRunning => tr!("the lock isn’t running"),
     })
+}
+
+// ---- the NVIDIA GPU awake on battery in plain Hybrid ----
+texts! {
+    /// Button next to the message that the NVIDIA GPU has stayed awake on battery, and in its
+    /// notification. “Hybrid-Auto” is the name of a GPU mode: it stays.
+    // Switches from Hybrid at once, like a click on its card.
+    pub const USE_AUTO: &str = "Use Hybrid-Auto";
+}
+
+/// Under the GPU modes while Hybrid runs on battery and the NVIDIA GPU has not slept for minutes.
+/// {time} is "5 min" or "1 h 10 min".
+pub fn awake_for(minutes: u32) -> String {
+    tr!(
+        "On battery, the NVIDIA GPU has been awake for {time}.",
+        time = app_strings::duration(minutes)
+    )
+}
+
+/// After “On battery, the NVIDIA GPU has been awake for 5 min.”: the user's programs that have it
+/// open. {programs} is a list of names, such as “Blender and Steam”; the form goes by how many they
+/// are.
+// Not "keeping it awake": with fine-grained runtime D3 an open device file alone does not keep it
+// awake, and only the user's own processes can be seen.
+pub fn programs_using_it(programs: &[&str]) -> String {
+    trn!(
+        programs.len(),
+        "Used by {programs}. Closing it may let the GPU sleep.",
+        "Used by {programs}. Closing them may let the GPU sleep.",
+        programs = app_strings::name_list(programs, true)
+    )
+}
+
+/// The line under the GPU modes, or the text of its notification: how long the GPU has been awake
+/// and which of the user's programs use it. `programs`: `None` before they were looked for.
+pub fn awake_status(awake: AwakeNow, programs: Option<&[&str]>) -> String {
+    match (awake, programs) {
+        (AwakeNow::SleepOff, _) => APPS_SLEEP_DISABLED().to_owned(),
+        (AwakeNow::Awake { minutes }, None) => awake_for(minutes),
+        (AwakeNow::Awake { minutes }, Some([])) => {
+            app_strings::sentences(&awake_for(minutes), APPS_NONE_ACTIVE())
+        }
+        (AwakeNow::Awake { minutes }, Some(programs)) => {
+            app_strings::sentences(&awake_for(minutes), &programs_using_it(programs))
+        }
+    }
 }
 
 // ---- message about a restart ----

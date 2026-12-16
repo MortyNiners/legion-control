@@ -1,4 +1,4 @@
-.TH LEGION-CONTROL 1 2026-12-13 "Legion Control 0.2.0~beta1" "User Commands"
+.TH LEGION-CONTROL 1 2026-12-16 "Legion Control 0.2.0~beta2" "User Commands"
 .SH NAME
 legion-control \- unofficial control app for Lenovo Legion and LOQ laptops
 .SH SYNOPSIS
@@ -29,7 +29,8 @@ Show sample data instead of this laptop.
 .TP
 .B \-\-background
 Start hidden, with only the tray icon (top bar menu); the login autostart entry
-that the app's settings make uses it.
+that the app's settings make uses it while the tray icon and
+\(lqStart hidden in the top bar\(rq are on (the default).
 .TP
 .B \-\-refresh-rate-service
 Run the adaptive refresh rate without a window; the systemd user unit
@@ -54,6 +55,6 @@ The settings the service keeps: custom limits, fan curve, GPU overclock, GPU
 modes, modes per charger, charging mode.
 .SH SEE ALSO
 .BR legion-control-keyboard-access (8),
-.I /usr/share/doc/legion-control/README.Debian
+.I /usr/share/doc/legion-control/README.Debian.gz
 .PP
 https://github.com/MortyNiners/legion-control

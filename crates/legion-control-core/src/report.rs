@@ -1,11 +1,12 @@
 //! "Send my model's data": what the kernel shows about this laptop, for a report on GitHub
-//! (docs/ARCHITECTURE.md, rule 13). The user reads it, copies or saves it and posts it
+//! The user reads it, copies or saves it and posts it
 //! themselves; nothing is sent.
 //!
 //! It needs no root, reads only what the kernel already holds and calls no firmware: no
 //! `current_value`, no `fanN_input`, no `profile`, no `charge_types`, no file of our kernel
-//! module, no PCI config space, no NVML, so a sleeping GPU stays asleep. [`Sysfs`] gives the
-//! root, so the tests run it on the fake laptops.
+//! module, no file of the LenovoLegionLinux module (only whether fixed names exist, and the driver
+//! of GameZone's WMI device), no PCI config space, no NVML, so a sleeping GPU stays asleep.
+//! [`Sysfs`] gives the root, so the tests run it on the fake laptops.
 //!
 //! Privacy:
 //! * A fixed list of fields, each with the format it may have; anything else is
@@ -27,6 +28,7 @@ use std::{
 use serde::Serialize;
 
 use crate::{
+    lll::{self, Lll},
     model::Unavailable,
     paths,
     read::{GpuKind, Sysfs, parse_kernel_version, read_trimmed},
@@ -103,6 +105,35 @@ const FAN_CHIPS: [&str; 4] = [
     "legion_hwmon",
     "yogafan",
 ];
+
+/// Files of the LenovoLegionLinux module whose existence the report gives, never their content:
+/// where they are and their names. Together they tell its release apart, since it has no version
+/// to read (`kernel_module/legion-laptop.c`, https://github.com/johnfanv2/LenovoLegionLinux):
+/// `battery_conservation` came with 0.0.27, `fancurve_speed_unit` with 0.0.32,
+/// `cpu_longterm_powerlimit_defaults` with 0.0.35, `allow_unvalidated_fancurve` with 0.1.2,
+/// `graphics_mode` and `allow_rlcn20_mux_write` with 0.1.8, `fan1_level_rpm_table` shows the unit
+/// `level`, and `pwm1_mode` of its hwmon device went with 0.0.21.
+const LLL_FILES: [(LllPlace, &str); 8] = [
+    (LllPlace::Device, "battery_conservation"),
+    (LllPlace::Device, lll::SPEED_UNIT_FILE),
+    (LllPlace::Device, "cpu_longterm_powerlimit_defaults"),
+    (LllPlace::Device, "graphics_mode"),
+    (LllPlace::Device, "fan1_level_rpm_table"),
+    (LllPlace::Parameters, "allow_unvalidated_fancurve"),
+    (LllPlace::Parameters, "allow_rlcn20_mux_write"),
+    (LllPlace::Hwmon, "pwm1_mode"),
+];
+
+/// Where a file of [`LLL_FILES`] is.
+#[derive(Clone, Copy)]
+enum LllPlace {
+    /// The folder of the device its platform driver is bound to.
+    Device,
+    /// Its parameters.
+    Parameters,
+    /// Its hwmon device.
+    Hwmon,
+}
 
 /// The LED names the report gives start with this.
 const LED_PREFIX: &str = "platform::";
@@ -208,6 +239,22 @@ pub struct Interfaces {
     pub fans: Vec<Chip>,
     /// `lenovo-wmi-other-N`: the ranges of its settings, from the driver's table.
     pub firmware_attributes: BTreeMap<String, BTreeMap<String, Range>>,
+    /// The LenovoLegionLinux module, while it is loaded; left out of the report otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lenovo_legion_linux: Option<LllPart>,
+}
+
+/// What the LenovoLegionLinux module shows, by fixed names only; none of its files is read.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct LllPart {
+    /// The device its platform driver is bound to: `legion`, `PNP0C09:00`, `other`, or `null`.
+    pub device: Option<&'static str>,
+    /// Its WMI driver `legion_wmi` holds a WMI device.
+    pub wmi_bound: bool,
+    /// The driver of GameZone's WMI device (`lenovo_wmi_gamezone`, `legion_wmi`), if one holds it.
+    pub gamezone_driver: Option<String>,
+    /// Which of [`LLL_FILES`] exist.
+    pub files: Vec<&'static str>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -327,6 +374,7 @@ pub fn collect(sysfs: &Sysfs, ctx: &Context) -> Report {
             leds: leds(sysfs),
             fans: fans(sysfs),
             firmware_attributes: firmware_attributes(sysfs),
+            lenovo_legion_linux: lenovo_legion_linux(sysfs),
         },
         support: SupportPart {
             status: match support.status {
@@ -834,6 +882,42 @@ fn fans(sysfs: &Sysfs) -> Vec<Chip> {
         .collect()
 }
 
+/// The LenovoLegionLinux module while it is loaded: which device its drivers hold, who holds
+/// GameZone's WMI device and which of [`LLL_FILES`] exist. Links and names only.
+fn lenovo_legion_linux(sysfs: &Sysfs) -> Option<LllPart> {
+    let found = Lll::detect(sysfs);
+    if !found.loaded {
+        return None;
+    }
+    let device_dir = found
+        .device
+        .name()
+        .map(|name| sysfs.path(paths::LLL_PLATFORM_DRIVER).join(name));
+    let hwmon = lll::hwmon(sysfs);
+    let files = LLL_FILES
+        .into_iter()
+        .filter(|(place, name)| {
+            let dir = match place {
+                LllPlace::Device => device_dir.clone(),
+                LllPlace::Parameters => Some(sysfs.path(paths::LLL_PARAMETERS)),
+                LllPlace::Hwmon => hwmon.clone(),
+            };
+            dir.is_some_and(|dir| exists(&dir.join(name)))
+        })
+        .map(|(_, name)| name)
+        .collect();
+    Some(LllPart {
+        device: match found.device {
+            lll::Device::Unbound => None,
+            lll::Device::Other => Some("other"),
+            device => device.name(),
+        },
+        wmi_bound: found.wmi_bound,
+        gamezone_driver: driver(&sysfs.path(paths::GAMEZONE_WMI_DEVICE)),
+        files,
+    })
+}
+
 /// Min, max, default and step of each setting of `lenovo-wmi-other`, which its driver keeps
 /// from the firmware's table. `current_value` is a firmware call and is never read.
 fn firmware_attributes(sysfs: &Sysfs) -> BTreeMap<String, BTreeMap<String, Range>> {
@@ -952,7 +1036,8 @@ mod tests {
         );
         assert_eq!(r.gpus[0].kind, "discrete");
         assert_eq!(r.gpus[1].kind, "integrated");
-        assert_eq!(r.keyboard, ["048d:c0de"]);
+        // The 82RG's own keyboard controller (1-4) after the one planted here.
+        assert_eq!(r.keyboard, ["048d:c0de", "048d:c102"]);
         let s = &r.system;
         assert_eq!(s.distribution.as_deref(), Some("ubuntu"));
         assert_eq!(s.version.as_deref(), Some("26.04"));
@@ -1023,8 +1108,8 @@ mod tests {
         assert!(!r.text().contains("current"));
     }
 
-    /// The files whose reading calls the firmware (or would wake a GPU) are never read: the
-    /// report is the same while they cannot be read.
+    /// The files whose reading calls the firmware (or would wake a GPU), and the energy counters
+    /// that only root may read, are never read: the report is the same while they cannot be read.
     #[test]
     fn files_that_call_the_firmware_are_not_read() {
         let mut changed = 0;
@@ -1041,12 +1126,17 @@ mod tests {
                     "fan2_input",
                     "profile",
                     "charge_types",
+                    "energy_uj",
                 ]
                 .contains(&file)
                     || p.ends_with("sys/firmware/acpi/platform_profile")
                     || p.to_str()
                         .unwrap()
                         .contains("92549549-4BDE-4F06-AC04-CE8BF898DBAA")
+                    // Every file of the LenovoLegionLinux module but its hwmon device's name.
+                    || (p.to_str().unwrap().contains("sys/devices/platform/legion/")
+                        && file != "name")
+                    || p.to_str().unwrap().contains("module/legion_laptop/parameters")
             });
             changed += targets.len();
             for path in targets {
@@ -1059,6 +1149,73 @@ mod tests {
             assert_eq!(report(&laptop).text(), before, "{name}");
         }
         assert!(changed > 50, "{changed}");
+    }
+
+    /// The LenovoLegionLinux module by fixed names: which device it is bound to, who holds
+    /// GameZone's WMI device and which of the files of [`LLL_FILES`] exist; none of its values,
+    /// and nothing while it is not loaded.
+    #[test]
+    fn the_lenovo_legion_linux_module_by_fixed_names() {
+        let part = |name: &str| {
+            report(&FakeLaptop::new(name))
+                .interfaces
+                .lenovo_legion_linux
+        };
+        assert_eq!(part("82rg"), None);
+        assert!(
+            !report(&FakeLaptop::new("82rg"))
+                .text()
+                .contains("lenovo_legion_linux")
+        );
+        let idle = LllPart {
+            device: None,
+            wmi_bound: false,
+            gamezone_driver: None,
+            files: Vec::new(),
+        };
+        assert_eq!(part("lll-0.0.20-7.0-unbound"), Some(idle));
+        let params = ["allow_unvalidated_fancurve", "allow_rlcn20_mux_write"];
+        assert_eq!(
+            part("lll-0.1.11-7.0"),
+            Some(LllPart {
+                device: Some("legion"),
+                wmi_bound: true,
+                gamezone_driver: Some("legion_wmi".into()),
+                files: [&[lll::SPEED_UNIT_FILE][..], &params].concat(),
+            })
+        );
+        assert_eq!(
+            part("lll-0.1.11-7.3-83n2"),
+            Some(LllPart {
+                device: Some("legion"),
+                wmi_bound: true,
+                gamezone_driver: Some("lenovo_wmi_gamezone".into()),
+                files: [&[lll::SPEED_UNIT_FILE, "fan1_level_rpm_table"][..], &params].concat(),
+            })
+        );
+        let old = part("lll-0.0.20-6.18").unwrap();
+        assert_eq!((old.device, old.files.len()), (Some("PNP0C09:00"), 0));
+        // Its release before 0.0.21, whose hwmon device has `pwm1_mode`.
+        let laptop = FakeLaptop::new("lll-0.0.20-6.18");
+        laptop.put("/sys/class/hwmon/hwmon5/name", "legion_hwmon");
+        laptop.put("/sys/class/hwmon/hwmon5/pwm1_mode", "70201");
+        let r = report(&laptop);
+        assert_eq!(
+            r.interfaces.lenovo_legion_linux.unwrap().files,
+            ["pwm1_mode"]
+        );
+        // None of the values of its files.
+        for name in ["lll-0.1.11-7.0", "lll-0.1.11-7.3-83n2"] {
+            let text = report(&FakeLaptop::new(name)).text();
+            for planted in (70001..=70014).chain(70101..=70110).chain(80001..=80007) {
+                assert!(!text.contains(&planted.to_string()), "{name}: {planted}");
+            }
+            assert!(
+                !text.contains("rpm\"") && !text.contains("level\""),
+                "{name}"
+            );
+            assert!(text.contains("\"lenovo_legion_linux\""), "{name}");
+        }
     }
 
     /// A serial number, a MAC address, the user's and the computer's names planted in every
@@ -1133,7 +1290,11 @@ mod tests {
             for path in all {
                 let mut text = fs::read_to_string(&path).unwrap_or_default();
                 text = format!("{} {}\n", text.trim_end(), planted.join(" "));
+                // What is root's alone in the kernel (an energy counter) is read-only in the tree.
+                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                fs::set_permissions(&path, fs::Permissions::from_mode(mode | 0o600)).unwrap();
                 fs::write(&path, text).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
             }
             let text = report(&laptop).text().to_lowercase();
             for word in planted {

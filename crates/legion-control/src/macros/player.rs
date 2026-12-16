@@ -1,4 +1,4 @@
-//! Playback (docs/DESIGN.md §6): before every step wait the recorded pause, or [`FIXED_DELAY_MS`]
+//! Playback: before every step wait the recorded pause, or [`FIXED_DELAY_MS`]
 //! when pauses are ignored; run the sequence `repeat` times. Keys the macro left pressed are
 //! released at the end, and on cancellation, so playback never leaves a key held.
 

@@ -149,6 +149,7 @@ impl MainView {
         overlay.set_child(Some(&content));
         let notices = Notices::new(ctrl);
         overlay.add_overlay(&notices.root);
+        root.add_controller(crate::shortcuts::undo_controller(ctrl));
         split.set_content(Some(&overlay));
         root.set_child(Some(&split));
 

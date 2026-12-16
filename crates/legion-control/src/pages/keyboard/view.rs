@@ -4,7 +4,10 @@
 
 use legion_control_core::{Capabilities, Feature, profile::HardwareProfile, read};
 
-use super::{demo, strings};
+use super::{
+    demo, strings,
+    usb::{Controller, Found},
+};
 use crate::{data::UiModel, strings as app};
 
 /// The hardware profile of the running machine (`legion_control_core::profile`).
@@ -51,11 +54,15 @@ pub struct Backlight {
 /// What takes the place of an RGB lighting section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rgb {
-    /// Profile not read yet: nothing is shown.
+    /// Profile or USB devices not read yet: nothing is shown.
     Pending,
-    /// The model has a white backlight only (no RGB controller). The section is hidden, like
-    /// every feature a model lacks; the System page's compatibility list gives the reason.
+    /// The model has a white backlight only (no RGB controller): its profile says so, or the USB
+    /// devices have the keyboard's own controller alone and the kernel has a white backlight. The
+    /// section is hidden, like every feature a model lacks; the System page's compatibility list
+    /// gives the reason.
     NotOnThisModel,
+    /// A known RGB controller, which this version does not control: the projects that list it.
+    Found(Controller),
     /// The model has RGB, which this version does not control.
     Later,
     /// No profile for this machine type.
@@ -94,7 +101,8 @@ fn reason(
     (!readable).then(|| app::VALUE_UNREADABLE().to_owned())
 }
 
-pub fn derive(m: &UiModel, profile: Profile) -> KeyboardView {
+/// `usb`: what the USB devices tell about the keyboard's light, `None` until they were read.
+pub fn derive(m: &UiModel, profile: Profile, usb: Option<Found>) -> KeyboardView {
     let editable = m.can_change();
     let tip = (!editable).then_some(app::SETTINGS_READ_ONLY());
     // Capabilities come from the daemon, or from the local sysfs reader while it does not run,
@@ -186,11 +194,19 @@ pub fn derive(m: &UiModel, profile: Profile) -> KeyboardView {
         m.touchpad_lock(),
     );
 
-    let rgb = match profile {
-        Profile::Loading => Rgb::Pending,
-        Profile::Known(p) if !p.has_rgb_keyboard => Rgb::NotOnThisModel,
-        Profile::Known(_) => Rgb::Later,
-        Profile::Unknown => Rgb::UnknownModel,
+    // A controller found by its ids comes first, also against a profile (a model can come with
+    // and without colours). The keyboard's own controller tells "white only" only together with
+    // the kernel's white backlight.
+    let white = bl_available;
+    let rgb = match (profile, usb) {
+        (Profile::Loading, _) | (_, None) => Rgb::Pending,
+        (_, Some(Found::Rgb(controller))) => Rgb::Found(controller),
+        // Until the kernel's LEDs are known.
+        (_, Some(Found::KeyboardOnly)) if !caps_known => Rgb::Pending,
+        (_, Some(Found::KeyboardOnly)) if white => Rgb::NotOnThisModel,
+        (Profile::Known(p), _) if !p.has_rgb_keyboard => Rgb::NotOnThisModel,
+        (Profile::Known(_), _) => Rgb::Later,
+        (Profile::Unknown, _) => Rgb::UnknownModel,
     };
 
     KeyboardView {
@@ -210,8 +226,17 @@ pub fn derive(m: &UiModel, profile: Profile) -> KeyboardView {
 mod tests {
     use legion_control_core::{Unavailable, profile::PROFILE_82RG};
 
+    use legion_control_core::fake::FakeLaptop;
+
     use super::*;
-    use crate::data::{Command, Controller, ServiceStatus};
+    use crate::{
+        data::{Command, Controller, ServiceStatus},
+        pages::keyboard::usb::{self, Layout, Tools},
+    };
+
+    /// The 82RG's USB devices: the keyboard's own controller.
+    const KEYBOARD_ONLY: Option<Found> = Some(Found::KeyboardOnly);
+    const NOTHING: Option<Found> = Some(Found::Nothing);
 
     fn demo_model() -> UiModel {
         Controller::demo(false).with_model(Clone::clone)
@@ -234,7 +259,7 @@ mod tests {
 
     #[test]
     fn demo_on_82rg() {
-        let v = derive(&demo_model(), Profile::Known(&PROFILE_82RG));
+        let v = derive(&demo_model(), Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY);
         assert_eq!(v.fn_lock.value, Some(true));
         assert!(v.fn_lock.sensitive && v.fn_lock.reason.is_none());
         // 82RG: three levels including Off, the demo's "Level 2" is the top one.
@@ -252,14 +277,14 @@ mod tests {
         let mut m = demo_model();
         m.pending.push(Command::SetKeyboardBacklight(0));
         m.settings.fn_lock = Some(false);
-        let v = derive(&m, Profile::Known(&PROFILE_82RG));
+        let v = derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY);
         assert_eq!(v.fn_lock.value, Some(false));
         assert_eq!(v.backlight.level, Some(0));
     }
 
     #[test]
     fn nothing_is_missing_before_capabilities_arrive() {
-        let v = derive(&live_model(), Profile::Loading);
+        let v = derive(&live_model(), Profile::Loading, None);
         assert_eq!(v.fn_lock.reason, None);
         assert_eq!(v.backlight.reason, None);
         assert!(!v.fn_lock.sensitive && !v.backlight.sensitive);
@@ -275,7 +300,7 @@ mod tests {
         m.caps.keyboard_backlight_max = Some(2);
         m.settings.fn_lock = Some(false);
         m.settings.keyboard_backlight = Some(0);
-        let v = derive(&m, Profile::Known(&PROFILE_82RG));
+        let v = derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY);
         assert_eq!(v.fn_lock.value, Some(false));
         assert!(v.fn_lock.sensitive && v.fn_lock.tip.is_none());
         assert_eq!((v.backlight.max, v.backlight.level), (Some(2), Some(0)));
@@ -286,14 +311,14 @@ mod tests {
         m.caps.touchpad_lock = true;
         m.settings.win_key_lock = Some(true);
         m.settings.touchpad_lock = Some(false);
-        let v = derive(&m, Profile::Known(&PROFILE_82RG));
+        let v = derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY);
         let (win, tp) = (v.win_key_lock.unwrap(), v.touchpad_lock.unwrap());
         assert_eq!((win.value, tp.value), (Some(true), Some(false)));
         assert!(win.sensitive && tp.sensitive && win.reason.is_none());
         // Pending click wins until the daemon answers.
         m.pending.push(Command::SetTouchpadLock(true));
         assert_eq!(
-            derive(&m, Profile::Known(&PROFILE_82RG))
+            derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY)
                 .touchpad_lock
                 .unwrap()
                 .value,
@@ -304,7 +329,9 @@ mod tests {
         // The kernel's LED step count wins over the profile.
         m.caps.keyboard_backlight_max = Some(3);
         assert_eq!(
-            derive(&m, Profile::Known(&PROFILE_82RG)).backlight.max,
+            derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY)
+                .backlight
+                .max,
             Some(3)
         );
     }
@@ -319,7 +346,7 @@ mod tests {
             reason: "no LED".into(),
             code: read::CODE_NO_KERNEL_INTERFACE.into(),
         });
-        let v = derive(&m, Profile::Unknown);
+        let v = derive(&m, Profile::Unknown, NOTHING);
         assert_eq!(
             v.fn_lock.reason.as_deref(),
             Some(app::unavailable_reason(read::CODE_NOT_ON_THIS_MODEL, "").as_str())
@@ -335,7 +362,7 @@ mod tests {
 
         // Present but unreadable.
         m.caps.fn_lock = true;
-        let v = derive(&m, Profile::Unknown);
+        let v = derive(&m, Profile::Unknown, NOTHING);
         assert_eq!(v.fn_lock.reason.as_deref(), Some(app::VALUE_UNREADABLE()));
     }
 
@@ -344,7 +371,7 @@ mod tests {
         let m = demo_model();
         // 82RG: no RGB controller, the section is hidden.
         assert_eq!(
-            derive(&m, Profile::Known(&PROFILE_82RG)).rgb,
+            derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY).rgb,
             Rgb::NotOnThisModel
         );
         // A profiled model with RGB: "comes in a later version".
@@ -352,11 +379,81 @@ mod tests {
             has_rgb_keyboard: true,
             ..PROFILE_82RG
         }));
-        let v = derive(&m, Profile::Known(rgb));
+        let v = derive(&m, Profile::Known(rgb), NOTHING);
         assert_eq!(v.rgb, Rgb::Later);
         assert_eq!(v.subtitle, app::SUB_KEYBOARD());
         // No profile: "not supported yet".
-        assert_eq!(derive(&m, Profile::Unknown).rgb, Rgb::UnknownModel);
+        assert_eq!(derive(&m, Profile::Unknown, NOTHING).rgb, Rgb::UnknownModel);
+    }
+
+    /// A known RGB controller, found by its USB ids, names the projects that list it, on any
+    /// model; the keyboard's own controller hides the section only with a white backlight.
+    #[test]
+    fn the_rgb_controller_is_found_by_its_usb_ids() {
+        let four_zone = usb::known(0xc975).unwrap();
+        assert_eq!(
+            (four_zone.layout, four_zone.tools),
+            (Layout::FourZone, Tools::Both)
+        );
+        let m = demo_model();
+        for profile in [
+            Profile::Known(&PROFILE_82RG),
+            Profile::Unknown,
+            Profile::Known(Box::leak(Box::new(HardwareProfile {
+                has_rgb_keyboard: true,
+                ..PROFILE_82RG
+            }))),
+        ] {
+            let v = derive(&m, profile, Some(Found::Rgb(four_zone)));
+            assert_eq!(v.rgb, Rgb::Found(four_zone), "{profile:?}");
+            assert_eq!(v.subtitle, app::SUB_KEYBOARD());
+        }
+        // Nothing before both are read.
+        let v = derive(&m, Profile::Known(&PROFILE_82RG), None);
+        assert_eq!(v.rgb, Rgb::Pending);
+        let v = derive(&m, Profile::Loading, Some(Found::Rgb(four_zone)));
+        assert_eq!(v.rgb, Rgb::Pending);
+
+        // The tested laptop, as the app reads it: the keyboard's own controller and a white
+        // backlight. No hint.
+        let laptop = FakeLaptop::new("82rg");
+        let mut tested = running(UiModel::of_sysfs(laptop.sysfs()));
+        tested.demo = false;
+        let found = usb::scan(laptop.sysfs());
+        assert_eq!(found, Found::KeyboardOnly);
+        let v = derive(&tested, Profile::Known(&PROFILE_82RG), Some(found));
+        assert_eq!(v.rgb, Rgb::NotOnThisModel);
+        assert_eq!(v.subtitle, strings::SUBTITLE_NO_RGB());
+        // A model without a profile, the same devices: white only as well.
+        assert_eq!(
+            derive(&tested, Profile::Unknown, Some(found)).rgb,
+            Rgb::NotOnThisModel
+        );
+        // The keyboard's controller without a white backlight tells nothing: as before.
+        let mut no_led = tested.clone();
+        no_led.caps.keyboard_backlight_max = None;
+        assert_eq!(
+            derive(&no_led, Profile::Unknown, Some(found)).rgb,
+            Rgb::UnknownModel
+        );
+        assert_eq!(
+            derive(&no_led, Profile::Known(&PROFILE_82RG), Some(found)).rgb,
+            Rgb::NotOnThisModel,
+            "its profile says so"
+        );
+        // Until the kernel's LEDs are known, nothing.
+        assert_eq!(
+            derive(&live_model(), Profile::Unknown, Some(found)).rgb,
+            Rgb::Pending
+        );
+        // An RGB laptop of an untested model.
+        laptop.put("/sys/bus/usb/devices/1-3/idVendor", "048d");
+        laptop.put("/sys/bus/usb/devices/1-3/idProduct", "c965");
+        let found = usb::scan(laptop.sysfs());
+        assert_eq!(
+            derive(&tested, Profile::Unknown, Some(found)).rgb,
+            Rgb::Found(usb::known(0xc965).unwrap())
+        );
     }
 
     #[test]
@@ -365,7 +462,7 @@ mod tests {
         m.service = ServiceStatus::NotRunning {
             reason: "demo".into(),
         };
-        let v = derive(&m, Profile::Known(&PROFILE_82RG));
+        let v = derive(&m, Profile::Known(&PROFILE_82RG), KEYBOARD_ONLY);
         assert!(!v.fn_lock.sensitive && !v.backlight.sensitive);
         assert_eq!(v.fn_lock.tip, Some(app::SETTINGS_READ_ONLY()));
         assert_eq!(

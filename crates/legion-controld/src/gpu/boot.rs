@@ -1,4 +1,4 @@
-//! iGPU only at start-up (docs/DESIGN.md 4.2): the request the daemon stores, and the gate
+//! iGPU only at start-up: the request the daemon stores, and the gate
 //! that `legion-control-gpu-boot.service` runs early in every boot (`legion-controld --gpu-boot`),
 //! before systemd-udevd and systemd-modules-load.
 //!
@@ -242,7 +242,14 @@ fn check_guards(sysfs: &Sysfs) -> Option<GpuBootReason> {
     // A machine type of the support list with its tested GPU only (legion_control_core::support):
     // DMI and the cached PCI ids, nothing that wakes the GPU. The tested machine types have it at
     // 0000:01:00.0; on one of MAINLINE_TESTED it is the device whose ids the support list compared.
-    let dgpu = match sysfs.support().gpu_control {
+    let support = sysfs.support();
+    let dgpu = match support.gpu_control {
+        // The LenovoLegionLinux module bound already (it can move the MUX too): the support list
+        // keeps the GPU modes off then, on every machine type. This helper runs before udev and
+        // systemd-modules-load, so it sees that module only where the initramfs loaded it; else
+        // the service, which sees it bound at its start, clears a stored iGPU-only request then
+        // (`Gpu::stale_reason`). The status has no reason of its own for it.
+        _ if support.lll_refusal().is_some() => return Some(GpuBootReason::UnknownModel),
         GpuControl::Full => sysfs.path(paths::DGPU_PCI),
         GpuControl::WithoutMux => match sysfs.dgpu_device() {
             Some(dev) => dev,
@@ -542,9 +549,15 @@ mod tests {
             t.request(IgpuOnly);
             let (status, _) = t.run();
             let applied = status.unwrap().applied;
+            // The LenovoLegionLinux module loaded alone changes nothing; bound (lll-0.1.11-7.0),
+            // it keeps the 82RG in Hybrid too.
             if matches!(
                 model.as_str(),
-                "82rg" | "82rg-other-bios" | "mainline-tested" | "mainline-tested-6.17"
+                "82rg"
+                    | "82rg-other-bios"
+                    | "lll-0.0.20-7.0-unbound"
+                    | "mainline-tested"
+                    | "mainline-tested-6.17"
             ) {
                 assert_eq!(applied, IgpuOnly, "{model}");
                 assert!(t.blocked(), "{model}");
@@ -609,10 +622,7 @@ mod tests {
                 t.put(&format!("{d}/device"), "0x2c18\n")
             }),
             (Some(GpuBootReason::UnknownModel), |t, _, _| {
-                t.put(
-                    &format!("{}/legion_laptop/refcnt", paths::SYS_MODULE),
-                    "0\n",
-                )
+                legion_control_core::fake::bind_lll(&t.sysfs)
             }),
             // The support list sees a missing GPU first.
             (Some(GpuBootReason::UnknownModel), |t, d, _| {

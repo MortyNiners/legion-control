@@ -24,7 +24,7 @@ use std::{
 use futures_channel::mpsc::{self, UnboundedReceiver};
 use legion_control_core::read::Sysfs;
 
-pub use dgpu::{Dgpu, DgpuReading, HeldBack};
+pub use dgpu::{Dgpu, DgpuReading, HeldBack, has_screen};
 pub use readers::{read_modules, read_power};
 
 use super::metrics::FIRST_TICK;

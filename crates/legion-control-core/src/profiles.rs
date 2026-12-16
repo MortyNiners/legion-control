@@ -1,5 +1,5 @@
 //! The thermal modes as the kernel's platform-profile interface names them, and which file a
-//! name is written to (docs/ARCHITECTURE.md, safety rule 12).
+//! name is written to.
 //!
 //! The kernel has the legacy files ([`paths::PLATFORM_PROFILE`] and its `_choices`) and one
 //! class device per driver that offers profiles (a *handler*, [`paths::PLATFORM_PROFILE_CLASS`]).
@@ -25,8 +25,7 @@ use crate::paths;
 use crate::read::{Sysfs, read_trimmed};
 
 /// How often the thermal mode is read where our kernel module is not bound and nothing tells of a
-/// change: each read is a firmware call, which is reported to wake the NVIDIA GPU on some models
-/// (docs/ARCHITECTURE.md, safety rule 12).
+/// change: each read is a firmware call, which is reported to wake the NVIDIA GPU on some models.
 pub const MODE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The handler of AMD's PMF driver (`drivers/platform/x86/amd/pmf/sps.c`), which takes

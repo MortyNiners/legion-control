@@ -2,9 +2,10 @@
 //! `$XDG_CONFIG_HOME/autostart/io.github.legioncontrol.LegionControl.desktop`.
 //!
 //! The entry starts the copy found in `PATH` (so it keeps working across updates), or this very
-//! executable when the app is not installed. While the tray icon is on (Settings), it adds
-//! `--background` (parsed by the tray module: the app starts with its tray icon only and opens
-//! the window when there is no tray host); with the icon off the window opens at login.
+//! executable when the app is not installed. While the tray icon and "Start hidden in the top bar"
+//! are on (Settings, `AppSettings::background`), it adds `--background` (parsed by the tray module:
+//! the app starts with its tray icon only and opens the window when there is no tray host); with
+//! either off the window opens at login.
 //!
 //! Everything here except [`entry`] and [`exec_arg`] touches the filesystem or scans `PATH`:
 //! call it from a worker thread.
@@ -49,7 +50,8 @@ pub fn is_enabled() -> bool {
     is_enabled_at(&path())
 }
 
-/// `background`: start with the tray icon only (the icon is on in Settings).
+/// `background`: start with the tray icon only (the icon and "Start hidden in the top bar" are on
+/// in Settings).
 pub fn set_enabled(enabled: bool, background: bool) -> io::Result<()> {
     set_enabled_at(&path(), enabled, &exec_line(background))
 }

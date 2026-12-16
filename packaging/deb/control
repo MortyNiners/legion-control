@@ -18,6 +18,6 @@ Description: unofficial control app for Lenovo Legion and LOQ laptops
  .
  On the 82RG its kernel module is built with DKMS. With Secure Boot on, the
  module loads only once the key DKMS signs it with is enrolled; see
- /usr/share/doc/legion-control/README.Debian.
+ /usr/share/doc/legion-control/README.Debian.gz.
  .
  Not affiliated with, endorsed or sponsored by Lenovo.

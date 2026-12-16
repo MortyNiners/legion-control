@@ -1,4 +1,4 @@
-//! The GPU working mode (docs/DESIGN.md 4.2). Every change but
+//! The GPU working mode. Every change but
 //! Hybrid <-> Hybrid-Auto applies at the next boot; the daemon never reboots.
 //!
 //! * The MUX (`gpu_mux`): the panel on the iGPU (Hybrid) or on the dGPU (dGPU only). The

@@ -1,4 +1,4 @@
-//! The thermal mode per power source (docs/DESIGN.md 4.4): switches the mode when the charger
+//! The thermal mode per power source: switches the mode when the charger
 //! is connected or removed. Off by default.
 //!
 //! It acts on a *change* of power source only, once it has lasted [`DEBOUNCE`]: the source it last

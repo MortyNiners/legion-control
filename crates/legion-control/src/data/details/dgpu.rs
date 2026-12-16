@@ -230,13 +230,16 @@ fn driver(dev: &Path) -> Option<String> {
 /// False while runtime PM is off or the GPU has a screen on. Only what the kernel has cached:
 /// `enabled`, not `status`.
 fn can_sleep(dev: &Path) -> bool {
-    let has_screen = || {
-        dirs(&dev.join("drm"))
-            .iter()
-            .flat_map(|card| dirs(card))
-            .any(|connector| read(connector.join("enabled")).as_deref() == Some("enabled"))
-    };
-    read(dev.join("power/control")).as_deref() == Some("auto") && !has_screen()
+    read(dev.join("power/control")).as_deref() == Some("auto") && !has_screen(dev)
+}
+
+/// A screen is on one of the GPU's outputs, which keeps it awake. Reads the cached `enabled` of its
+/// DRM connectors, never `status`, which may make the driver probe them.
+pub fn has_screen(dev: &Path) -> bool {
+    dirs(&dev.join("drm"))
+        .iter()
+        .flat_map(|card| dirs(card))
+        .any(|connector| read(connector.join("enabled")).as_deref() == Some("enabled"))
 }
 
 // ---- NVML (public API, nvml.h) ----

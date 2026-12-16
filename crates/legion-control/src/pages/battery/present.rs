@@ -28,6 +28,10 @@ pub struct Presentation {
     pub meter_tone: MeterTone,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub eta: String,
+    /// Under it, while power flows: how fast the battery charges, or how long the laptop has been
+    /// on battery.
+    pub power_line: Option<String>,
+    pub power_line_tip: Option<&'static str>,
     pub health: String,
     pub capacity: String,
     pub cycles: String,
@@ -101,6 +105,14 @@ pub fn present(i: &Inputs) -> Presentation {
         (None, _) => s::ETA_UNKNOWN().into(),
     };
 
+    // On battery the adapter's card says what the laptop draws, so this line says for how long.
+    let power_line = match (i.ac, status) {
+        (Some(false), _) => i.on_battery_minutes.map(s::on_battery_for),
+        (_, Some(Status::Charging)) => i.power_w.filter(|w| *w >= TRICKLE_W).map(s::charging_at),
+        _ => None,
+    };
+    let power_line_tip = (i.ac == Some(false) && power_line.is_some()).then(s::ON_BATTERY_FOR_TIP);
+
     let (adapter, adapter_caption) = match i.ac {
         Some(true) => (
             app::PLUGGED_IN(),
@@ -132,6 +144,8 @@ pub fn present(i: &Inputs) -> Presentation {
         },
         badge,
         eta,
+        power_line,
+        power_line_tip,
         health: health.map_or_else(|| NO_VALUE.to_owned(), |h| app::percent(h.max(0.0).floor())),
         capacity: s::capacity(i.full_wh, i.design_wh),
         cycles: i
@@ -189,6 +203,17 @@ mod tests {
             Some((s::BADGE_RAPID_CHARGING(), BadgeTone::Positive))
         );
         assert_eq!(rapid.eta, "Plugged in · full in about 12 min");
+        assert_eq!(p.power_line, None, "holding below full");
+        assert_eq!(normal.power_line.as_deref(), Some("Charging at 22.3 W"));
+        assert_eq!(rapid.power_line.as_deref(), Some("Charging at 46.5 W"));
+        // Unplugged: since when.
+        let mut m = m;
+        demo::unplug(&mut m);
+        let unplugged = present(&Inputs::demo(&m, Some(BatteryMode::Conservation)));
+        assert_eq!(
+            unplugged.power_line.as_deref(),
+            Some("On battery for 38 min")
+        );
     }
 
     #[test]
@@ -243,6 +268,7 @@ mod tests {
             ac: Some(true),
             adapter: Some(Adapter::Full),
             minutes: Some(5),
+            on_battery_minutes: None,
             power_w: Some(8.7),
             mode: Some(BatteryMode::Rapid),
             cycles: Some(367),
@@ -257,6 +283,8 @@ mod tests {
         assert_eq!(p.capacity, "69.9 of 80\u{a0}Wh design capacity");
         assert_eq!(p.voltage, "Voltage 17.4\u{a0}V");
         assert_eq!(p.adapter_caption, s::ADAPTER_FULL());
+        assert_eq!(p.power_line.as_deref(), Some("Charging at 8.7 W"));
+        assert_eq!(p.power_line_tip, None);
 
         // Topped up: the kernel still says Charging and the estimate is 0 min.
         let full = present(&Inputs {
@@ -281,6 +309,7 @@ mod tests {
         });
         assert_eq!(full.badge.map(|b| b.0), Some(app::BADGE_FULL()));
         assert_eq!(full.eta, s::ETA_FULL());
+        assert_eq!(full.power_line, None, "nothing flows");
 
         // Still taking charge at 100 %: charging, almost full.
         let topping = present(&Inputs {
@@ -293,6 +322,78 @@ mod tests {
         });
         assert_eq!(topping.badge.map(|b| b.0), Some(s::BADGE_RAPID_CHARGING()));
         assert_eq!(topping.eta, s::ETA_ALMOST_FULL());
+    }
+
+    /// The power line: the charging rate while the battery takes in energy, and how long the
+    /// laptop has been on battery once the app saw the charger go.
+    #[test]
+    fn the_power_line() {
+        let line = |inputs: Inputs| {
+            let p = present(&inputs);
+            (p.power_line, p.power_line_tip)
+        };
+        let charging = Inputs {
+            percent: Some(60),
+            status: Some(Status::Charging),
+            ac: Some(true),
+            power_w: Some(22.34),
+            mode: Some(BatteryMode::Normal),
+            ..Inputs::default()
+        };
+        assert_eq!(
+            line(charging.clone()),
+            (Some("Charging at 22.3 W".into()), None)
+        );
+        // Conservation charging up to its limit: still a rate.
+        let to_limit = Inputs {
+            mode: Some(BatteryMode::Conservation),
+            power_w: Some(3.0),
+            ..charging.clone()
+        };
+        assert_eq!(line(to_limit).0.as_deref(), Some("Charging at 3.0 W"));
+        // A trickle, nothing flowing, no reading, not charging, a weaker charger that drains it.
+        for (power_w, status) in [
+            (Some(0.3), Status::Charging),
+            (None, Status::Charging),
+            (Some(5.0), Status::NotCharging),
+            (Some(5.0), Status::Full),
+            (Some(5.0), Status::Discharging),
+        ] {
+            let inputs = Inputs {
+                power_w,
+                status: Some(status),
+                ..charging.clone()
+            };
+            assert_eq!(line(inputs), (None, None), "{power_w:?} {status:?}");
+        }
+
+        let on_battery = Inputs {
+            percent: Some(64),
+            status: Some(Status::Discharging),
+            ac: Some(false),
+            power_w: Some(12.3),
+            on_battery_minutes: Some(70),
+            ..Inputs::default()
+        };
+        let tip = Some(s::ON_BATTERY_FOR_TIP());
+        assert_eq!(
+            line(on_battery.clone()),
+            (Some("On battery for 1 h 10 min".into()), tip)
+        );
+        let just_now = Inputs {
+            on_battery_minutes: Some(0),
+            ..on_battery.clone()
+        };
+        assert_eq!(
+            line(just_now),
+            (Some("On battery for less than a minute".into()), tip)
+        );
+        // The app started on battery: since when is not known.
+        let unknown = Inputs {
+            on_battery_minutes: None,
+            ..on_battery
+        };
+        assert_eq!(line(unknown), (None, None));
     }
 
     #[test]

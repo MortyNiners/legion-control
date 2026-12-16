@@ -1,5 +1,5 @@
 # Legion 5 Pro 16ARH7H (82RG) with an RTX 3070 Ti Laptop GPU, BIOS JUCN68WW, Linux 7.0 and
-# our kernel module: the project's reference laptop (docs/ARCHITECTURE.md).
+# our kernel module: the project's reference laptop.
 # Real: which files there are, the names, ids, lists and ranges (read on that laptop, Linux 7.0).
 # Made up: the readings (battery, sensors, fans, limits), the hwmon numbers and the boot's ID, which
 # change with every boot.
@@ -36,6 +36,9 @@
 /sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fan_mode = 0
 /sys/class/leds/platform::kbd_backlight/brightness = 0
 /sys/class/leds/platform::kbd_backlight/max_brightness = 2
+# The keyboard's controller, its only ITE device: no RGB.
+/sys/bus/usb/devices/1-4/idVendor = 048d
+/sys/bus/usb/devices/1-4/idProduct = c102
 
 # Hybrid: the AMD iGPU is the boot display, the NVIDIA GPU sleeps.
 /sys/bus/pci/devices/0000:01:00.0/class = 0x030000
@@ -43,6 +46,9 @@
 /sys/bus/pci/devices/0000:01:00.0/device = 0x24e0
 /sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
 /sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+/sys/bus/pci/devices/0000:01:00.0/power/control = auto
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_active_time = 67200
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_suspended_time = 13477289
 /sys/bus/pci/devices/0000:34:00.0/class = 0x030000
 /sys/bus/pci/devices/0000:34:00.0/vendor = 0x1002
 /sys/bus/pci/devices/0000:34:00.0/device = 0x1681
@@ -52,7 +58,21 @@
 /sys/class/hwmon/hwmon4/name = k10temp
 /sys/class/hwmon/hwmon4/temp1_input = 55000
 
-# Our kernel module (kernel/README.md). The EC's GPU sensor cannot be read while the GPU sleeps.
+# powercap's RAPL zones of intel_rapl_msr: the package and its cores. The energy counters are
+# root's alone (CVE-2020-8694), the rest is world-readable.
+/sys/class/powercap/intel-rapl/enabled = 1
+/sys/class/powercap/intel-rapl:0/name = package-0
+/sys/class/powercap/intel-rapl:0/enabled = 0
+/sys/class/powercap/intel-rapl:0/energy_uj = 12345678901
+chmod 0400 /sys/class/powercap/intel-rapl:0/energy_uj
+/sys/class/powercap/intel-rapl:0/max_energy_range_uj = 65532610987
+/sys/class/powercap/intel-rapl:0:0/name = core
+/sys/class/powercap/intel-rapl:0:0/enabled = 0
+/sys/class/powercap/intel-rapl:0:0/energy_uj = 2345678901
+chmod 0400 /sys/class/powercap/intel-rapl:0:0/energy_uj
+/sys/class/powercap/intel-rapl:0:0/max_energy_range_uj = 65532610987
+
+# Our kernel module. The EC's GPU sensor cannot be read while the GPU sleeps.
 /sys/class/hwmon/hwmon11/name = legion_control
 /sys/class/hwmon/hwmon11/fan1_input = 1900
 /sys/class/hwmon/hwmon11/fan1_label = Fan 1
@@ -88,7 +108,7 @@
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_temp_limit = 87
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_temp_limit_range = 76 87 1
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_mux = 0
-# Exported by the module, never written (docs/ARCHITECTURE.md, safety rule 2).
+# Exported by the module, never written.
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/igpu_mode = 0
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/dgpu_notify =
 /sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/gpu_oc_supported = 1

@@ -1,0 +1,19 @@
+# The 83F5 of 83f5-linux-7.2 with a firmware whose ideapad device (VPC2004) has no battery methods:
+# its charging modes come from lenovo-wmi-other instead, Standard and Long_Life without Fast.
+# An untested model, as 83f5 is.
+# Real:
+# - what 83f5-linux-7.2 says is real
+# - lenovo-wmi-other adds charge_types and charge_behaviour to every battery the ACPI battery
+#   driver has (by no name), each only where the capability data 00 marks it readable, and
+#   writable only where it marks it settable; charge_types has Standard and Long_Life alone,
+#   charge_behaviour auto and force-discharge. Not added where ideapad's VPC2004 has both GBMD and
+#   SBMC (ideapad's own charging modes, with Fast), unless the module parameter force_load_psy_ext
+#   says so,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-other.c?h=v7.2
+# Made up: that this firmware has no GBMD and SBMC, that it marks both settable, which of each is
+# active, and every other value.
+
+include 83f5-linux-7.2
+
+/sys/class/power_supply/BAT0/charge_types = [Standard] Long_Life
+/sys/class/power_supply/BAT0/charge_behaviour = [auto] force-discharge

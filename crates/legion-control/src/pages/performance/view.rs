@@ -13,7 +13,7 @@ use legion_control_core::{
     support::{self, Case},
 };
 
-use super::strings as s;
+use super::{stock, strings as s};
 use crate::{
     data::{Adapter, Command, OutsideMode, UiModel, desktop::AdaptiveLine},
     refresh, strings,
@@ -398,13 +398,79 @@ pub fn parse_entry(
 pub fn reset_commands(m: &UiModel, profile: Option<&'static HardwareProfile>) -> Vec<Command> {
     CustomLimit::ALL
         .into_iter()
-        .filter_map(|limit| {
-            let v = limit_view(m, profile, limit);
-            let (range, default) = (v.range.filter(|_| v.live)?, v.default?);
-            (range.accepts(default) && v.value != Some(default))
-                .then_some(Command::SetCustomLimit(limit, default))
-        })
+        .filter_map(|limit| reset_command(m, profile, limit))
         .collect()
+}
+
+/// The reset of one card: its default, where it differs and the firmware accepts it.
+pub fn reset_command(
+    m: &UiModel,
+    profile: Option<&'static HardwareProfile>,
+    limit: CustomLimit,
+) -> Option<Command> {
+    let v = limit_view(m, profile, limit);
+    let (range, default) = (v.range.filter(|_| v.live)?, v.default?);
+    (range.accepts(default) && v.value != Some(default))
+        .then_some(Command::SetCustomLimit(limit, default))
+}
+
+/// The stock modes that "Start from" offers, in the order of its buttons.
+pub const START_FROM: [ThermalMode; 3] = [
+    ThermalMode::Quiet,
+    ThermalMode::Balanced,
+    ThermalMode::Performance,
+];
+
+/// "Start from Quiet / Balanced / Performance": each limit set to the mode's own value, the one of the
+/// ticks under the sliders (`stock::values`), exactly and never moved into the range.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartFrom {
+    /// For the limits whose value differs.
+    pub commands: Vec<Command>,
+    /// The mode's value is outside the Custom range (or off its steps): left as they are.
+    pub outside: Vec<CustomLimit>,
+}
+
+/// What "Start from `mode`" sets. `None` without the stock values (no hardware profile, as on every
+/// model but the tested one).
+pub fn start_from(
+    m: &UiModel,
+    profile: Option<&'static HardwareProfile>,
+    mode: ThermalMode,
+) -> Option<StartFrom> {
+    let profile = profile?;
+    let i = START_FROM.iter().position(|&x| x == mode)?;
+    let mut out = StartFrom::default();
+    for limit in CustomLimit::ALL {
+        let v = limit_view(m, Some(profile), limit);
+        let Some(range) = v.range.filter(|_| v.live) else {
+            continue;
+        };
+        let Some(spec) =
+            profile_slider(Some(profile), limit).filter(|spec| stock::shown(profile, spec))
+        else {
+            continue;
+        };
+        let value = stock::values(profile, spec)[i].value;
+        match u32::try_from(value).ok().filter(|&v| range.accepts(v)) {
+            Some(value) if v.value != Some(value) => {
+                out.commands.push(Command::SetCustomLimit(limit, value));
+            }
+            Some(_) => {}
+            None => out.outside.push(limit),
+        }
+    }
+    Some(out)
+}
+
+/// The CPU's short-term power limit set below its long-term one: the long-term value, for the note
+/// under the short-term slider.
+pub fn short_below_long(m: &UiModel, profile: Option<&'static HardwareProfile>) -> Option<u32> {
+    let short = limit_view(m, profile, CustomLimit::CpuShortTerm);
+    let long = limit_view(m, profile, CustomLimit::CpuLongTerm);
+    short.range.and(long.range)?;
+    let (short, long) = (short.value?, long.value?);
+    (short < long).then_some(long)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -965,6 +1031,134 @@ mod tests {
         assert!(reset_commands(&m, P).is_empty());
     }
 
+    #[test]
+    fn a_card_resets_its_own_limit_only() {
+        let mut m = demo::model(false);
+        custom(&mut m);
+        let long = CustomLimit::CpuLongTerm;
+        assert_eq!(reset_command(&m, P, long), None, "at its default");
+        demo::apply(&mut m, Command::SetCustomLimit(long, 40));
+        demo::apply(&mut m, Command::SetCustomLimit(CustomLimit::CpuPeak, 60));
+        assert_eq!(
+            reset_command(&m, P, long),
+            Some(Command::SetCustomLimit(long, 85))
+        );
+        assert_eq!(reset_command(&m, P, CustomLimit::CpuShortTerm), None);
+        // The firmware's own default where there is no profile (lenovo-wmi-other).
+        m.caps
+            .custom_limits
+            .iter_mut()
+            .for_each(|r| r.default = Some(r.min));
+        assert_eq!(
+            reset_command(&m, None, long),
+            Some(Command::SetCustomLimit(long, 15))
+        );
+    }
+
+    /// The 82RG's stock values, exactly as the ticks show them: Quiet's GPU target of 75 °C is below
+    /// Custom's 76 °C and Performance's Dynamic Boost of 25 W above its 15 W, so both stay as they are.
+    #[test]
+    fn start_from_sets_the_stock_values_exactly() {
+        use CustomLimit::*;
+        let mut m = demo::model(false);
+        custom(&mut m);
+        let set = |pairs: &[(CustomLimit, u32)]| -> Vec<Command> {
+            pairs
+                .iter()
+                .map(|&(l, v)| Command::SetCustomLimit(l, v))
+                .collect()
+        };
+        let quiet = start_from(&m, P, ThermalMode::Quiet).unwrap();
+        assert_eq!(
+            quiet.commands,
+            set(&[
+                (CpuLongTerm, 25),
+                (CpuShortTerm, 41),
+                (CpuPeak, 51),
+                (CpuTempLimit, 90),
+                (GpuCtgp, 0),
+                (GpuDynamicBoost, 0),
+            ])
+        );
+        assert_eq!(quiet.outside, [GpuTempLimit]);
+        // Balanced: what is at its value already is not sent again.
+        let balanced = start_from(&m, P, ThermalMode::Balanced).unwrap();
+        assert_eq!(
+            balanced.commands,
+            set(&[
+                (CpuLongTerm, 50),
+                (CpuShortTerm, 54),
+                (CpuPeak, 65),
+                (GpuCtgp, 0),
+                (GpuDynamicBoost, 5),
+            ])
+        );
+        assert!(balanced.outside.is_empty());
+        let performance = start_from(&m, P, ThermalMode::Performance).unwrap();
+        assert!(
+            performance.commands.is_empty(),
+            "the defaults are its values"
+        );
+        assert_eq!(performance.outside, [GpuDynamicBoost]);
+        // From Quiet's values back to Performance's.
+        for command in quiet.commands {
+            demo::apply(&mut m, command);
+        }
+        let performance = start_from(&m, P, ThermalMode::Performance).unwrap();
+        assert_eq!(
+            performance.commands,
+            set(&[
+                (CpuLongTerm, 85),
+                (CpuShortTerm, 90),
+                (CpuPeak, 90),
+                (CpuTempLimit, 100),
+                (GpuCtgp, 10),
+            ])
+        );
+        // A range that refuses a value keeps that limit.
+        m.caps.custom_limits.iter_mut().for_each(|r| {
+            if r.limit == CpuLongTerm {
+                r.max = 80;
+            }
+        });
+        let performance = start_from(&m, P, ThermalMode::Performance).unwrap();
+        assert_eq!(performance.outside, [CpuLongTerm, GpuDynamicBoost]);
+        // Not without the stock values (every model but the tested one), nor for Custom itself.
+        assert_eq!(start_from(&m, None, ThermalMode::Quiet), None);
+        assert_eq!(start_from(&m, P, ThermalMode::Custom), None);
+        // Nothing without the firmware's ranges.
+        m.caps.custom_limits.clear();
+        assert_eq!(
+            start_from(&m, P, ThermalMode::Quiet),
+            Some(StartFrom::default())
+        );
+    }
+
+    #[test]
+    fn notes_a_short_term_limit_below_the_long_term_one() {
+        let mut m = demo::model(false);
+        custom(&mut m);
+        // The defaults: 90 W short-term over 85 W long-term.
+        assert_eq!(short_below_long(&m, P), None);
+        demo::apply(
+            &mut m,
+            Command::SetCustomLimit(CustomLimit::CpuShortTerm, 85),
+        );
+        assert_eq!(short_below_long(&m, P), None, "the same is fine");
+        demo::apply(
+            &mut m,
+            Command::SetCustomLimit(CustomLimit::CpuShortTerm, 60),
+        );
+        assert_eq!(short_below_long(&m, P), Some(85));
+        // A value being written counts at once.
+        m.pending
+            .push(Command::SetCustomLimit(CustomLimit::CpuLongTerm, 50));
+        assert_eq!(short_below_long(&m, P), None);
+        // Neither card shown: no note.
+        m.caps.custom_limits.clear();
+        assert_eq!(short_below_long(&m, None), None);
+    }
+
     fn limits() -> FanCurveLimits {
         FanCurveLimits {
             min_levels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 9],
@@ -1145,7 +1339,7 @@ mod tests {
         );
 
         let laptop = FakeLaptop::new("82rg");
-        laptop.put("/sys/module/legion_laptop/refcnt", "0\n");
+        laptop.bind_lll();
         let conflict = model(&laptop);
         assert_eq!(
             custom_off(&conflict),
@@ -1153,8 +1347,13 @@ mod tests {
         );
         assert_eq!(
             curve_reason(&conflict).as_deref(),
-            Some("Unavailable · the LenovoLegionLinux module is loaded")
+            Some("Unavailable · the LenovoLegionLinux module is in use")
         );
+        // Loaded alone, it changes nothing.
+        let idle = model(&FakeLaptop::new("lll-0.0.20-7.0-unbound"));
+        let reference = model(&FakeLaptop::new("82rg"));
+        assert_eq!(custom_off(&idle), None);
+        assert_eq!(curve_reason(&idle), curve_reason(&reference));
 
         for (name, case) in [
             ("82rg-rtx3060", Case::OtherGpu),
@@ -1182,6 +1381,43 @@ mod tests {
                 .as_deref(),
             Some(s::CURVE_NO_DRIVER())
         );
+    }
+
+    /// "Start from" needs the stock values of a tested profile and the firmware's ranges: on the fake
+    /// laptops only the 82RG itself sets anything (its variants with another BIOS or GPU keep Custom
+    /// off), and there exactly the values of the ticks.
+    #[test]
+    fn start_from_only_on_the_tested_laptop() {
+        use legion_control_core::{
+            fake::{FakeLaptop, Model},
+            support,
+        };
+        for name in Model::names() {
+            let laptop = FakeLaptop::new(&name);
+            let profile = support::of(laptop.sysfs()).profile;
+            let mut m = UiModel::of_sysfs(laptop.sysfs());
+            custom(&mut m);
+            let start = start_from(&m, profile, ThermalMode::Quiet);
+            let sets = start.as_ref().is_some_and(|s| !s.commands.is_empty());
+            // The LenovoLegionLinux module loaded alone changes nothing.
+            assert_eq!(
+                sets,
+                matches!(name.as_str(), "82rg" | "lll-0.0.20-7.0-unbound"),
+                "{name}"
+            );
+            if let Some(start) = start {
+                let ticks = |limit: CustomLimit| {
+                    let spec = profile_slider(profile, limit).unwrap();
+                    stock::values(profile.unwrap(), spec)[0].value
+                };
+                for command in start.commands {
+                    let Command::SetCustomLimit(limit, value) = command else {
+                        panic!("{command:?}");
+                    };
+                    assert_eq!(i64::from(value), i64::from(ticks(limit)), "{limit:?}");
+                }
+            }
+        }
     }
 
     /// No thermal mode at all (Linux 6.12): every card, Custom included, and the selected line say

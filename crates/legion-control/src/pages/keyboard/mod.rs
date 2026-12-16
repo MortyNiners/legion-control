@@ -6,18 +6,24 @@
 //!   the touchpad while no other mouse is connected, and unlocks both when it starts.
 //! * The RGB lighting section (profiles, preview, effects, colour, lid/rear lights, per-key) is
 //!   hidden on the 82RG, which has no RGB controller, and the System page's
-//!   compatibility list says so. Models whose profile has RGB get a "comes in a later version"
-//!   panel in its place; models without a profile get a "not supported yet" one.
+//!   compatibility list says so. Where the USB devices have a known RGB controller ([`usb`],
+//!   `idVendor` and `idProduct` only, nothing opened), its place says what kind it is and which
+//!   projects list it (OpenRGB, L5P-Keyboard-RGB), as a neutral hint; the keyboard's own controller
+//!   with a white backlight hides it, as on the 82RG. Otherwise models whose profile has RGB get a
+//!   "comes in a later version" panel in its place; models without a profile get a "not supported
+//!   yet" one.
 //! * While the system service is not running, the error banner with
 //!   "Start service" sits above the header, as on the Dashboard.
 //!
-//! Live values come from the shared [`UiModel`]; the profile is chosen from the DMI machine type,
-//! read once on the GIO blocking pool so the main loop never touches sysfs. `--demo` uses the
-//! reference machine's profile and the demo's values (see [`demo`]).
+//! Live values come from the shared [`UiModel`]; the profile is chosen from the DMI machine type
+//! and the USB devices are looked at, once, on the GIO blocking pool so the main loop never touches
+//! sysfs. `--demo` uses the reference machine's profile and USB devices and the demo's values (see
+//! [`demo`]).
 
 mod demo;
 mod rows;
 mod strings;
+mod usb;
 mod view;
 
 use std::{cell::Cell, rc::Rc};
@@ -29,6 +35,7 @@ use crate::widgets::service_banner::ServiceBanner;
 
 use self::{
     rows::{LevelRow, SwitchRow},
+    usb::Found,
     view::{KeyboardView, Profile, Rgb, Switch},
 };
 use super::{Navigate, PageId, page_box, scroller};
@@ -69,6 +76,7 @@ pub fn build(ctrl: &Controller, _navigate: Navigate) -> (gtk::ScrolledWindow, gt
         } else {
             Profile::Loading
         }),
+        usb: Cell::new(demo.then_some(demo::USB)),
     });
     if !demo {
         load_profile(ctrl, &view);
@@ -91,21 +99,28 @@ fn header() -> (gtk::Box, gtk::Label) {
     (b, subtitle)
 }
 
-/// Reads the DMI machine type on the GIO blocking pool and picks the hardware profile. The view
-/// is repainted through the controller, so the screenshot mode's frozen view stays untouched.
+/// Reads the DMI machine type and the USB devices' ids on the GIO blocking pool and picks the
+/// hardware profile. The view is repainted through the controller, so the screenshot mode's frozen
+/// view stays untouched.
 fn load_profile(ctrl: &Controller, page: &Rc<Page>) {
     let weak = Rc::downgrade(page);
     let ctrl = ctrl.clone();
     glib::spawn_future_local(async move {
-        let found = gio::spawn_blocking(|| Sysfs::from_env().support().profile)
-            .await
-            .ok()
-            .flatten();
+        let read = gio::spawn_blocking(|| {
+            let sysfs = Sysfs::from_env();
+            (sysfs.support().profile, usb::scan(&sysfs))
+        })
+        .await;
         let Some(page) = weak.upgrade() else {
             return;
         };
+        let (profile, usb) = match read {
+            Ok((profile, usb)) => (profile, usb),
+            Err(_) => (None, Found::Nothing),
+        };
         page.profile
-            .set(found.map_or(Profile::Unknown, Profile::Known));
+            .set(profile.map_or(Profile::Unknown, Profile::Known));
+        page.usb.set(Some(usb));
         drop(page);
         ctrl.notify();
     });
@@ -117,11 +132,13 @@ struct Page {
     keyboard: KeyboardPanel,
     rgb: RgbPanel,
     profile: Cell<Profile>,
+    /// What the USB devices tell about the keyboard's light; `None` until read.
+    usb: Cell<Option<Found>>,
 }
 
 impl Page {
     fn update(&self, m: &UiModel) {
-        let v = view::derive(m, self.profile.get());
+        let v = view::derive(m, self.profile.get(), self.usb.get());
         self.banner.update(m);
         self.subtitle.set_text(v.subtitle);
         self.keyboard.update(&v);
@@ -230,10 +247,11 @@ fn show_switch(row: &SwitchRow, sub: &str, s: Option<&Switch>) {
 // ---------------------------------------------------------------------------------------------
 // RGB panel
 
-/// Takes the place of an RGB lighting section on models that may have RGB lighting (profile says
-/// so, or no profile): the panel title with a note on the right (in place of a keyboard type such
-/// as "4-zone RGB keyboard"), and one card that says why there is nothing to edit. No RGB
-/// editor is built. Hidden on models without RGB, such as the 82RG.
+/// Takes the place of an RGB lighting section on models that may have RGB lighting (a known RGB
+/// controller, a profile that says so, or no profile): the panel title with a note on the right
+/// (the keyboard's type, such as "4-zone RGB keyboard", where its controller is known), and one card
+/// that says why there is nothing to edit and, for a known controller, which projects list it. No
+/// RGB editor is built. Hidden on models without RGB, such as the 82RG.
 struct RgbPanel {
     root: gtk::Box,
     note: gtk::Label,
@@ -286,17 +304,30 @@ impl RgbPanel {
     }
 
     fn update(&self, rgb: Rgb) {
-        let (title, body) = match rgb {
+        let (note, title, body) = match rgb {
             Rgb::Pending | Rgb::NotOnThisModel => {
                 self.root.set_visible(false);
                 return;
             }
-            Rgb::Later => (strings::RGB_LATER_TITLE(), strings::RGB_LATER_BODY()),
-            Rgb::UnknownModel => (strings::RGB_UNKNOWN_TITLE(), strings::RGB_UNKNOWN_BODY()),
+            Rgb::Found(controller) => (
+                strings::layout(controller.layout),
+                strings::RGB_LATER_TITLE(),
+                strings::rgb_found(&controller),
+            ),
+            Rgb::Later => (
+                strings::RGB_NOT_SUPPORTED_YET(),
+                strings::RGB_LATER_TITLE(),
+                strings::RGB_LATER_BODY().to_owned(),
+            ),
+            Rgb::UnknownModel => (
+                strings::RGB_NOT_SUPPORTED_YET(),
+                strings::RGB_UNKNOWN_TITLE(),
+                strings::RGB_UNKNOWN_BODY().to_owned(),
+            ),
         };
         self.root.set_visible(true);
-        self.note.set_text(strings::RGB_NOT_SUPPORTED_YET());
+        self.note.set_text(note);
         self.title.set_text(title);
-        self.body.set_text(body);
+        self.body.set_text(&body);
     }
 }

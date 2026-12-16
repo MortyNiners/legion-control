@@ -33,15 +33,31 @@ texts! {
         "Mode, temperatures and quick switching. Closing the window keeps the app running there";
     pub const TRAY_OFF_SUB: &str = "Closing the window quits the app, unless macros or game actions are on: then it keeps running for them without an icon. Start Legion Control again to see it; Ctrl+Q quits";
     pub const START_AT_LOGIN: &str = "Start at login";
-    // Caption while the top-bar icon is off: the entry opens the window.
+    // Caption while the entry opens the window: the top-bar icon or "Start hidden" is off.
     pub const START_AT_LOGIN_SUB: &str = "Opens the Legion Control window when you log in";
-    // Caption while the top-bar icon is on: the entry starts with the icon only.
+    // Caption while the entry starts with the icon only: the icon and "Start hidden" are on.
     pub const START_AT_LOGIN_BACKGROUND_SUB: &str =
         "Starts Legion Control in the background when you log in, with its icon in the top bar";
     pub const NOTIFY: &str = "Notify when the thermal mode changes";
     /// Fn+Q: keys that switch the thermal mode.
     pub const NOTIFY_SUB: &str =
         "While the window is in the background, for example after Fn+Q or a change by another app";
+    /// Switch under “Start at login”, while the icon in the top bar is shown. The top bar is the
+    /// desktop’s, with the clock.
+    pub const START_HIDDEN: &str = "Start hidden in the top bar";
+    /// Under that switch. Game actions: what the app does when a game starts (Game tools page).
+    pub const START_HIDDEN_SUB: &str = "At login only the icon appears, not the window. \
+         Notifications and game actions work without it";
+    /// Switch. The NVIDIA GPU is the dedicated one, which can sleep.
+    pub const NOTIFY_GPU_AWAKE: &str = "Notify when the NVIDIA GPU stays awake on battery";
+    /// Under that switch. “Hybrid” is the name of a GPU mode: it stays.
+    pub const NOTIFY_GPU_AWAKE_SUB: &str = "In Hybrid, after 2 minutes, with the programs that use \
+         it. At most once until you plug in again";
+    /// Switch. The charging mode: Normal, Conservation or Rapid charge, as chosen in the app.
+    pub const NOTIFY_CHARGING: &str = "Notify when the charging mode is set back";
+    /// Under that switch. BIOS setup: the firmware’s own settings before the system starts.
+    pub const NOTIFY_CHARGING_SUB: &str = "After a start, when the firmware or BIOS setup had \
+         changed the mode you chose. If it can’t be set back, you are always told";
     /// How often the sensors are read; the choices are “1 second” to “5 seconds”.
     pub const REFRESH: &str = "Sensor refresh";
     pub const REFRESH_SUB: &str = "How often live temperatures, fan speeds and loads update";

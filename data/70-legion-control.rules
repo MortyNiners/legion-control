@@ -11,7 +11,7 @@
 # `sudo legion-control-keyboard-access enable` links it as /etc/udev/rules.d/70-legion-control.rules,
 # `disable` removes that link the same way, and so does removing the package.
 #
-# Used by: the user-session macro engine (crates/legion-control/src/macros, docs/DESIGN.md 6).
+# Used by: the user-session macro engine (crates/legion-control/src/macros).
 # /dev/uinput lets the logged-in user's app create the virtual keyboards that forward keys and
 # play macros.
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

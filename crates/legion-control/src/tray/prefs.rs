@@ -1,9 +1,11 @@
-//! The Settings page's switches the tray obeys, kept in memory: "Show icon in the top bar" and
-//! "Notify when the thermal mode changes".
+//! The Settings page's switches the tray obeys, kept in memory: "Show icon in the top bar",
+//! "Notify when the thermal mode changes", "Notify when the NVIDIA GPU stays awake on battery" and
+//! "Notify when the charging mode is set back".
 //!
 //! The Settings page saves a switch to `settings.json` the moment it is toggled. The tray reads
 //! the file once at start-up on a worker thread (with the page's own readers,
-//! [`pages::settings::show_tray_icon`] and [`pages::settings::notify_mode_changes`]) and then
+//! [`pages::settings::show_tray_icon`], [`pages::settings::notify_mode_changes`],
+//! [`pages::settings::notify_gpu_awake`] and [`pages::settings::notify_charging_restore`]) and then
 //! follows it with a `GFileMonitor`, so a toggle takes effect at once and nothing is read from
 //! disk when a notification is due. Following the file also covers a second running instance
 //! and edits by hand.
@@ -27,12 +29,16 @@ use crate::pages;
 const DEFAULTS: Values = Values {
     show_tray: true,
     notify: true,
+    gpu_awake: true,
+    charging: true,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Values {
     pub show_tray: bool,
     pub notify: bool,
+    pub gpu_awake: bool,
+    pub charging: bool,
 }
 
 /// Reads the saved values (blocking; runs on a worker thread).
@@ -48,6 +54,8 @@ pub struct TrayPrefs {
 
 struct State {
     notify: Cell<bool>,
+    gpu_awake: Cell<bool>,
+    charging: Cell<bool>,
     /// `None` until the first read finished.
     show_tray: Cell<Option<bool>>,
     on_show_tray: RefCell<Option<ShowTrayCallback>>,
@@ -65,6 +73,8 @@ impl TrayPrefs {
         Self {
             state: Rc::new(State {
                 notify: Cell::new(DEFAULTS.notify),
+                gpu_awake: Cell::new(DEFAULTS.gpu_awake),
+                charging: Cell::new(DEFAULTS.charging),
                 show_tray: Cell::new(show_tray),
                 on_show_tray: RefCell::default(),
                 generation: Cell::new(0),
@@ -80,6 +90,8 @@ impl TrayPrefs {
             Arc::new(|| Values {
                 show_tray: pages::settings::show_tray_icon(),
                 notify: pages::settings::notify_mode_changes(),
+                gpu_awake: pages::settings::notify_gpu_awake(),
+                charging: pages::settings::notify_charging_restore(),
             }),
         )
     }
@@ -121,6 +133,22 @@ impl TrayPrefs {
         self.state.notify.get()
     }
 
+    /// "Notify when the NVIDIA GPU stays awake on battery".
+    pub fn gpu_awake(&self) -> bool {
+        self.state.gpu_awake.get()
+    }
+
+    /// "Notify when the charging mode is set back".
+    pub fn charging(&self) -> bool {
+        self.state.charging.get()
+    }
+
+    /// The saved values are known (at once in demo mode): before that the switches read as their
+    /// defaults.
+    pub fn loaded(&self) -> bool {
+        self.state.show_tray.get().is_some()
+    }
+
     /// Calls `f` with "Show icon in the top bar" once it is known (at once in demo mode, after
     /// the first read otherwise) and again whenever it changes.
     pub fn connect_show_tray(&self, f: impl Fn(bool) + 'static) {
@@ -153,6 +181,8 @@ fn reload(state: &Weak<State>, load: &Loader) {
             Err(_) => return,
         };
         s.notify.set(values.notify);
+        s.gpu_awake.set(values.gpu_awake);
+        s.charging.set(values.charging);
         if s.show_tray.replace(Some(values.show_tray)) != Some(values.show_tray) {
             let callback = s.on_show_tray.borrow().clone();
             if let Some(f) = callback {
@@ -184,6 +214,8 @@ mod tests {
         Values {
             show_tray: flag("show_tray_icon", DEFAULTS.show_tray),
             notify: flag("notify_mode_change", DEFAULTS.notify),
+            gpu_awake: flag("notify_gpu_awake", DEFAULTS.gpu_awake),
+            charging: flag("notify_charging_restore", DEFAULTS.charging),
         }
     }
 
@@ -203,6 +235,7 @@ mod tests {
         ctx.with_thread_default(|| {
             let path = file.clone();
             let prefs = TrayPrefs::follow(file.clone(), Arc::new(move || read(&path)));
+            assert!(!prefs.loaded(), "read on a worker thread");
             let seen = Rc::new(RefCell::new(Vec::new()));
             let s = seen.clone();
             prefs.connect_show_tray(move |on| s.borrow_mut().push(on));
@@ -215,7 +248,10 @@ mod tests {
                 }
             };
             wait_for(&|| *seen.borrow() == [false], "first read");
+            assert!(prefs.loaded());
             assert!(!prefs.notify());
+            assert!(prefs.gpu_awake(), "on unless switched off");
+            assert!(prefs.charging(), "on unless switched off");
 
             // The Settings page writes a temporary file and renames it over the old one.
             let tmp = dir.join("settings.json.tmp");
@@ -234,14 +270,18 @@ mod tests {
 
             fs::write(
                 &file,
-                r#"{"notify_mode_change": false, "show_tray_icon": true}"#,
+                r#"{"notify_mode_change": false, "show_tray_icon": true, "notify_gpu_awake": false,
+                    "notify_charging_restore": false}"#,
             )
             .unwrap();
             wait_for(&|| !prefs.notify(), "edited in place");
             wait_for(&|| *seen.borrow() == [false, true], "icon switched on");
+            wait_for(&|| !prefs.gpu_awake(), "GPU warning switched off");
+            wait_for(&|| !prefs.charging(), "charging message switched off");
 
             fs::remove_file(&file).unwrap();
             wait_for(&|| prefs.notify() == DEFAULTS.notify, "deleted file");
+            assert!(prefs.gpu_awake() && prefs.charging());
         })
         .unwrap();
         let _ = fs::remove_dir_all(&dir);
@@ -254,6 +294,7 @@ mod tests {
         let s = seen.clone();
         prefs.connect_show_tray(move |on| s.set(Some(on)));
         assert_eq!(seen.get(), Some(true));
-        assert!(prefs.notify());
+        assert!(prefs.loaded());
+        assert!(prefs.notify() && prefs.gpu_awake() && prefs.charging());
     }
 }

@@ -166,6 +166,70 @@ pub fn auto_now(m: &UiModel) -> Option<AutoNow> {
     Some(AutoNow { line, programs })
 }
 
+/// How long the NVIDIA GPU has to be awake on battery in plain Hybrid before the app says so: longer
+/// than a short wake (a tool that lists the GPUs, the driver after a cable change, about 22 s on the
+/// 82RG).
+pub const AWAKE_WARN_MS: u64 = 2 * 60 * 1000;
+
+/// The NVIDIA GPU has stayed awake on battery in plain Hybrid ([`awake_now`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AwakeNow {
+    /// For this many whole minutes, without a break.
+    Awake { minutes: u32 },
+    /// Its runtime power management is off, so it can't sleep at all.
+    SleepOff,
+}
+
+/// The NVIDIA GPU has been awake for [`AWAKE_WARN_MS`] or longer on battery, while plain Hybrid runs
+/// (Hybrid-Auto has its own line and notifications). Not while a screen is on one of its outputs:
+/// that keeps it awake, and is meant to; nor before the app saw it asleep once, unless its power
+/// management is off. The mode is the service's, else the app's own reading of which GPU drives the
+/// built-in screen ([`running_mode`]), so this works on any laptop with an NVIDIA GPU.
+pub fn awake_now(m: &UiModel) -> Option<AwakeNow> {
+    let hybrid = running_mode(m) == Some(GpuMode::Hybrid) && m.settings.gpu_auto.is_none();
+    let on_battery = m.power.ac_online == Some(false);
+    if !hybrid || !on_battery || m.gpu.power != DgpuPower::Active {
+        return None;
+    }
+    let awake = m.gpu.awake.filter(|a| !a.screen && a.ms >= AWAKE_WARN_MS)?;
+    if awake.sleep_off {
+        return Some(AwakeNow::SleepOff);
+    }
+    // Never seen asleep: its power management may be off in the driver (`gpu_awake`).
+    awake.seen_asleep.then(|| AwakeNow::Awake {
+        minutes: u32::try_from(awake.ms / 60_000).unwrap_or(u32::MAX),
+    })
+}
+
+/// Hybrid-Auto can be switched on now from plain Hybrid, as its card would (applies at once): the
+/// service offers it and runs, nothing is in flight and no change waits for a restart. The "Use
+/// Hybrid-Auto" of the awake line and of its notification.
+pub fn can_use_auto(m: &UiModel) -> bool {
+    can_use_auto_view(&ModelView::new(m))
+}
+
+/// [`can_use_auto`] of the page's view.
+pub fn can_use_auto_view(v: &ModelView) -> bool {
+    v.current == Some(GpuMode::Hybrid)
+        && v.pending.is_none()
+        && !v.unconfirmed
+        && !v.switching
+        && v.offered.contains(&GpuMode::Auto)
+        && card_lock(GpuMode::Auto, v).is_none()
+        && choose(GpuMode::Auto, v.current, v.selected, v.unconfirmed)
+            == Choice::Send(GpuMode::Auto)
+}
+
+/// The names of the apps a user could close: without the parts of the desktop, which have the GPU
+/// open whatever runs on it ([`strings::PROCESS_NAMES`]).
+pub fn closable(apps: &[DgpuApp]) -> Vec<&str> {
+    let desktop = |name: &str| strings::PROCESS_NAMES.iter().any(|(_, n)| *n == name);
+    apps.iter()
+        .map(|app| app.name.as_str())
+        .filter(|name| !desktop(name))
+        .collect()
+}
+
 /// The programs as apps, in the same order, the processes of one app together. `names`: what is
 /// known beyond the kernel's process name.
 pub fn program_apps(programs: &[GpuAutoHolder], names: &HashMap<u32, String>) -> Vec<DgpuApp> {
@@ -481,6 +545,8 @@ pub struct ModelView {
     pub auto_unknown: bool,
     /// What Hybrid-Auto is doing, while it runs ([`auto_now`]).
     pub auto: Option<AutoNow>,
+    /// The NVIDIA GPU stays awake on battery in plain Hybrid ([`awake_now`]).
+    pub awake: Option<AwakeNow>,
     pub dgpu: DgpuPower,
     pub gpu_name: Option<String>,
     /// Overdrive on/off as the firmware reports it (`GZ 50`), in flight value first.
@@ -511,6 +577,7 @@ impl ModelView {
             auto_lock: auto_lock(m),
             auto_unknown: m.can_change() && !m.caps.gpu_auto_lock,
             auto: auto_now(m),
+            awake: awake_now(m),
             dgpu: m.gpu.power,
             gpu_name: m.device.gpu_name.clone(),
             overdrive: m.panel_overdrive(),
@@ -1105,6 +1172,131 @@ mod tests {
         m.settings.gpu_auto.as_mut().unwrap().holders = vec![own];
         let auto = auto_now(&m).unwrap();
         assert_eq!((auto.line, auto.programs.len()), (AutoLine::Unknown, 0));
+    }
+
+    /// Plain Hybrid on battery: the line once the NVIDIA GPU has been awake for 2 minutes without a
+    /// break, never with a screen on it, nor in another mode or on a charger.
+    #[test]
+    fn the_gpu_awake_on_battery_in_plain_hybrid() {
+        use crate::data::gpu_awake::DgpuAwake;
+        let awake = |ms, sleep_off, screen| {
+            Some(DgpuAwake {
+                ms,
+                sleep_off,
+                screen,
+                seen_asleep: true,
+            })
+        };
+        let mut m = demo::model(false);
+        assert_eq!(awake_now(&m), None, "plugged in");
+        demo::unplug(&mut m);
+        assert_eq!(awake_now(&m), Some(AwakeNow::Awake { minutes: 38 }));
+        m.gpu.awake = awake(AWAKE_WARN_MS - 1, false, false);
+        assert_eq!(awake_now(&m), None, "a short wake");
+        m.gpu.awake = awake(AWAKE_WARN_MS, false, false);
+        assert_eq!(awake_now(&m), Some(AwakeNow::Awake { minutes: 2 }));
+        m.gpu.awake = awake(AWAKE_WARN_MS, true, false);
+        assert_eq!(awake_now(&m), Some(AwakeNow::SleepOff));
+        m.gpu.awake = awake(AWAKE_WARN_MS * 30, false, true);
+        assert_eq!(awake_now(&m), None, "a screen on it");
+        // Never seen asleep: its power management may be off in the driver (RTX 20, GTX 16).
+        let never = DgpuAwake {
+            seen_asleep: false,
+            ..awake(AWAKE_WARN_MS * 30, false, false).unwrap()
+        };
+        m.gpu.awake = Some(never);
+        assert_eq!(awake_now(&m), None, "never seen asleep");
+        m.gpu.awake = Some(DgpuAwake {
+            sleep_off: true,
+            ..never
+        });
+        assert_eq!(awake_now(&m), Some(AwakeNow::SleepOff));
+        m.gpu.awake = awake(AWAKE_WARN_MS, false, false);
+        // The power source or the GPU's state not known, or the GPU asleep since.
+        for change in [
+            |m: &mut UiModel| m.power.ac_online = None,
+            |m: &mut UiModel| m.gpu.power = DgpuPower::Unknown,
+            |m: &mut UiModel| m.gpu.power = DgpuPower::Suspended,
+            |m: &mut UiModel| m.gpu.awake = None,
+        ] {
+            let mut m = m.clone();
+            change(&mut m);
+            assert_eq!(awake_now(&m), None);
+        }
+        // Another mode: Hybrid-Auto has its own line; dGPU only is awake by design.
+        for mode in [GpuMode::Auto, GpuMode::Dgpu, GpuMode::IgpuOnly] {
+            let mut m = m.clone();
+            m.settings.gpu_mode_active = Some(mode);
+            assert_eq!(awake_now(&m), None, "{mode:?}");
+        }
+        let mut lock = m.clone();
+        lock.settings.gpu_mode_active = None;
+        demo::run_lock_service(&mut lock, Reports(GpuAutoState::InUse, None));
+        lock.gpu.power = DgpuPower::Active;
+        lock.gpu.awake = awake(AWAKE_WARN_MS, false, false);
+        assert_eq!(awake_now(&lock), None, "the lock service runs");
+        // Without the service, the app's own reading of the mode (the GPU of the built-in screen;
+        // `the_gpu_awake_warning_on_a_laptop_of_the_mainline_drivers` reads it from a fake tree).
+        let mut alone = m.clone();
+        alone.settings.gpu_mode_active = None;
+        alone.service = crate::data::ServiceStatus::NotRunning {
+            reason: "stopped".into(),
+        };
+        assert_eq!(awake_now(&alone), Some(AwakeNow::Awake { minutes: 2 }));
+        assert!(!can_use_auto(&alone), "nothing can be chosen");
+
+        // "Use Hybrid-Auto": where it can be chosen now, as its card would.
+        assert!(can_use_auto(&m));
+        let mut old = m.clone();
+        demo::old_service(&mut old);
+        assert!(!can_use_auto(&old), "an older service");
+        let mut pending = m.clone();
+        demo::apply(&mut pending, Command::SetGpuMode(GpuMode::Dgpu));
+        assert!(!can_use_auto(&pending), "a change waits for the restart");
+        let mut asking = m.clone();
+        asking.pending.push(Command::SetGpuMode(GpuMode::Auto));
+        assert!(!can_use_auto(&asking));
+        let mut no_module = m.clone();
+        demo::no_module(&mut no_module);
+        assert!(!can_use_auto(&no_module));
+
+        // The line: the time, and the user's programs without the parts of the desktop.
+        let apps = demo_apps(&["Blender", "GNOME Shell", "Steam", "Xwayland"]);
+        assert_eq!(closable(&apps), ["Blender", "Steam"]);
+        let line = |programs: Option<&[&str]>| {
+            strings::awake_status(AwakeNow::Awake { minutes: 75 }, programs)
+        };
+        assert_eq!(
+            line(None),
+            "On battery, the NVIDIA GPU has been awake for 1 h 15 min."
+        );
+        assert_eq!(
+            line(Some(&["Blender", "Steam"])),
+            "On battery, the NVIDIA GPU has been awake for 1 h 15 min. Used by Blender and Steam. \
+             Closing them may let the GPU sleep."
+        );
+        assert_eq!(
+            line(Some(&[])),
+            "On battery, the NVIDIA GPU has been awake for 1 h 15 min. None of your apps has it \
+             open. A system service may be keeping it awake."
+        );
+        assert_eq!(
+            strings::awake_status(AwakeNow::SleepOff, Some(&["Blender"])),
+            "The dedicated GPU’s power saving is switched off, so closing apps won’t let it sleep."
+        );
+    }
+
+    fn demo_apps(names: &[&str]) -> Vec<DgpuApp> {
+        names
+            .iter()
+            .zip(100..)
+            .map(|(name, pid)| DgpuApp {
+                name: (*name).into(),
+                pid,
+                processes: 1,
+                vram_mb: None,
+            })
+            .collect()
     }
 
     #[test]

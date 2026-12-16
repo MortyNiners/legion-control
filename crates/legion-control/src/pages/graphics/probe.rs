@@ -100,6 +100,13 @@ pub fn dgpu_apps(proc_root: &Path, own_pid: u32, names: &HashMap<String, String>
         .collect()
 }
 
+/// The user's apps with a `/dev/nvidia*` file open, without this app (`own_pid`), as the page's
+/// list has them: for the notification that the GPU stays awake on battery. Blocking (procfs, and
+/// the desktop entries the first time).
+pub fn user_apps(own_pid: u32) -> Vec<DgpuApp> {
+    dgpu_apps(Path::new(PROC), own_pid, desktop_names())
+}
+
 /// The app names of processes the lock service reports, by process ID. One that ended meanwhile has
 /// none: its kernel name is used until the service looks again. Blocking (procfs, and the desktop
 /// entries the first time).

@@ -87,6 +87,36 @@ texts! {
         "Not loaded · Secure Boot loads it only once the key it is signed with is enrolled";
     /// Under “Kernel module”: this laptop model doesn't use the app's driver.
     pub const MODULE_NOT_USED: &str = "Not used on this model";
+    /// Under “LenovoLegionLinux” (the name of another program, whose driver is legion_laptop):
+    /// its driver is loaded but works with nothing on this laptop, so the app keeps every setting
+    /// (Ubuntu 26.04's version of it does so on Linux 7.0).
+    pub const LLL_IDLE: &str =
+        "Loaded, but not in use on this laptop · this app keeps all its functions";
+    /// Under “LenovoLegionLinux”, on a laptop where this app could offer these settings: its driver
+    /// works with this laptop and changes them too, so the app leaves them alone while it does.
+    /// “Custom” is a thermal mode.
+    pub const LLL_BOUND: &str =
+        "In use · Custom mode, the fan curve and the GPU modes stay off while it is in use";
+    /// Under “LenovoLegionLinux”: as above, and its driver took the part of the firmware that the
+    /// thermal modes go through before Linux's own driver could, so no thermal mode can be chosen
+    /// for as long as the laptop runs this time (at the next start the same may happen again).
+    /// GameZone is the name of that part of the firmware; keep it. “Custom” is a thermal mode.
+    pub const LLL_HOLDS_GAMEZONE: &str = "In use and holds GameZone · no thermal modes in this \
+         start; Custom mode, the fan curve and the GPU modes stay off";
+    /// Under “LenovoLegionLinux”, on a laptop where this app offers only what Linux's own drivers
+    /// do: its driver works with this laptop.
+    pub const LLL_IN_USE: &str = "LenovoLegionLinux" | "In use";
+    /// Under “LenovoLegionLinux”, on such a laptop: its driver works with this laptop, and this app
+    /// reads the temperatures and fan speeds it shows, never changing them. “Performance & cooling”
+    /// is a page of the app.
+    pub const LLL_IN_USE_SENSORS: &str =
+        "In use · its sensors are read on the Dashboard and the Performance & cooling page";
+    /// Under “LenovoLegionLinux”, on such a laptop: its driver took the part of the firmware that
+    /// the thermal modes go through before Linux's own driver could, so no thermal mode can be
+    /// chosen for as long as the laptop runs this time (at the next start the same may happen
+    /// again). GameZone is the name of that part of the firmware; keep it.
+    pub const LLL_HOLDS_GAMEZONE_ONLY: &str =
+        "In use and holds GameZone · no thermal modes in this start";
     /// Under the name of this app.
     pub const APP_DETAIL: &str = "Unofficial, not affiliated with Lenovo";
 
@@ -512,6 +542,7 @@ pub fn chip_description(driver: &str, what: &What) -> Option<String> {
         // Translators: The fan speeds that the laptop's firmware reports through a driver of the
         // kernel (Linux 7.0 and newer).
         ("lenovo_wmi_other", _) => tr!("Fans (firmware)"),
+        ("legion_hwmon", _) => app::lll_sensors(),
         ("k10temp", _) => tr!("Processor (AMD)"),
         ("coretemp", _) => tr!("Processor (Intel)"),
         ("amdgpu", _) => tr!("AMD graphics"),
@@ -694,6 +725,21 @@ texts! {
     /// on this page.
     pub const R_FAN_SPEEDS_FIRMWARE: &str =
         "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors";
+    /// Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the
+    /// Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name
+    /// of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page
+    /// of the app; Legion Control is the name of this app.
+    pub const R_FAN_SPEEDS_UNTESTED: &str =
+        "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors, the Dashboard and \
+         the Performance & cooling page · not tested with Legion Control on this model";
+    /// Under “Sensors through LenovoLegionLinux”: the temperatures and fan speeds of another program's
+    /// driver are read, never changed; on this model they were not tested with this app. Sensors is
+    /// the card above on this page; “Performance & cooling” is a page of the app; Legion Control is
+    /// the name of this app.
+    pub const R_SENSORS_LLL: &str =
+        "Read-only: fan speeds and the GPU temperature on the Dashboard and the Performance & \
+         cooling page, all of that module’s sensors under Sensors · not tested with Legion Control \
+         on this model";
     /// Under a feature that the model has, but that doesn't work right now.
     pub const R_NOT_DETECTED: &str =
         "Not detected right now: needs this version’s kernel module and system service";

@@ -20,7 +20,7 @@ Options:
   --demo                   Show sample data instead of this machine
   --service-down           With --demo: show the 'system service not running' state
   --state <STATE>          With --demo: show a state: auth (waiting for authorization),
-                           toast-error, toast-applied
+                           toast-error, toast-applied, toast-undo
   --screenshot <PAGE>      Render PAGE to a PNG without showing a window, then exit
   --width <W>              Screenshot width in px (default 1280)
   --height <H>             Screenshot height in px (default 1060)
@@ -142,6 +142,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "auth" => DemoScene::WaitingForAuth,
                     "toast-error" => DemoScene::ToastFailed,
                     "toast-applied" => DemoScene::ToastApplied,
+                    "toast-undo" => DemoScene::ToastUndo,
                     other => return Err(format!("unknown state '{other}'")),
                 })
             }
@@ -163,6 +164,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "-V" | "--version" => out.version = true,
             other => return Err(format!("unknown option '{other}'")),
         }
+    }
+    // Its situations are made up: outside the demo, "Undo" of `toast-undo` would reach the service.
+    if out.scene.is_some() && !out.demo {
+        return Err("--state needs --demo".into());
     }
     if let Some(page) = shot_page {
         out.page = Some(page);
@@ -243,5 +248,18 @@ mod tests {
         assert!(p(&["--width"]).is_err());
         assert!(p(&["--tile", "nope"]).is_err());
         assert!(p(&["--state", "nope"]).is_err());
+    }
+
+    /// The made-up situations are only for the demo.
+    #[test]
+    fn a_state_needs_the_demo() {
+        assert_eq!(
+            p(&["--state", "toast-undo"]).unwrap_err(),
+            "--state needs --demo"
+        );
+        let a = p(&["--state", "toast-undo", "--demo"]).unwrap();
+        assert_eq!(a.scene, Some(DemoScene::ToastUndo));
+        let a = p(&["--demo", "--screenshot", "settings", "--state=auth"]).unwrap();
+        assert_eq!(a.scene, Some(DemoScene::WaitingForAuth));
     }
 }

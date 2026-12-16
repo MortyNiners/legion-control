@@ -26,6 +26,7 @@
   "gpu_overclock": null,
   "power_source_modes": true,
   "battery_mode_restore": true,
+  "cpu_power": true,
   "unavailable": [
     {
       "feature": "thermal-mode",

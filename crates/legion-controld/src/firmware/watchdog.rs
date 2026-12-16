@@ -1,4 +1,4 @@
-//! The temperature watchdog (docs/DESIGN.md §4.1). The user's fan curve and the Custom
+//! The temperature watchdog. The user's fan curve and the Custom
 //! limits can raise the heat, so while Custom is selected or active the daemon watches the EC
 //! temperatures (a curve does not outlive Custom: the EC returns to its own within ~20 s of a
 //! stock mode, measured on the 82RG): one at or above [`TRIP_C`] for

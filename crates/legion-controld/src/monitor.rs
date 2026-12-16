@@ -10,9 +10,11 @@
 //! `platform_profile` additionally supports `sysfs_notify` (Fn+Q, other tools), so a watcher
 //! thread wakes the loop at once when it changes, with or without clients. Reading the thermal
 //! mode is a firmware call; where our kernel module is not bound, a poll reads it only after such
-//! a signal, a change of the charger or [`MODE_INTERVAL`] (`service::mode_due`).
+//! a signal, a change of the charger or [`MODE_INTERVAL`] (`service::mode_due`). The watcher's own
+//! read, which the kernel needs before it signals again, is one too: it is not made while only the
+//! LenovoLegionLinux module's handler would answer it (`Sysfs::lll_mode_refusal`).
 //!
-//! The feature modules (docs/DESIGN.md 4) may ask for reads without clients
+//! The feature modules may ask for reads without clients
 //! (`Ctx::poll_interval`: watchdog, re-apply on AC change, dGPU wake), and a logind watcher
 //! reports resume from suspend. Every read hands the change to the modules (`crate::hooks`).
 //!
@@ -28,7 +30,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -36,6 +38,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use legion_control_core::read::Sysfs;
 use legion_control_core::uevents::{POWER_SUPPLY, Uevents};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
@@ -76,7 +79,7 @@ pub async fn run(conn: &Connection, ctx: &Arc<Ctx>) -> anyhow::Result<Infallible
         .await
         .context("cannot reach the bus driver")?;
     spawn_profile_watcher(
-        ctx.sysfs.platform_profile_path(),
+        ctx.sysfs.clone(),
         ctx.wake().clone(),
         ctx.profile_signal().clone(),
     );
@@ -316,9 +319,11 @@ fn spawn_power_follower(runtime: &SharedRuntime, ctx: &Arc<Ctx>) {
 }
 
 /// `signal` is set before each wake-up, so the next read asks for the thermal mode.
-fn spawn_profile_watcher(path: PathBuf, wake: Arc<Event>, signal: Arc<AtomicBool>) {
+fn spawn_profile_watcher(sysfs: Sysfs, wake: Arc<Event>, signal: Arc<AtomicBool>) {
     let spawned = thread::Builder::new().name("profile-watch".into()).spawn(move || {
-        if let Err(err) = watch(&path, &wake, &signal) {
+        let path = sysfs.platform_profile_path();
+        let refused = || sysfs.lll_mode_refusal().is_some();
+        if let Err(err) = watch(&path, refused, &wake, &signal, MODE_INTERVAL) {
             debug!(path = %path.display(), "platform_profile watcher stopped ({err}); polling only");
         }
     });
@@ -329,14 +334,54 @@ fn spawn_profile_watcher(path: PathBuf, wake: Arc<Event>, signal: Arc<AtomicBool
 
 /// Blocks in `poll(POLLPRI)`. kernfs raises POLLPRI | POLLERR after `sysfs_notify`; a plain file
 /// (fake tree) never does, so there the thread simply sleeps and polling does the work.
-fn watch(path: &Path, wake: &Event, signal: &AtomicBool) -> io::Result<()> {
+///
+/// Each read of the legacy `platform_profile` asks every handler for the mode, a firmware call.
+/// While `refused` says that only the LenovoLegionLinux module's handler would answer,
+/// the file is not read: the watcher looks again every `recheck`
+/// instead (links and lists only), and wakes the loop once it may read again, so that a change
+/// made in between is read.
+///
+/// When a handler comes or goes (a driver loaded or unloaded, GameZone taken or let go), the kernel
+/// makes the legacy file anew (`sysfs_update_group`), and removes it while no handler is left: the
+/// old descriptor then only answers `ENODEV`. The watcher wakes the loop and opens the file again,
+/// waiting `recheck` at a time while it is missing, instead of stopping for good.
+fn watch(
+    path: &Path,
+    mut refused: impl FnMut() -> bool,
+    wake: &Event,
+    signal: &AtomicBool,
+    recheck: Duration,
+) -> io::Result<()> {
     let mut file = File::open(path)?;
     let mut contents = Vec::new();
+    let mut was_refused = false;
     loop {
+        if refused() {
+            was_refused = true;
+            thread::sleep(recheck);
+            continue;
+        }
+        if std::mem::take(&mut was_refused) {
+            // A refusal starts and ends only with a change of the handlers: the file is new.
+            file = open_again(path, recheck)?;
+            signal.store(true, Ordering::Relaxed);
+            wake.notify(usize::MAX);
+        }
         // kernfs re-arms the notification only once the attribute has been read again.
-        file.seek(SeekFrom::Start(0))?;
-        contents.clear();
-        file.read_to_end(&mut contents)?;
+        let read = file.seek(SeekFrom::Start(0)).and_then(|_| {
+            contents.clear();
+            file.read_to_end(&mut contents)
+        });
+        match read {
+            Ok(_) => {}
+            Err(err) if replaced(&err) => {
+                signal.store(true, Ordering::Relaxed);
+                wake.notify(usize::MAX);
+                file = open_again(path, recheck)?;
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
 
         let mut fds = [PollFd::new(&file, PollFlags::PRI | PollFlags::ERR)];
         match poll(&mut fds, None) {
@@ -347,5 +392,114 @@ fn watch(path: &Path, wake: &Event, signal: &AtomicBool) -> io::Result<()> {
         signal.store(true, Ordering::Relaxed);
         wake.notify(usize::MAX);
         thread::sleep(WATCH_BACKOFF);
+    }
+}
+
+/// The kernel replaced the file (`ENODEV` from the old descriptor) or removed it.
+fn replaced(err: &io::Error) -> bool {
+    err.raw_os_error() == Some(Errno::NODEV.raw_os_error()) || err.kind() == io::ErrorKind::NotFound
+}
+
+/// Opens the legacy file again; while it is missing (no handler is left), looks every `recheck`.
+fn open_again(path: &Path, recheck: Duration) -> io::Result<File> {
+    loop {
+        match File::open(path) {
+            Ok(file) => return Ok(file),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => thread::sleep(recheck),
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use legion_control_core::fake::FakeLaptop;
+
+    use super::*;
+
+    /// While only the LenovoLegionLinux module's handler would answer, the watcher reads nothing
+    /// (each read of the legacy file asks the handlers for the mode); once it may, it reads, and
+    /// wakes the loop so that the mode is read again.
+    #[test]
+    fn the_watcher_reads_nothing_while_only_that_handler_would_answer() {
+        // A folder in place of the file: a read of it fails at once (EISDIR).
+        let dir = tempfile::TempDir::new().unwrap();
+        let looks = AtomicUsize::new(0);
+        let refused = || looks.fetch_add(1, Ordering::Relaxed) < 3;
+        let (wake, signal) = (Event::new(), AtomicBool::new(false));
+        let ended = watch(dir.path(), refused, &wake, &signal, Duration::ZERO);
+        assert_eq!(
+            looks.load(Ordering::Relaxed),
+            4,
+            "three looks without a read"
+        );
+        assert_eq!(
+            ended.unwrap_err().raw_os_error(),
+            Some(Errno::ISDIR.raw_os_error())
+        );
+        assert!(signal.load(Ordering::Relaxed));
+        // Never refused: the first thing it does is the read.
+        let signal = AtomicBool::new(false);
+        let ended = watch(dir.path(), || false, &wake, &signal, Duration::ZERO);
+        assert!(ended.is_err());
+        assert!(!signal.load(Ordering::Relaxed));
+    }
+
+    /// A file the kernel replaced or removed is opened again, waiting while it is missing; any
+    /// other error still ends the watcher.
+    #[test]
+    fn a_replaced_file_is_opened_again() {
+        let replaced_by_kernel = io::Error::from_raw_os_error(Errno::NODEV.raw_os_error());
+        assert!(replaced(&replaced_by_kernel));
+        assert!(replaced(&io::Error::from(io::ErrorKind::NotFound)));
+        assert!(!replaced(&io::Error::from_raw_os_error(
+            Errno::ISDIR.raw_os_error()
+        )));
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("platform_profile");
+        let later = {
+            let path = path.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                std::fs::write(&path, "balanced\n").unwrap();
+            })
+        };
+        let mut file = open_again(&path, Duration::from_millis(5)).unwrap();
+        later.join().unwrap();
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "balanced\n");
+        // Not a missing file: the error is returned.
+        let denied = dir.path().join("none").join("platform_profile");
+        std::fs::write(dir.path().join("none"), "").unwrap();
+        assert!(open_again(&denied, Duration::ZERO).is_err());
+    }
+
+    /// What the watcher asks: refused where the LenovoLegionLinux module holds GameZone or is the
+    /// only handler, as for `Sysfs::mode_reading`; not where GameZone's handler is there or that
+    /// module is not bound.
+    #[test]
+    fn the_watcher_is_refused_where_the_mode_is_not_read() {
+        use legion_control_core::read;
+        let code = |laptop: &FakeLaptop| laptop.sysfs().lll_mode_refusal().map(|r| r.code);
+        for model in [
+            "82rg",
+            "lll-0.0.20-7.0-unbound",
+            "lll-0.0.20-6.18",
+            "lll-0.1.11-7.3-83n2",
+        ] {
+            let laptop = FakeLaptop::new(model);
+            assert_eq!(code(&laptop), None, "{model}");
+            assert!(laptop.sysfs().mode_reading().mode.is_some(), "{model}");
+        }
+        let laptop = FakeLaptop::new("lll-0.1.11-7.0");
+        assert_eq!(code(&laptop), Some(read::CODE_GAMEZONE_HELD));
+        // Let go, but the kernel's driver did not take it: only the module's handler is left.
+        laptop.remove("/sys/bus/wmi/devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0/driver");
+        assert_eq!(code(&laptop), Some(read::CODE_LLL_HANDLER_ONLY));
+        assert_eq!(laptop.sysfs().mode_reading().mode, None);
     }
 }

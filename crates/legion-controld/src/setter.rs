@@ -1,8 +1,7 @@
 //! Validation and the write allowlist. Everything here is synchronous; callers run it on the
 //! blocking pool because a `platform_profile` write blocks for over a second in firmware.
 //!
-//! The only files this module can name are the [`Target`]s (ARCHITECTURE.md, safety rule 2;
-//! docs/DESIGN.md for the attributes of our kernel module and of lenovo-wmi-other). There is
+//! The only files this module can name are the [`Target`]s. There is
 //! deliberately no way to express ideapad `fan_mode` or any other attribute.
 //!
 //! [`execute`] is the entry point of every setter. The settings of the standard drivers and the
@@ -15,7 +14,7 @@
 //! [`enter_custom_profile`], called by the Custom entry sequence after the slot initialisation.
 //! Extreme's name is never written: [`apply`] and [`enter_custom_profile`] read the platform-profile
 //! interface again and write only the name of Quiet, Balanced or Performance on this machine
-//! ([`legion_control_core::profiles`]; docs/ARCHITECTURE.md, safety rule 12).
+//! ([`legion_control_core::profiles`]).
 
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
@@ -23,6 +22,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use legion_control_core::lll::Lll;
 use legion_control_core::profiles::{Meaning, Profiles, Status};
 use legion_control_core::read::{self, LED_BRIGHTNESS, Sysfs};
 use legion_control_core::{
@@ -34,6 +34,7 @@ use rustix::io::Errno;
 use tracing::info;
 
 use crate::charging::Charging;
+use crate::cpu_power::CpuPower;
 use crate::firmware::Firmware;
 use crate::gpu::Gpu;
 use crate::power_modes::PowerModes;
@@ -49,6 +50,8 @@ pub struct Hw {
     pub gpu: Arc<Gpu>,
     pub power_modes: Arc<PowerModes>,
     pub charging: Arc<Charging>,
+    /// Read only: the CPU package power of each read of the state.
+    pub cpu_power: Arc<CpuPower>,
 }
 
 /// The capabilities the service offers for its whole run ([`Hw::caps`]): what sysfs and the support
@@ -59,12 +62,14 @@ pub fn start_capabilities(
     gpu: &Gpu,
     power_modes: &PowerModes,
     charging: &Charging,
+    cpu_power: &CpuPower,
 ) -> Capabilities {
     let mut caps = sysfs.capabilities();
     firmware.extend_capabilities(sysfs, &mut caps);
     gpu.extend_capabilities(sysfs, &mut caps);
     power_modes.extend_capabilities(&mut caps);
     charging.extend_capabilities(&mut caps);
+    cpu_power.extend_capabilities(&mut caps);
     caps
 }
 
@@ -175,7 +180,7 @@ pub enum Target {
     KeyboardBacklight,
     WinKeyLock,
     TouchpadLock,
-    // Attributes of our kernel module (docs/DESIGN.md 1). Written only by the
+    // Attributes of our kernel module. Written only by the
     // owner modules through `write_value` / `write_checked`.
     PanelOverdrive,
     FanFullSpeed,
@@ -184,7 +189,7 @@ pub enum Target {
     CustomPrepare,
     CustomLimit(CustomLimit),
     GpuMux,
-    /// `current_value` of a CPU limit of lenovo-wmi-other (docs/DESIGN.md 4.1.1), only through
+    /// `current_value` of a CPU limit of lenovo-wmi-other, only through
     /// [`write_verified`], on a machine type of `support::MAINLINE_TESTED` whose owner tested
     /// Custom. A GPU limit names no file, and neither does a laptop without the device.
     MainlineLimit(CustomLimit),
@@ -297,7 +302,16 @@ pub fn plan(request: &Request, caps: &Capabilities, sysfs: &Sysfs) -> Result<Wri
                     "thermal mode {name:?} on this machine"
                 )));
             }
+            // Asked again: the LenovoLegionLinux module may have taken GameZone's WMI device after
+            // the start, or been bound while the kernel has no GameZone handler, and then only its
+            // own handler would get the name.
             let profiles = sysfs.profiles();
+            if let Some(refusal) = read::lll_thermal_refusal(&Lll::detect(sysfs), &profiles) {
+                return Err(ControlError::NotSupported(format!(
+                    "thermal mode {name:?}: {}",
+                    refusal.reason
+                )));
+            }
             let value = profiles.name(mode).ok_or_else(|| match profiles.status() {
                 Status::Unreadable => ControlError::Io(
                     "the GameZone driver's list of thermal modes cannot be read".into(),
@@ -698,7 +712,7 @@ pub fn enter_custom_profile(sysfs: &Sysfs) -> Result<(), ControlError> {
     Ok(())
 }
 
-/// Kernel errors of our module's attributes and of lenovo-wmi-other's (docs/DESIGN.md):
+/// Kernel errors of our module's attributes and of lenovo-wmi-other's:
 /// EINVAL = out of range, EBUSY = only in Custom mode / wrong GPU mode, EAGAIN = needs the
 /// full-power adapter; anything else is an I/O failure.
 pub fn io_to_control(what: &str, path: &Path, err: io::Error) -> ControlError {
@@ -738,7 +752,7 @@ pub fn unlock_key_locks(sysfs: &Sysfs, caps: &Capabilities) {
 /// does not clear it; a switch to Balanced does. So Quiet → Performance passes through Balanced
 /// whenever the kernel offers it. Harmless on firmware without the trap: one extra mode switch.
 ///
-/// Leaving Custom always goes through Balanced (docs/DESIGN.md 4), so the firmware drops the
+/// Leaving Custom always goes through Balanced, so the firmware drops the
 /// custom limits before any other mode.
 ///
 /// Modes are compared, not names: on Linux 6.17 and 6.18 Performance is `balanced-performance`.
@@ -825,6 +839,7 @@ pub mod testing {
 
     use super::Hw;
     use crate::charging::Charging;
+    use crate::cpu_power::CpuPower;
     use crate::firmware::Firmware;
     use crate::gpu::Gpu;
     use crate::power_modes::PowerModes;
@@ -838,7 +853,7 @@ pub mod testing {
     }
 
     /// The fake laptop `82rg` (the core's `tests/models/82rg.txt`) under `root`: every attribute
-    /// of our kernel module (docs/DESIGN.md 1) as plain files, AC with the
+    /// of our kernel module as plain files, AC with the
     /// full-power adapter, Performance, Hybrid (the AMD iGPU is the boot display), dGPU
     /// suspended, no Custom yet. The kernel module's `igpu_mode` and `dgpu_notify` are there too,
     /// so tests can check that nothing writes them.
@@ -861,6 +876,8 @@ pub mod testing {
         power_modes.extend_capabilities(&mut caps);
         let charging = Charging::load(Store::new(state_dir.join("state")), sysfs.boot_id());
         charging.extend_capabilities(&mut caps);
+        let cpu_power = CpuPower::find(&sysfs);
+        cpu_power.extend_capabilities(&mut caps);
         let gpu = Gpu::load(
             &sysfs,
             Store::new(state_dir.join("state")),
@@ -873,6 +890,7 @@ pub mod testing {
             gpu: Arc::new(gpu),
             power_modes: Arc::new(power_modes),
             charging: Arc::new(charging),
+            cpu_power: Arc::new(cpu_power),
         }
     }
 
@@ -888,7 +906,9 @@ pub mod testing {
         );
         let power_modes = PowerModes::load(Store::new(state_dir.join("state")));
         let charging = Charging::load(Store::new(state_dir.join("state")), sysfs.boot_id());
-        let caps = super::start_capabilities(&sysfs, &firmware, &gpu, &power_modes, &charging);
+        let cpu_power = CpuPower::find(&sysfs);
+        let caps =
+            super::start_capabilities(&sysfs, &firmware, &gpu, &power_modes, &charging, &cpu_power);
         Hw {
             sysfs,
             caps: Arc::new(caps),
@@ -896,6 +916,7 @@ pub mod testing {
             gpu: Arc::new(gpu),
             power_modes: Arc::new(power_modes),
             charging: Arc::new(charging),
+            cpu_power: Arc::new(cpu_power),
         }
     }
 
@@ -1051,6 +1072,64 @@ mod tests {
         assert_eq!(f.get(paths::PLATFORM_PROFILE), "low-power");
         assert_eq!(f.sysfs.thermal_mode(), Some(ThermalMode::Quiet));
         assert_eq!(f.get(&fan_mode()), "0\n", "fan_mode must never be touched");
+    }
+
+    /// The LenovoLegionLinux module's legion_wmi takes GameZone's WMI device after the start: no
+    /// thermal mode is written any more, through any file, whatever the start-up capabilities said.
+    #[test]
+    fn no_thermal_mode_once_the_lenovo_legion_linux_module_holds_gamezone() {
+        let f = Fixture::new();
+        let caps = f.caps();
+        assert!(caps.thermal_modes.contains(&ThermalMode::Quiet));
+        let device = f.sysfs.path(paths::GAMEZONE_WMI_DEVICE);
+        fs::create_dir_all(&device).unwrap();
+        std::os::unix::fs::symlink("../../drivers/legion_wmi", device.join("driver")).unwrap();
+        for name in ["quiet", "balanced", "performance"] {
+            let err = plan(&Request::ThermalMode(name.into()), &caps, &f.sysfs).unwrap_err();
+            match err {
+                ControlError::NotSupported(reason) => {
+                    assert!(reason.contains("GameZone"), "{reason}")
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        assert_eq!(f.get(paths::PLATFORM_PROFILE), "performance\n");
+        // Held by the kernel's own driver, as usual: written.
+        fs::remove_file(device.join("driver")).unwrap();
+        std::os::unix::fs::symlink("../../drivers/lenovo_wmi_gamezone", device.join("driver"))
+            .unwrap();
+        assert_eq!(
+            f.set(Request::ThermalMode("quiet".into())),
+            Ok(Outcome::Written)
+        );
+    }
+
+    /// The LenovoLegionLinux module bound while the kernel's GameZone handler goes away after the
+    /// start (its device let go, or held by another driver): only that module's handler would get
+    /// the name, so nothing is written, through any file.
+    #[test]
+    fn no_thermal_mode_once_only_the_lenovo_legion_linux_handler_is_left() {
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let caps = laptop.sysfs().capabilities();
+        assert!(caps.thermal_modes.contains(&ThermalMode::Quiet));
+        // Both handlers: planned as usual.
+        assert!(plan(&Request::ThermalMode("quiet".into()), &caps, laptop.sysfs()).is_ok());
+        laptop.remove("/sys/class/platform-profile/platform-profile-0");
+        laptop.remove(&format!("{}/driver", paths::GAMEZONE_WMI_DEVICE));
+        for name in ["quiet", "balanced", "performance"] {
+            let err = plan(&Request::ThermalMode(name.into()), &caps, laptop.sysfs()).unwrap_err();
+            match err {
+                ControlError::NotSupported(reason) => {
+                    assert!(reason.contains(read::LLL_HANDLER_ONLY_REASON), "{reason}")
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        assert_eq!(laptop.get(paths::PLATFORM_PROFILE), "balanced\n");
+        assert_eq!(
+            laptop.get("/sys/class/platform-profile/platform-profile-1/profile"),
+            "balanced\n"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # The Legion 7 16IAX10 (83KY) of 83ky-linux-6.17 under the machine type of mainline-tested, with
 # the three CPU power limits that lenovo-wmi-other shows before Linux 7.2. Only the support list of
 # test builds names it (legion_control_core::fake::MAINLINE_TESTED), and only on a fake tree;
-# shipped programs see an untested Lenovo (docs/ARCHITECTURE.md, rule 6).
+# shipped programs see an untested Lenovo.
 # Real:
 # - what 83ky-linux-6.17 says is real
 # - from 6.17 to 7.1 lenovo-wmi-other's device is lenovo-wmi-other-<N> with three settings,

@@ -12,7 +12,8 @@
 //!   window only hides too, and starting the app again shows it. A window that was hidden in the
 //!   tray is shown when the icon goes away. Ctrl+Q (`app.quit`, also the dock's "Quit") always
 //!   quits. What was done for a running game is undone first, with the window hidden: usually in
-//!   a moment, at most [`QUIT_WAIT`]. Starting the app again meanwhile keeps it.
+//!   a moment, at most [`QUIT_WAIT`]. Starting the app again meanwhile keeps it. The other
+//!   keyboard shortcuts' actions are here too (`app.show-page`, `app.shortcuts`; [`shortcuts`]).
 //! * while the window is hidden or not focused, a thermal-mode change raises a desktop
 //!   notification with the mode's name, its coloured icon and what it does: after Fn+Q, the
 //!   firmware reacting to the charger or another tool, and as confirmation of a mode picked in
@@ -22,9 +23,16 @@
 //! * on battery in Hybrid-Auto, a notification names the programs that keep the NVIDIA GPU awake,
 //!   or says that the lock does not work ([`gpu_auto`]). It has its own ID and stays until it no
 //!   longer holds: the GPU sleeps, or the cable is back.
+//! * on battery in plain Hybrid, once the NVIDIA GPU has been awake for 2 minutes, a notification
+//!   names the user's programs that use it ([`gpu_awake`]); a click opens the Graphics page, and
+//!   where Hybrid-Auto can be chosen now, "Use Hybrid-Auto" switches to it there. Once per
+//!   unplugging, withdrawn when it no longer holds; where the GPU's power management is off, one
+//!   explanation instead, once for good. Settings › "Notify when the NVIDIA GPU stays awake on
+//!   battery" turns both off.
 //! * after a start in which the service set the charging mode back (something had changed it while
 //!   the laptop was off), or could not, a notification says so, once ([`charging`]), with an ID of
-//!   its own; it stays in the desktop's list.
+//!   its own; it stays in the desktop's list. Settings › "Notify when the charging mode is set back"
+//!   keeps back the one that it worked, never a failure.
 //!
 //! **Why a notification instead of an on-screen display (OSD):** GNOME on Wayland gives ordinary
 //! clients no way to place an always-on-top, non-focusable overlay at the bottom centre of the
@@ -36,6 +44,7 @@
 
 mod charging;
 mod gpu_auto;
+mod gpu_awake;
 mod icons;
 mod prefs;
 mod sni;
@@ -53,19 +62,20 @@ use std::{
 use adw::prelude::*;
 use futures_util::StreamExt;
 use gtk::{gio, glib};
-use legion_control_core::{BatteryModeRestore, GpuAutoHolder, ThermalMode};
+use legion_control_core::{BatteryModeRestore, GpuAutoHolder, GpuMode, ThermalMode};
 
 use crate::{
     data::{Command, Controller, UiModel},
     games,
     i18n::{self, verbatim},
     macros,
-    pages::{self, Place, graphics},
-    style,
+    pages::{self, PageId, Place, graphics},
+    shortcuts, style,
     window::{self, MainView},
 };
 use charging::RestoreWatch;
 use gpu_auto::{AutoWatch, Notice};
+use gpu_awake::AwakeWatch;
 use prefs::TrayPrefs;
 use sni::{FromTray, LatestSensors, ToTray};
 use view::{ModeDots, TrayView};
@@ -104,6 +114,14 @@ const NOTIFICATION_ID: &str = "thermal-mode";
 const GPU_NOTIFICATION_ID: &str = "gpu-auto";
 /// The charging mode after a start: never withdrawn.
 const CHARGING_NOTIFICATION_ID: &str = "charging-mode";
+/// Plain Hybrid on battery: withdrawn when it no longer holds.
+const AWAKE_NOTIFICATION_ID: &str = "gpu-awake";
+/// The NVIDIA GPU's power management is off: once, never withdrawn.
+const SLEEP_OFF_NOTIFICATION_ID: &str = "gpu-sleep-off";
+/// `app.show-graphics`: the window on the Graphics page.
+const SHOW_GRAPHICS_ACTION: &str = "show-graphics";
+/// `app.use-hybrid-auto`: the same, switching from Hybrid to Hybrid-Auto where that can be done now.
+const USE_AUTO_ACTION: &str = "use-hybrid-auto";
 
 /// Splits `--background` off the command line.
 pub fn take_background_flag(args: impl IntoIterator<Item = String>) -> (bool, Vec<String>) {
@@ -159,6 +177,7 @@ pub struct Background {
     dots: RefCell<ModeDots>,
     watch: RefCell<ModeWatch>,
     auto_watch: RefCell<AutoWatch>,
+    awake_watch: RefCell<AwakeWatch>,
     restore_watch: RefCell<RestoreWatch>,
     prefs: TrayPrefs,
     /// A mode picked in the tray menu, until the daemon has answered.
@@ -196,6 +215,7 @@ impl Background {
             dots: RefCell::new(Arc::new(icons::menu_dots(style::palette()))),
             watch: RefCell::default(),
             auto_watch: RefCell::default(),
+            awake_watch: RefCell::default(),
             restore_watch: RefCell::default(),
             prefs,
             tray_request: Cell::default(),
@@ -214,6 +234,7 @@ impl Background {
         }
         bg.subscribe();
         bg.load_restore_told();
+        bg.load_sleep_off_told();
         let quit = gio::SimpleAction::new("quit", None);
         let weak = bg.me.clone();
         quit.connect_activate(move |_, _| {
@@ -222,7 +243,46 @@ impl Background {
             }
         });
         app.add_action(&quit);
-        app.set_accels_for_action("app.quit", &["<Control>q"]);
+        // Alt+1 … Alt+9 and Ctrl+, (`shortcuts`).
+        let page = gio::SimpleAction::new(shortcuts::PAGE_ACTION, Some(glib::VariantTy::STRING));
+        let weak = bg.me.clone();
+        page.connect_activate(move |_, id| {
+            let page = id.and_then(|id| id.str()).and_then(PageId::from_id);
+            if let (Some(bg), Some(page)) = (weak.upgrade(), page) {
+                bg.show_page(page);
+            }
+        });
+        app.add_action(&page);
+        let list = gio::SimpleAction::new(shortcuts::DIALOG_ACTION, None);
+        let weak = bg.me.clone();
+        list.connect_activate(move |_, _| {
+            if let Some(bg) = weak.upgrade() {
+                bg.show_shortcuts();
+            }
+        });
+        app.add_action(&list);
+        shortcuts::install(app);
+        // The notification that the NVIDIA GPU stays awake: its click and its button.
+        let show = gio::SimpleAction::new(SHOW_GRAPHICS_ACTION, None);
+        let weak = bg.me.clone();
+        show.connect_activate(move |_, _| {
+            if let Some(bg) = weak.upgrade() {
+                bg.show_page(PageId::Graphics);
+            }
+        });
+        app.add_action(&show);
+        let use_auto = gio::SimpleAction::new(USE_AUTO_ACTION, None);
+        let weak = bg.me.clone();
+        use_auto.connect_activate(move |_, _| {
+            if let Some(bg) = weak.upgrade() {
+                bg.show_page(PageId::Graphics);
+                // Asked again: the notification may be older than a change since.
+                if bg.ctrl.with_model(graphics::can_use_auto) {
+                    bg.ctrl.send(Command::SetGpuMode(GpuMode::Auto));
+                }
+            }
+        });
+        app.add_action(&use_auto);
         let language = gio::SimpleAction::new(LANGUAGE_ACTION, Some(glib::VariantTy::STRING));
         let weak = bg.me.clone();
         language.connect_activate(move |_, choice| {
@@ -251,6 +311,8 @@ impl Background {
         bg.prefs.connect_show_tray(move |on| {
             if let Some(bg) = weak.upgrade() {
                 bg.set_tray_wanted(on);
+                // The switches are known now: a restore that waited for them.
+                bg.ctrl.with_model(|m| bg.tell_restore(m));
             }
         });
         bg
@@ -266,6 +328,23 @@ impl Background {
                 window.set_startup_id(token);
             }
             window.present();
+        }
+    }
+
+    /// Shows the window on `page`.
+    fn show_page(&self, page: PageId) {
+        self.present(None);
+        let view = self.view.borrow().clone();
+        if let Some(view) = view {
+            view.show(Place::Page(page));
+        }
+    }
+
+    /// The list of keyboard shortcuts, over the window.
+    fn show_shortcuts(&self) {
+        let view = self.view.borrow().clone();
+        if let Some(view) = view.filter(|_| self.window_visible()) {
+            shortcuts::present(&view.root);
         }
     }
 
@@ -466,6 +545,7 @@ impl Background {
         if let Some(app) = self.app.upgrade() {
             app.withdraw_notification(NOTIFICATION_ID);
             app.withdraw_notification(GPU_NOTIFICATION_ID);
+            app.withdraw_notification(AWAKE_NOTIFICATION_ID);
             app.quit();
         }
     }
@@ -636,7 +716,90 @@ impl Background {
                 }
                 None => {}
             }
+            let notice = self.awake_watch.borrow_mut().observe(
+                graphics::awake_now(m),
+                m.power.ac_online,
+                self.prefs.gpu_awake(),
+            );
+            match notice {
+                Some(gpu_awake::Notice::Awake) => self.announce_awake(),
+                Some(gpu_awake::Notice::SleepOff) => self.explain_sleep_off(),
+                Some(gpu_awake::Notice::Withdraw) => {
+                    if let Some(app) = self.app.upgrade() {
+                        app.withdraw_notification(AWAKE_NOTIFICATION_ID);
+                    }
+                }
+                None => {}
+            }
         }
+    }
+
+    /// Reads whether the GPU's power management was explained before (a worker thread). The demo
+    /// explains nothing.
+    fn load_sleep_off_told(&self) {
+        if self.ctrl.with_model(|m| m.demo) {
+            return;
+        }
+        let weak = self.me.clone();
+        glib::spawn_future_local(async move {
+            let told = gio::spawn_blocking(pages::settings::store::sleep_off_told).await;
+            if let Some(bg) = weak.upgrade() {
+                // Unreadable: as told, rather than at every start. Used with the next model update.
+                bg.awake_watch.borrow_mut().loaded(told.unwrap_or(true));
+            }
+        });
+    }
+
+    /// The NVIDIA GPU stays awake on battery in plain Hybrid: names the user's programs that use it,
+    /// as the Graphics page does. Looking for them reads procfs, so on a worker thread.
+    fn announce_awake(&self) {
+        let weak = self.me.clone();
+        let own_pid = std::process::id();
+        glib::spawn_future_local(async move {
+            let apps = gio::spawn_blocking(move || {
+                let apps = graphics::user_apps(own_pid);
+                let names = graphics::closable(&apps).into_iter().map(str::to_owned);
+                names.collect::<Vec<String>>()
+            })
+            .await;
+            let (Some(bg), Ok(names)) = (weak.upgrade(), apps) else {
+                return;
+            };
+            if !bg.awake_watch.borrow().still_awake() {
+                return;
+            }
+            let Some(app) = bg.app.upgrade() else {
+                return;
+            };
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let body = match names.as_slice() {
+                [] => graphics::APPS_NONE_ACTIVE().to_owned(),
+                names => graphics::programs_using_it(names),
+            };
+            let n = gio::Notification::new(strings::GPU_AWAKE_TITLE());
+            n.set_body(Some(&body));
+            n.set_default_action(&format!("app.{SHOW_GRAPHICS_ACTION}"));
+            if bg.ctrl.with_model(graphics::can_use_auto) {
+                n.add_button(graphics::USE_AUTO(), &format!("app.{USE_AUTO_ACTION}"));
+            }
+            app.send_notification(Some(AWAKE_NOTIFICATION_ID), &n);
+        });
+    }
+
+    /// The NVIDIA GPU's power management is off, so it never sleeps: said once, and remembered on
+    /// disk so that it is not said again.
+    fn explain_sleep_off(&self) {
+        if let Some(app) = self.app.upgrade() {
+            let n = gio::Notification::new(strings::GPU_SLEEP_OFF_TITLE());
+            n.set_body(Some(strings::GPU_SLEEP_OFF_BODY()));
+            n.set_default_action(&format!("app.{SHOW_GRAPHICS_ACTION}"));
+            app.send_notification(Some(SLEEP_OFF_NOTIFICATION_ID), &n);
+        }
+        gio::spawn_blocking(|| {
+            if let Err(e) = pages::settings::store::set_sleep_off_told() {
+                tracing::warn!("cannot remember the GPU power-management notification: {e}");
+            }
+        });
     }
 
     /// Reads which charging-mode restore was told before (a worker thread), then tells one that
@@ -657,13 +820,19 @@ impl Background {
     }
 
     /// The service set the charging mode back after this boot's start, or could not: told once,
-    /// and remembered on disk so that the next start of the app does not tell it again.
+    /// and remembered on disk so that the next start of the app does not tell it again. Not before
+    /// the Settings switch that may keep it back is known; a failure is always told.
     fn tell_restore(&self, m: &UiModel) {
+        if !self.prefs.loaded() {
+            return;
+        }
         let restore = m.settings.battery_mode_restore.as_ref();
         let Some(restore) = self.restore_watch.borrow_mut().observe(restore) else {
             return;
         };
-        self.announce_restore(&restore);
+        if charging::told_now(&restore, self.prefs.charging()) {
+            self.announce_restore(&restore);
+        }
         gio::spawn_blocking(move || {
             if let Err(e) = pages::settings::store::set_restore_told(restore.at_unix_s) {
                 tracing::warn!("cannot remember the charging-mode notification: {e}");

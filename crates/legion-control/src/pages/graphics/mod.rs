@@ -16,6 +16,11 @@
 //!   picked again, also the running one.
 //! * Hybrid-Auto, while it runs: a status line under the cards says what its lock service reports
 //!   ([`state::auto_now`]), or that nothing is locked.
+//! * Plain Hybrid on battery: once the NVIDIA GPU has been awake for 2 minutes without a break
+//!   ([`state::awake_now`], from its runtime PM files only), a line under the cards says so, with
+//!   the user's programs that use it (the apps of the probe, without the parts of the desktop) and,
+//!   where Hybrid-Auto can be chosen now, "Use Hybrid-Auto" (the same as a click on its card). Not
+//!   while a screen is on the GPU; where its power management is off, that is what it says.
 //! * Overdrive: a real switch on the firmware's value (`GZ 50`), written only when the user
 //!   flips it (`Command::SetPanelOverdrive`).
 //! * Apps holding the dGPU, from `/proc/*/fd` (own processes only, never waking the GPU); while
@@ -72,11 +77,12 @@ use crate::{
 
 /// For the Dashboard's GPU mode row, the tray menu and the notifications.
 pub use self::{
-    probe::program_names,
+    probe::{program_names, user_apps},
     state::{
-        AutoLine, AutoNow, auto_now, program_apps, restart_pending, running_mode, unconfirmed,
+        AutoLine, AutoNow, AwakeNow, auto_now, awake_now, can_use_auto, closable, program_apps,
+        restart_pending, running_mode, unconfirmed,
     },
-    strings::{auto_short, mode_name},
+    strings::{APPS_NONE_ACTIVE, USE_AUTO, auto_short, mode_name, programs_using_it},
 };
 
 /// How often the app list is refreshed while the page is visible.
@@ -196,6 +202,13 @@ impl GraphicsPage {
         page.modes.auto.retry.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
                 p.ctrl.send(Command::SetGpuMode(GpuMode::Auto));
+            }
+        });
+        // From plain Hybrid while the GPU stays awake: as a click on Hybrid-Auto's card.
+        let weak = Rc::downgrade(&page);
+        page.modes.awake.use_auto.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.pick(GpuMode::Auto);
             }
         });
         for card in &page.modes.cards {
@@ -328,6 +341,7 @@ impl GraphicsPage {
         self.modes.root.set_visible(!view.no_dgpu);
         self.banner.update(&view);
         self.modes.update(&view, data.profile, &programs);
+        self.modes.awake.update(&view, data.apps.as_deref());
         self.apps.update(&view, &data, programs);
         self.display.update(&view, &data);
     }
@@ -753,6 +767,54 @@ impl AutoStatus {
     }
 }
 
+/// The line under the cards while plain Hybrid runs on battery and the NVIDIA GPU stays awake.
+struct AwakeStatus {
+    root: FlexWrap,
+    text: gtk::Label,
+    use_auto: gtk::Button,
+}
+
+impl AwakeStatus {
+    fn new() -> Self {
+        let root = FlexWrap::new(tokens::SPACE_3).align(CrossAlign::Center);
+        root.add_css_class("banner");
+        root.add_css_class("gfx-auto");
+        root.set_accessible_role(gtk::AccessibleRole::Status);
+        let line = hbox(tokens::SPACE_3);
+        let info = path_icon(ICON_INFO, 20);
+        info.set_valign(gtk::Align::Start);
+        line.append(&info);
+        let text = wrapping("", Type::Label);
+        text.set_hexpand(true);
+        text.set_valign(gtk::Align::Center);
+        line.append(&text);
+        root.push_flex(&line, Some(280), 1.0);
+        let use_auto = button(strings::USE_AUTO(), &["gfx-inherit", "gfx-outline"]);
+        use_auto.set_tooltip_text(Some(strings::mode_description(GpuMode::Auto)));
+        root.push(&use_auto);
+        root.set_visible(false);
+        Self {
+            root,
+            text,
+            use_auto,
+        }
+    }
+
+    /// `apps`: what the probe found, `None` before its first round.
+    fn update(&self, view: &ModelView, apps: Option<&[DgpuApp]>) {
+        self.root.set_visible(view.awake.is_some());
+        let Some(awake) = view.awake else {
+            return;
+        };
+        let programs = apps.map(state::closable);
+        self.text
+            .set_text(&strings::awake_status(awake, programs.as_deref()));
+        // Where its power management is off, Hybrid-Auto can't let it sleep either.
+        self.use_auto
+            .set_visible(matches!(awake, AwakeNow::Awake { .. }) && state::can_use_auto_view(view));
+    }
+}
+
 struct ModesPanel {
     root: gtk::Box,
     running: gtk::Label,
@@ -763,6 +825,7 @@ struct ModesPanel {
     off: gtk::Box,
     off_text: gtk::Label,
     auto: AutoStatus,
+    awake: AwakeStatus,
 }
 
 impl ModesPanel {
@@ -798,6 +861,8 @@ impl ModesPanel {
         root.append(&off);
         let auto = AutoStatus::new();
         root.append(&auto.root);
+        let awake = AwakeStatus::new();
+        root.append(&awake.root);
 
         Self {
             root,
@@ -808,6 +873,7 @@ impl ModesPanel {
             off,
             off_text,
             auto,
+            awake,
         }
     }
 

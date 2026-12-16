@@ -11,7 +11,7 @@ use crate::{
             AppCpu, Core, CpuDetail, Detail, Dgpu, DgpuReading, Drive, FansDetail, GpuDetail, Igpu,
             MemoryDetail, PowerDetail, StorageDetail, TOP_APPS, Usage,
         },
-        firmware_fans::{self, FirmwareFan},
+        firmware_fans::FirmwareFan,
     },
     i18n::verbatim,
     pages::dashboard::{DISK_FULL, GB, GIB},
@@ -225,8 +225,7 @@ fn cpu(m: &UiModel, d: &CpuDetail) -> Vec<Section> {
             line(s::TEMPERATURE(), m.cpu.temp_c.map(app::celsius)),
             line(s::PEAK(), m.cpu_peak_c().map(app::celsius)),
             line(s::TOP_CLOCK(), d.top_ghz().map(app::ghz)),
-            line(s::PACKAGE_POWER(), d.package_w.map(|w| app::watts(w, 1)))
-                .map(|l| l.tip(s::PACKAGE_POWER_TIP())),
+            package_power(m, d),
             line(s::CORES_AND_THREADS(), counts),
         ]),
         Section::new(CORES, s::CORES())
@@ -234,6 +233,18 @@ fn cpu(m: &UiModel, d: &CpuDetail) -> Vec<Section> {
             .lines(d.cores.iter().enumerate().map(core)),
         apps,
     ]
+}
+
+/// What the processor package draws: the service's mean in whole watts, as on the tile, where it
+/// reports one (none in its first 2 s); else what the integrated GPU of an AMD processor tells.
+fn package_power(m: &UiModel, d: &CpuDetail) -> Option<Line> {
+    if m.caps.cpu_power {
+        let watts = m.cpu_power_watts().map(|w| app::watts(w.into(), 0));
+        line(s::PACKAGE_POWER(), watts).map(|l| l.tip(s::PACKAGE_POWER_MEAN_TIP()))
+    } else {
+        line(s::PACKAGE_POWER(), d.package_w.map(|w| app::watts(w, 1)))
+            .map(|l| l.tip(s::PACKAGE_POWER_TIP()))
+    }
 }
 
 fn gpu(m: &UiModel, d: &GpuDetail) -> Vec<Section> {
@@ -406,15 +417,16 @@ fn fans(m: &UiModel, d: &FansDetail) -> Vec<Section> {
     ]
 }
 
-/// The fans of `lenovo-wmi-other`: their speeds as the kernel numbers them. Neither a top speed of
-/// both nor what controls them, nor the EC's temperatures: those are our kernel module's.
+/// The fans of `lenovo-wmi-other` or of the LenovoLegionLinux module: their speeds as the kernel
+/// numbers them. Neither a top speed of both nor what controls them, nor the EC's temperatures:
+/// those are our kernel module's.
 fn firmware_fans(m: &UiModel) -> Vec<Section> {
     let Some(fans) = m.firmware_fans.as_deref() else {
         // Before the first reading.
         return vec![Section::new(STACK, s::SPEED())];
     };
     if fans.is_empty() {
-        return vec![Section::new(WIDE, "").note(app::FIRMWARE_FANS_MISSING_TIP())];
+        return vec![Section::new(WIDE, "").note(m.other_fans_missing_tip())];
     }
     let fan = |fan: &FirmwareFan| {
         let label = app::fan(fan.number);
@@ -431,7 +443,7 @@ fn firmware_fans(m: &UiModel) -> Vec<Section> {
     vec![
         Section::new(STACK, s::SPEED())
             .lines(fans.iter().map(fan))
-            .note(app::firmware_read_every(firmware_fans::EVERY)),
+            .note(m.other_fans_note()),
     ]
 }
 
@@ -523,7 +535,9 @@ mod tests {
 
     #[test]
     fn values_the_machine_lacks_leave_no_line() {
-        let m = demo::model(false);
+        let mut m = demo::model(false);
+        // No mean of the service yet (its first 2 s).
+        m.settings.cpu_power_watts = None;
         let cpu = cpu(&m, &CpuDetail::default());
         let labels: Vec<_> = cpu[0].lines.iter().map(|l| l.label.as_str()).collect();
         assert_eq!(labels, [s::TEMPERATURE(), s::PEAK()]);
@@ -531,6 +545,39 @@ mod tests {
         let fans = fans(&m, &FansDetail::default());
         assert_eq!(value(&fans[0], s::CPU_FAN()), Some("2 900 RPM"));
         assert_eq!(fans[0].lines.len(), 2);
+    }
+
+    /// What the processor package draws: the service's mean where it reports one (whole watts, as
+    /// on the tile), else what the AMD processor's integrated GPU tells (tenths), as before.
+    #[test]
+    fn the_package_power_of_the_service_or_of_the_integrated_gpu() {
+        let mut m = demo::model(false);
+        let d = CpuDetail {
+            package_w: Some(41.26),
+            ..CpuDetail::default()
+        };
+        let power = |m: &UiModel| {
+            let section = &cpu(m, &d)[0];
+            let line = section
+                .lines
+                .iter()
+                .find(|l| l.label == s::PACKAGE_POWER())?;
+            Some((line.value.clone(), line.tip))
+        };
+        assert_eq!(
+            power(&m),
+            Some(("38 W".to_owned(), s::PACKAGE_POWER_MEAN_TIP()))
+        );
+        // Not yet one: no line, rather than the other source for 2 s.
+        m.settings.cpu_power_watts = None;
+        assert_eq!(power(&m), None);
+        // A service without it (an older one, no zone, not root): the integrated GPU's.
+        m.caps.cpu_power = false;
+        m.settings.cpu_power_watts = Some(38);
+        assert_eq!(
+            power(&m),
+            Some(("41.3 W".to_owned(), s::PACKAGE_POWER_TIP()))
+        );
     }
 
     /// Where the owner of the machine type tested the fans of the firmware: their speeds alone.

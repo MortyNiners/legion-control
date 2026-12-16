@@ -12,7 +12,7 @@
 # user runs, which can then read what is typed. So the package ships the rule inactive, in
 # /usr/share/legion-control, and this command links it into /etc/udev/rules.d and removes the
 # link again: what ./scripts/install.sh --macros and --no-macros do for an installation from the
-# source code, with the same helper (scripts/keyboard-access.sh). docs/ARCHITECTURE.md, rule 14.
+# source code, with the same helper (scripts/keyboard-access.sh).
 set -euo pipefail
 
 RULE_SOURCE=/usr/share/legion-control/70-legion-control.rules

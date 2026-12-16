@@ -1,8 +1,18 @@
 //! Notices that float above the bottom of the page instead of pushing it around: the
 //! "Waiting for authorization…" card while a setter waits for polkit, and toasts about the
-//! outcome of an action, with the error behind "Details".
+//! outcome of an action, with the error behind "Details". After a risky change a toast offers
+//! "Undo" for 10 seconds (`data::undo`); a later change of the same kind updates that toast, which
+//! a screen reader announces again, and starts its time again instead of adding another; one left
+//! with nothing to set back goes. As libadwaita's toasts do, a toast stays while it has the pointer
+//! or the keyboard focus, and its time starts again when they leave (the offer to undo with it).
+//! Ctrl+Z is "Undo" of the newest one (`window`).
 
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -13,7 +23,7 @@ use super::{
     spinner::Spinner,
 };
 use crate::{
-    data::{AuthNotice, Controller, Toast, ToastTone, UiModel},
+    data::{AuthNotice, Controller, Toast, ToastTone, UiModel, undo::UNDO_TIME},
     strings,
     style::tokens,
 };
@@ -45,12 +55,47 @@ impl Notices {
 
         ctrl.subscribe(move |m| auth.update(m));
         let weak = toasts.downgrade();
+        let (c, offers) = (ctrl.clone(), Offers::default());
+        let shown = offers.clone();
         ctrl.set_toast_sink(move |toast| {
             if let Some(toasts) = weak.upgrade() {
-                show_toast(&toasts, &toast);
+                show_toast(&toasts, &toast, &c, &shown);
+            }
+        });
+        // An offer with nothing left to set back: its toast goes.
+        ctrl.set_withdraw_sink(move |id| {
+            let revealer = offers.borrow_mut().remove(&id);
+            if let Some(revealer) = revealer.and_then(|o| o.revealer.upgrade()) {
+                revealer.set_reveal_child(false);
             }
         });
         Self { root }
+    }
+}
+
+/// The toasts that offer "Undo", by the offer's ID.
+type Offers = Rc<RefCell<HashMap<u64, UndoToast>>>;
+
+/// What updates a toast with "Undo" in place.
+struct UndoToast {
+    revealer: glib::WeakRef<gtk::Revealer>,
+    row: glib::WeakRef<gtk::Box>,
+    title: glib::WeakRef<gtk::Label>,
+    life: Rc<Life>,
+}
+
+/// When a toast goes: after its time, but not while it has the pointer or the keyboard focus.
+#[derive(Default)]
+struct Life {
+    /// Counts its timers: only the newest one dismisses it.
+    generation: Cell<u32>,
+    pointer: Cell<bool>,
+    focus: Cell<bool>,
+}
+
+impl Life {
+    fn held(&self) -> bool {
+        self.pointer.get() || self.focus.get()
     }
 }
 
@@ -112,7 +157,28 @@ impl AuthCard {
     }
 }
 
-fn show_toast(toasts: &gtk::Box, toast: &Toast) {
+fn show_toast(toasts: &gtk::Box, toast: &Toast, ctrl: &Controller, offers: &Offers) {
+    offers
+        .borrow_mut()
+        .retain(|_, o| o.revealer.upgrade().is_some());
+    if let Some(id) = toast.undo {
+        let shown = offers.borrow().get(&id).and_then(|o| {
+            let (revealer, row) = (o.revealer.upgrade()?, o.row.upgrade()?);
+            Some((revealer, row, o.title.upgrade()?, o.life.clone()))
+        });
+        // The same offer changed: the same toast, with the new title (announced, since it is not a
+        // new one) and its time from now.
+        if let Some((revealer, row, title, life)) = shown
+            && revealer.reveals_child()
+        {
+            title.set_text(&toast.title);
+            title.set_tooltip_text(Some(&toast.title));
+            row.announce(&toast.title, gtk::AccessibleAnnouncementPriority::Medium);
+            dismiss_after(&revealer, &life, UNDO_TIME);
+            return;
+        }
+    }
+
     // Oldest first; keep the column short.
     let mut count = 0;
     let mut child = toasts.first_child();
@@ -169,6 +235,26 @@ fn show_toast(toasts: &gtk::Box, toast: &Toast) {
         }
     });
 
+    let life = Rc::new(Life::default());
+    if let Some(id) = toast.undo {
+        let undo = button(strings::UNDO(), &["btn-q", "btn-s"]);
+        let (c, dismiss) = (ctrl.clone(), dismiss.clone());
+        undo.connect_clicked(move |_| {
+            c.undo(id);
+            dismiss();
+        });
+        row.append(&undo);
+        offers.borrow_mut().insert(
+            id,
+            UndoToast {
+                revealer: revealer.downgrade(),
+                row: row.downgrade(),
+                title: title.downgrade(),
+                life: life.clone(),
+            },
+        );
+    }
+
     if let Some(detail) = toast.detail.clone() {
         let details = button(strings::TOAST_DETAILS(), &["btn-q", "btn-s"]);
         let heading = toast.title.clone();
@@ -184,5 +270,71 @@ fn show_toast(toasts: &gtk::Box, toast: &Toast) {
 
     toasts.append(&revealer);
     revealer.set_reveal_child(true);
-    glib::timeout_add_local_once(TOAST_TIMEOUT, dismiss);
+    let lifetime = match toast.undo {
+        Some(_) => UNDO_TIME,
+        None => TOAST_TIMEOUT,
+    };
+    hold_while_used(&row, &revealer, &life, lifetime, ctrl, toast.undo);
+    dismiss_after(&revealer, &life, lifetime);
+}
+
+/// The toast stays while the pointer is on it or the keyboard focus in it, so that its buttons can
+/// be reached; when both left, or it is no longer shown, its time starts again. An offer to undo
+/// lasts as long ([`Controller::hold_undo`]).
+fn hold_while_used(
+    row: &gtk::Box,
+    revealer: &gtk::Revealer,
+    life: &Rc<Life>,
+    lifetime: Duration,
+    ctrl: &Controller,
+    undo: Option<u64>,
+) {
+    // `pointer` or `focus` changed to `inside`.
+    let changed = {
+        let (life, weak, ctrl) = (life.clone(), revealer.downgrade(), ctrl.clone());
+        move |cell: fn(&Life) -> &Cell<bool>, inside: bool| {
+            let was = life.held();
+            cell(&life).set(inside);
+            if was == life.held() {
+                return;
+            }
+            if let Some(id) = undo {
+                ctrl.hold_undo(id, life.held());
+            }
+            if let Some(revealer) = weak.upgrade().filter(|_| !life.held()) {
+                dismiss_after(&revealer, &life, lifetime);
+            }
+        }
+    };
+    let motion = gtk::EventControllerMotion::new();
+    let enter = changed.clone();
+    motion.connect_enter(move |_, _, _| enter(|l| &l.pointer, true));
+    let leave = changed.clone();
+    motion.connect_leave(move |_| leave(|l| &l.pointer, false));
+    row.add_controller(motion);
+    let focus = gtk::EventControllerFocus::new();
+    let enter = changed.clone();
+    focus.connect_enter(move |_| enter(|l| &l.focus, true));
+    let leave = changed.clone();
+    focus.connect_leave(move |_| leave(|l| &l.focus, false));
+    row.add_controller(focus);
+    // Taken off the screen (the window hidden, a fourth toast) without a leave: let go.
+    revealer.connect_unmap(move |_| {
+        changed(|l| &l.pointer, false);
+        changed(|l| &l.focus, false);
+    });
+}
+
+/// Slides the toast out after `lifetime`, unless a later call started its time again or it is held
+/// (then letting go starts it again).
+fn dismiss_after(revealer: &gtk::Revealer, life: &Rc<Life>, lifetime: Duration) {
+    let generation = life.generation.get().wrapping_add(1);
+    life.generation.set(generation);
+    let (weak, life) = (revealer.downgrade(), life.clone());
+    glib::timeout_add_local_once(lifetime, move || {
+        let current = life.generation.get() == generation && !life.held();
+        if let Some(r) = weak.upgrade().filter(|_| current) {
+            r.set_reveal_child(false);
+        }
+    });
 }

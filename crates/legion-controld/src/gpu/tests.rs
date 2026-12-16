@@ -450,6 +450,37 @@ fn hybrid_from_a_dgpu_only_boot() {
     f.untouched();
 }
 
+/// The LenovoLegionLinux module bound after the start, which can move the MUX too: no mode is set
+/// any more, also where the start-up capabilities offer it; Hybrid-Auto can still be left, which
+/// writes no firmware setting. Bound at the start: no mode is offered.
+#[test]
+fn no_gpu_mode_while_the_lenovo_legion_linux_module_is_bound() {
+    let mut f = Fixture::new();
+    assert_eq!(f.mode("auto"), Ok(Outcome::Written));
+    assert!(f.auto());
+    legion_control_core::fake::bind_lll(&f.hw.sysfs);
+    assert!(f.hw.caps.gpu_modes.contains(&GpuMode::Dgpu));
+    for mode in ["dgpu", "igpu-only"] {
+        match f.mode(mode) {
+            Err(ControlError::NotSupported(reason)) => {
+                assert!(reason.contains("LenovoLegionLinux"), "{reason}")
+            }
+            other => panic!("{mode}: {other:?}"),
+        }
+    }
+    assert_eq!(f.lcw(paths::GPU_MUX).trim(), "0");
+    // Leaving Hybrid-Auto for Hybrid writes no firmware setting.
+    assert_eq!(f.mode("hybrid"), Ok(Outcome::Written));
+    assert!(!f.auto());
+    assert_eq!(f.lcw(paths::GPU_MUX).trim(), "0");
+    not_supported(f.mode("hybrid"));
+    // At the next start no mode is offered.
+    f.restart();
+    assert!(f.hw.caps.gpu_modes.is_empty());
+    not_supported(f.mode("auto"));
+    assert_eq!(f.lcw(paths::GPU_MUX).trim(), "0");
+}
+
 #[test]
 fn unknown_and_unoffered_modes_are_refused() {
     let f = Fixture::new();
@@ -1437,6 +1468,50 @@ fn without_the_mux_interface_the_start_hook_clears_igpu_only() {
     assert!(!f.refresh(Cause::Start, &f.state()), "only once");
 }
 
+/// The LenovoLegionLinux module bound at the start: udev loaded it after the start-up helper,
+/// which runs before udev and so applied iGPU only. No mode can be chosen then, also not Hybrid,
+/// so the start clears the request, and the log says why: that module, not a missing MUX. The
+/// same without the MUX.
+#[test]
+fn the_start_clears_igpu_only_while_the_lenovo_legion_linux_module_is_bound() {
+    for listed in [false, true] {
+        let mut f = if listed {
+            Fixture::of(LISTED)
+        } else {
+            Fixture::new()
+        };
+        assert_eq!(f.mode("igpu-only"), Ok(Outcome::Written), "{listed}");
+        legion_control_core::fake::bind_lll(&f.hw.sysfs);
+        f.start_up(Some(APPLIED));
+        assert!(f.hw.caps.gpu_modes.is_empty(), "{listed}");
+        assert_eq!(f.request(), Some(GpuBootMode::IgpuOnly), "{listed}");
+        let before = f.state();
+        let why = {
+            let change = Change {
+                cause: Cause::Start,
+                before: &before,
+                after: &before,
+            };
+            let inner = f.hw.gpu.lock();
+            f.hw.gpu.stale_reason(&inner, &f.hw, &change)
+        };
+        let why = why.unwrap();
+        assert!(
+            why.contains("LenovoLegionLinux") && !why.contains("MUX"),
+            "{listed}: {why}"
+        );
+        assert!(f.refresh(Cause::Start, &before), "{listed}");
+        assert_eq!(f.request(), Some(GpuBootMode::Hybrid), "{listed}");
+        assert!(!f.refresh(Cause::Start, &f.state()), "{listed}: only once");
+    }
+    // Hybrid stored: nothing to clear, with that module bound or not.
+    let mut f = Fixture::new();
+    legion_control_core::fake::bind_lll(&f.hw.sysfs);
+    f.start_up(Some(NOT_REQUESTED));
+    assert!(!f.refresh(Cause::Start, &f.state()));
+    assert_eq!(f.request(), None);
+}
+
 #[test]
 fn the_start_resets_a_firmware_igpu_mode_an_earlier_version_left() {
     for left in ["1", "2"] {
@@ -1852,8 +1927,12 @@ fn without_the_mux_hybrid_auto_and_igpu_only_are_offered() {
     assert_eq!(unavailable(&f.hw.caps, AUTO), None);
     assert_eq!(igpu_unavailable(&f.hw.caps), None);
     fs::rename(&away, f.hw.sysfs.path(LISTED_DGPU)).unwrap();
-    // With the LenovoLegionLinux module loaded, which can move the MUX: none either.
+    // With the LenovoLegionLinux module loaded alone, all of them; bound, which can move the MUX,
+    // none either.
     put(&f.hw.sysfs, "/sys/module/legion_laptop/refcnt", "0\n");
+    f.start_up(Some(NOT_REQUESTED));
+    assert_eq!(f.hw.caps.gpu_modes, [Hybrid, Auto, IgpuOnly]);
+    legion_control_core::fake::bind_lll(&f.hw.sysfs);
     f.start_up(Some(NOT_REQUESTED));
     assert!(f.hw.caps.gpu_modes.is_empty());
 }

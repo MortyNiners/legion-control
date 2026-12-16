@@ -8,6 +8,7 @@ use legion_control_core::{PowerSource, ThermalMode};
 use super::view::HoldCause;
 pub use crate::strings::{EC_TIP, MODE_UNKNOWN, NEEDS_FULL_ADAPTER, PREPARING_CUSTOM};
 use crate::{
+    data::details::FanControl,
     i18n::{self, texts, tr},
     strings::{self as app, mode_name, thousands},
 };
@@ -225,8 +226,8 @@ texts! {
     /// Under “Custom mode stays off”. LenovoLegionLinux is the name of another program and legion_laptop the
     /// name of its kernel module: both stay. “Custom” is a thermal mode.
     pub const CUSTOM_OFF_CONFLICT: &str = "The LenovoLegionLinux kernel module (legion_laptop) is \
-         loaded and changes the same settings. Custom mode, power limits and the fan curve stay off \
-         while it is loaded.";
+         in use on this laptop and changes the same settings. Custom mode, power limits and the fan \
+         curve stay off while it is.";
 }
 
 // The temperature watchdog left Custom mode (Custom through the standard drivers).
@@ -273,6 +274,50 @@ pub fn reset_tip(differing: &[&str]) -> String {
         limits = app::commas(differing)
     );
     app::sentences(RESET_TIP(), &differ)
+}
+
+texts! {
+    /// Before three buttons named after the thermal modes Quiet, Balanced and Performance; each sets the
+    /// limits below to that mode's values. At most about 20 letters.
+    pub const START_FROM: &str = "Start from";
+}
+
+/// Tooltip of such a button. {mode} is “Quiet”, “Balanced” or “Performance”, a thermal mode as the laptop
+/// came with it; “Custom” is a thermal mode too. {limits} are names of sliders, such as “GPU temperature
+/// limit”.
+// `nothing`: every limit has that value already.
+pub fn start_from_tip(mode: ThermalMode, outside: &[&str], nothing: bool) -> String {
+    let mut tip = tr!(
+        "Sets the limits to the values of {mode} mode, which the ticks under the sliders show.",
+        mode = mode_name(mode)
+    );
+    if !outside.is_empty() {
+        let left = tr!(
+            "Outside the Custom range, so left as they are: {limits}.",
+            limits = app::commas(outside)
+        );
+        tip = app::sentences(&tip, &left);
+    }
+    if nothing {
+        // Translators: After the first sentence, when the button has nothing left to change.
+        tip = app::sentences(&tip, tr!("Every limit has this value already."));
+    }
+    tip
+}
+
+/// Tooltip and name of the small button beside a slider's number, while the slider is not at its
+/// default: it sets the default again. {value} is “85 W” or “87 °C”.
+pub fn reset_limit(value: &str) -> String {
+    tr!("Back to the default, {value}", value)
+}
+
+/// Under the slider “CPU short-term power limit” while it is lower than the CPU long-term power limit.
+/// {value} is the long-term limit, such as “85 W”.
+pub fn below_long_term(value: &str) -> String {
+    tr!(
+        "Below the long-term limit of {value}: under long loads the CPU stays at this lower limit.",
+        value
+    )
 }
 
 /// Name of a slider.
@@ -455,6 +500,24 @@ texts! {
     pub const NO_DRIVER: &str = "driver not loaded";
     /// Tooltip of a temperature.
     pub const CPU_TEMP_SOC_TIP: &str = "From the processor’s own sensor";
+}
+
+/// Under the heading “Fans”: what decides how fast they turn right now, so that loud fans have a
+/// reason. Short; more than about 45 letters take two lines.
+// `UiModel::fan_control`, as the Dashboard's “Controlled by”.
+pub fn fan_control(control: FanControl) -> &'static str {
+    match control {
+        // Translators: The fans follow the firmware's own curve for the thermal mode.
+        FanControl::Automatic => tr!("Firmware curve in control"),
+        // Translators: The fan curve below, which the user drew. “Custom” is a thermal mode.
+        FanControl::Curve => tr!("Your fan curve in control (Custom mode)"),
+        // Translators: The fans run at full speed because the switch “Fans at full speed”, below this
+        // line, is on.
+        FanControl::FullSpeed => tr!("Full speed · the switch below is on"),
+        // Translators: The watchdog is the part of the app that turns the fans up when the laptop is
+        // too hot.
+        FanControl::Watchdog => tr!("Full speed · temperature watchdog"),
+    }
 }
 
 // ---- fan curve ----

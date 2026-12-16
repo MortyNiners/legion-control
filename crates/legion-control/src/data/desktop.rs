@@ -1,6 +1,7 @@
-//! What the desktop does about the charger and the power mode: the switch of the adaptive refresh
-//! rate ([`crate::refresh`]), and whether GNOME's power mode and the thermal mode are in sync. Needs
-//! neither legion-controld nor a password.
+//! What the desktop does about the charger, the power mode and the battery: the switch of the
+//! adaptive refresh rate ([`crate::refresh`]), whether GNOME's power mode and the thermal mode are in
+//! sync, and GNOME's “Preserve Battery Health” ([`ChargeLimit`], UPower's). Needs neither
+//! legion-controld nor a password.
 //!
 //! The switch is a systemd user unit: on = enabled. Everything runs on one worker thread, which asks
 //! the desktop only when told to ([`Request::Look`]: start-up, a page that shows it) and otherwise
@@ -14,8 +15,8 @@ use std::{
 };
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use legion_control_core::PowerSource;
-use zbus::{Connection, OwnedObjectPath, OwnedVariant, fdo::DBusProxy};
+use legion_control_core::{BatteryMode, PowerSource, read::Sysfs};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, fdo::DBusProxy, proxy::CacheProperties};
 
 use super::Failure;
 use crate::refresh::{
@@ -57,17 +58,57 @@ pub enum ProfileSync {
     Other,
 }
 
+/// UPower's charge limit of the laptop's battery, which GNOME Settings shows as “Preserve battery
+/// health” (Power › Battery Charging). From UPower's properties, which anybody may read; its own
+/// file is root's (the service reads that one).
+///
+/// While it is on, UPower sets the limit again at each of its starts. On a battery whose only limit
+/// is `charge_types` (UPower 1.90.10 and newer) that is `Long_Life`, Conservation: a Normal or Rapid
+/// charge chosen in the app lasts until the next start ([`super::UiModel::charge_limit_takes_back`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChargeLimit {
+    /// `ChargeThresholdSupported`: UPower can limit this battery.
+    pub supported: bool,
+    /// `ChargeThresholdEnabled`: the switch is on.
+    pub enabled: bool,
+    /// `ChargeStrategy` where UPower has it (1.91.6 and newer): the active `charge_types` as its
+    /// flag ([`ChargeLimit::strategy_mode`]). UPower reads it from the battery and does not store
+    /// it, so a strategy set through UPower (`SetChargeStrategy`) is a change while the system runs,
+    /// which the service takes as the choice, and is not set again at UPower's start: only the
+    /// switch is. For the log.
+    pub strategy: Option<u32>,
+}
+
+impl ChargeLimit {
+    /// The charging mode that [`Self::strategy`] names: 8 Fast, 16 Standard, 128 Long-life (UPower's
+    /// `UpDeviceChargeStrategies`); `None` for its other values.
+    pub fn strategy_mode(&self) -> Option<BatteryMode> {
+        match self.strategy? {
+            8 => Some(BatteryMode::Rapid),
+            16 => Some(BatteryMode::Normal),
+            128 => Some(BatteryMode::Conservation),
+            _ => None,
+        }
+    }
+}
+
 /// What a look found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
     pub refresh: AdaptiveRefresh,
     pub sync: ProfileSync,
+    /// `None` without UPower, or where it does not know the battery whose charging modes the app
+    /// shows (BAT0 or BAT1), or does not have these properties.
+    pub charge_limit: Option<ChargeLimit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Look,
     AdaptiveRefresh(bool),
+    /// Turns GNOME's “Preserve Battery Health” off, through UPower's own method (and its polkit
+    /// action, `org.freedesktop.UPower.enable-charging-limit`). Only when the user asked for it.
+    ChargeLimitOff,
 }
 
 #[derive(Debug)]
@@ -76,6 +117,8 @@ pub enum DesktopEvent {
     Status(Option<Status>),
     /// The answer to [`Request::AdaptiveRefresh`], after a [`DesktopEvent::Seen`].
     Switched(Result<(), Failure>),
+    /// The answer to [`Request::ChargeLimitOff`], after a [`DesktopEvent::Seen`].
+    ChargeLimitOff(Result<(), Failure>),
 }
 
 pub type Handle = mpsc::Sender<Request>;
@@ -92,13 +135,20 @@ pub fn spawn() -> (Handle, UnboundedReceiver<DesktopEvent>) {
 
 /// Until the app drops one of the channels.
 fn work(requests: &Receiver<Request>, events: &UnboundedSender<DesktopEvent>) {
-    let mut client = Client::default();
+    let mut client = Client {
+        battery: battery_name(&Sysfs::from_env()),
+        ..Client::default()
+    };
     let path = refresh::status_path();
     let mut status = None;
     let mut request = Some(Request::Look);
     loop {
         let switched = match request {
             Some(Request::AdaptiveRefresh(on)) => Some(client.switch(on)),
+            _ => None,
+        };
+        let limit_off = match request {
+            Some(Request::ChargeLimitOff) => Some(client.charge_limit_off()),
             _ => None,
         };
         let now = Status::load(&path);
@@ -108,7 +158,11 @@ fn work(requests: &Receiver<Request>, events: &UnboundedSender<DesktopEvent>) {
         let status_event = (!look && now != status).then(|| DesktopEvent::Status(now.clone()));
         status = now;
         let switched = switched.map(DesktopEvent::Switched);
-        for event in [seen, status_event, switched].into_iter().flatten() {
+        let limit_off = limit_off.map(DesktopEvent::ChargeLimitOff);
+        for event in [seen, status_event, switched, limit_off]
+            .into_iter()
+            .flatten()
+        {
             if events.unbounded_send(event).is_err() {
                 return;
             }
@@ -146,10 +200,53 @@ trait Manager {
     fn stop_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
 }
 
+/// The name of the battery whose charging modes the app shows (BAT0 or BAT1), which is UPower's
+/// `NativePath` of it. None on a fake tree: UPower's battery is the real one.
+fn battery_name(sysfs: &Sysfs) -> Option<String> {
+    if !sysfs.is_live() {
+        return None;
+    }
+    let file = sysfs.charge_types_path()?;
+    Some(file.parent()?.file_name()?.to_str()?.to_owned())
+}
+
+/// UPower's daemon, on the system bus.
+#[zbus::proxy(
+    interface = "org.freedesktop.UPower",
+    default_service = "org.freedesktop.UPower",
+    default_path = "/org/freedesktop/UPower"
+)]
+trait Upower {
+    fn enumerate_devices(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+}
+
+/// One of UPower's devices (`/org/freedesktop/UPower/devices/…`).
+#[zbus::proxy(
+    interface = "org.freedesktop.UPower.Device",
+    default_service = "org.freedesktop.UPower",
+    default_path = "/org/freedesktop/UPower/devices/DisplayDevice"
+)]
+trait UpowerDevice {
+    /// Turns the charge limit on or off. polkit's `org.freedesktop.UPower.enable-charging-limit`:
+    /// the user of the active session without a password.
+    #[zbus(allow_interactive_auth)]
+    fn enable_charge_threshold(&self, charge_threshold: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn native_path(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn charge_threshold_supported(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn charge_threshold_enabled(&self) -> zbus::Result<bool>;
+}
+
+const UPOWER: &str = "org.freedesktop.UPower";
+
 #[derive(Default)]
 struct Client {
     session: Option<Connection>,
     system: Option<Connection>,
+    /// [`battery_name`], found once.
+    battery: Option<String>,
 }
 
 impl Client {
@@ -164,6 +261,10 @@ impl Client {
                 tracing::debug!("power profiles: {err}");
                 ProfileSync::NotRunning
             });
+            let charge_limit = self.charge_limit().await.unwrap_or_else(|err| {
+                tracing::debug!("UPower's charge limit: {err}");
+                None
+            });
             Seen {
                 refresh: AdaptiveRefresh {
                     on,
@@ -176,8 +277,81 @@ impl Client {
                     status,
                 },
                 sync,
+                charge_limit,
             }
         })
+    }
+
+    /// GNOME's “Preserve Battery Health” of the laptop's battery, as UPower tells it.
+    async fn charge_limit(&mut self) -> zbus::Result<Option<ChargeLimit>> {
+        let Some(device) = self.upower_battery().await? else {
+            return Ok(None);
+        };
+        // Not there before UPower 1.91.6.
+        let strategy = device
+            .inner()
+            .get_property::<u32>("ChargeStrategy")
+            .await
+            .ok();
+        let limit = ChargeLimit {
+            supported: device.charge_threshold_supported().await?,
+            enabled: device.charge_threshold_enabled().await?,
+            strategy,
+        };
+        if let Some(strategy) = limit.strategy {
+            let mode = limit.strategy_mode();
+            tracing::debug!("UPower's charge strategy: {strategy} ({mode:?})");
+        }
+        Ok(Some(limit))
+    }
+
+    /// Turns it off, at the user's request. UPower then writes a `charge_types` of its own
+    /// (Standard, in 1.91), so the app sets the user's mode again afterwards.
+    fn charge_limit_off(&mut self) -> Result<(), Failure> {
+        let off = zbus::block_on(async {
+            let device = self
+                .upower_battery()
+                .await?
+                .ok_or_else(|| zbus::Error::Failure("UPower does not know the battery".into()))?;
+            device.enable_charge_threshold(false).await
+        });
+        off.map_err(|err| match &err {
+            zbus::Error::MethodError(name, ..)
+                if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" =>
+            {
+                Failure::NotAuthorized
+            }
+            zbus::Error::MethodError(_, Some(text), _) => Failure::Refused(text.clone()),
+            _ => Failure::Refused(err.to_string()),
+        })
+    }
+
+    /// UPower's device of the laptop's battery: the one whose `NativePath` is its name. `None`
+    /// while UPower does not run: asking must not start it.
+    async fn upower_battery(&mut self) -> zbus::Result<Option<UpowerDeviceProxy<'static>>> {
+        let Some(name) = self.battery.clone() else {
+            return Ok(None);
+        };
+        let system = self.system().await?;
+        let bus = DBusProxy::new(system).await?;
+        if !bus.name_has_owner(UPOWER.try_into()?).await? {
+            return Ok(None);
+        }
+        let upower = UpowerProxy::builder(system)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        for path in upower.enumerate_devices().await? {
+            let device = UpowerDeviceProxy::builder(system)
+                .path(path)
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await?;
+            if device.native_path().await.ok().as_deref() == Some(name.as_str()) {
+                return Ok(Some(device));
+            }
+        }
+        Ok(None)
     }
 
     /// Turns the service on for this and every later login, or off.
@@ -236,12 +410,7 @@ impl Client {
     }
 
     async fn sync(&mut self) -> zbus::Result<ProfileSync> {
-        if self.system.is_none() {
-            self.system = Some(display::system_bus().await?);
-        }
-        let Some(system) = &self.system else {
-            return Ok(ProfileSync::NotRunning);
-        };
+        let system = self.system().await?;
         let bus = DBusProxy::new(system).await?;
         // The name since version 0.20, and the one before. Asking must not start it.
         for (name, path) in [
@@ -260,6 +429,15 @@ impl Client {
             return Ok(sync_by(&profiles));
         }
         Ok(ProfileSync::NotRunning)
+    }
+
+    async fn system(&mut self) -> zbus::Result<&Connection> {
+        if self.system.is_none() {
+            self.system = Some(display::system_bus().await?);
+        }
+        self.system
+            .as_ref()
+            .ok_or_else(|| zbus::Error::Failure("no system bus".into()))
     }
 
     async fn session(&mut self) -> zbus::Result<&Connection> {
@@ -357,6 +535,41 @@ impl AdaptiveRefresh {
 mod tests {
     use super::*;
     use crate::refresh::layout::testing::props;
+
+    /// Reads GNOME's “Preserve Battery Health” of this laptop's battery from the real UPower, and
+    /// changes nothing: `cargo test -p legion-control upowers_charge_limit -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn reads_upowers_charge_limit() {
+        let mut client = Client {
+            battery: battery_name(&Sysfs::new("/")),
+            ..Client::default()
+        };
+        let limit = zbus::block_on(client.charge_limit());
+        eprintln!("battery {:?}: {limit:?}", client.battery);
+        assert!(limit.unwrap().is_some());
+    }
+
+    /// UPower's flags of `ChargeStrategy` (1.91.6) for the three values of `charge_types`.
+    #[test]
+    fn upowers_charge_strategy_names_the_mode() {
+        let limit = |strategy| ChargeLimit {
+            supported: true,
+            enabled: false,
+            strategy,
+        };
+        assert_eq!(limit(Some(8)).strategy_mode(), Some(BatteryMode::Rapid));
+        assert_eq!(limit(Some(16)).strategy_mode(), Some(BatteryMode::Normal));
+        assert_eq!(
+            limit(Some(128)).strategy_mode(),
+            Some(BatteryMode::Conservation)
+        );
+        // Unknown, N/A, Trickle, Adaptive, Custom, Bypass; an older UPower.
+        for other in [1, 2, 4, 32, 64, 256] {
+            assert_eq!(limit(Some(other)).strategy_mode(), None, "{other}");
+        }
+        assert_eq!(limit(None).strategy_mode(), None);
+    }
 
     #[test]
     fn enabled_is_on() {

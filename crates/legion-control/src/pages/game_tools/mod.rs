@@ -14,7 +14,7 @@
 //! * GPU overclock ([`overclock`]): one card, not a page of its own.
 //! * Close apps automatically: the apps picked in the Add apps dialog get SIGTERM when a game
 //!   starts and are started again when it closes.
-//! * Network priority is not offered: see docs/ROADMAP.md ("Not planned").
+//! * Network priority is not offered and not planned.
 
 mod dialog;
 mod overclock;

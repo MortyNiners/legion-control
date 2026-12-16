@@ -5,15 +5,20 @@
 //! * `legion-metrics` (every second, or as chosen in Settings › Sensor refresh): CPU load
 //!   (/proc/stat), clock (cpufreq) and temperature (k10temp/coretemp hwmon), memory
 //!   (/proc/meminfo), battery, power source, the dGPU's PCI runtime-PM state (never NVML: it would
-//!   wake the GPU) and, when our kernel module is loaded, fan RPM and the EC GPU temperature.
-//!   On a machine type whose owner tested the fan speeds of `lenovo-wmi-other`
-//!   (`Support::firmware_fans`, decided once) it reads those instead, only while the Dashboard or
-//!   the Performance page can be seen, and each file at most every 5 seconds
-//!   ([`super::firmware_fans`]).
+//!   wake the GPU), on battery while it is awake also how long it has been ([`super::gpu_awake`]),
+//!   and, when our kernel module is loaded, fan RPM and the EC GPU temperature.
+//!   On a machine type whose owner tested the fan speeds of `lenovo-wmi-other`, or whose fan
+//!   readings another project or person confirmed (`Support::firmware_fans`, decided once), it
+//!   reads those instead, only while the Dashboard or the Performance page can be seen, and each
+//!   file at most every 5 seconds ([`super::firmware_fans`]). On one whose sensors through the
+//!   LenovoLegionLinux module that project confirmed, it reads that module's fan speeds and GPU
+//!   temperature the same way, while the capabilities allow it and everything is as the support
+//!   list asks, checked again each time, and only while the module is still the load whose `force`
+//!   the service read (`Capabilities::lll_instance`, [`super::lll_sensors`]).
 //!   While the daemon is not running it also reads the current settings and capabilities,
 //!   read-only, through [`legion_control_core::read::Sysfs`], the same code the daemon uses. The
 //!   thermal mode is a firmware call: without our kernel module it is read every
-//!   [`MODE_INTERVAL`] only (docs/ARCHITECTURE.md, safety rule 12).
+//!   [`MODE_INTERVAL`] only.
 //! * `legion-disks` (every ten seconds): `statfs` of the local filesystems, so a hung mount only
 //!   stalls the Storage card.
 //!
@@ -35,7 +40,8 @@ use std::{
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gtk::{gio, prelude::*};
 use legion_control_core::{
-    BatteryInfo, Capabilities, DgpuPower, GpuBootMode, GpuMode, PowerSource, State, ids, paths,
+    BatteryInfo, Capabilities, DgpuPower, GpuBootMode, GpuMode, PowerSource, State, ids, lll,
+    paths,
     profiles::{self, MODE_INTERVAL, ModeReading},
     read::{self, Sysfs},
     support,
@@ -46,6 +52,8 @@ use super::{
     details::read_modules,
     due,
     firmware_fans::{self, FanViews, FirmwareFan},
+    gpu_awake::{self, AwakeClock, DgpuAwake},
+    lll_sensors,
 };
 use crate::pages::settings;
 
@@ -86,16 +94,25 @@ pub struct Sample {
     /// Minutes to full (charging) or to empty (discharging).
     pub minutes: Option<u32>,
     pub dgpu: DgpuPower,
+    /// How long the NVIDIA GPU has been awake on battery; `None` on a charger and while it is not
+    /// awake.
+    pub dgpu_awake: Option<DgpuAwake>,
     /// `None` when the `legion_control` hwmon device is absent (driver not loaded).
     pub fans: Option<[u32; 2]>,
     /// The fans of `lenovo-wmi-other` where its owner tested them, while a page that shows them
     /// can be seen; empty without the kernel's device.
     pub firmware_fans: Option<Vec<FirmwareFan>>,
+    /// The LenovoLegionLinux module is loaded, but not as the load whose sensors the capabilities
+    /// allow: it was loaded again after the service read its `force`, so nothing of it is read
+    /// until the service's next start ([`Sampler::lll_reloaded`]).
+    pub lll_reloaded: bool,
     pub ec_gpu_temp: Option<f64>,
     /// Settings read from sysfs; only while the daemon is not running.
     pub local_state: Option<State>,
     /// Capabilities judged from sysfs; only while the daemon is not running, and not every tick.
     pub local_caps: Option<Capabilities>,
+    /// When it was taken, by `CLOCK_BOOTTIME` ([`boottime`]).
+    pub boottime: Option<Duration>,
 }
 
 /// Takes a new interval between two samples.
@@ -164,6 +181,20 @@ fn sample_loop(
     }
 }
 
+/// The time since the system started, the time it slept included (`CLOCK_BOOTTIME`): how long the
+/// laptop has been on battery counts a suspend too. `None` if the clock can't be read.
+pub fn boottime() -> Option<Duration> {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid `timespec` that lives across the call, which only writes it.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } == 0;
+    let secs = u64::try_from(now.tv_sec).ok()?;
+    let nanos = u32::try_from(now.tv_nsec).ok()?;
+    read.then(|| Duration::new(secs, nanos))
+}
+
 /// Waits until the sample after the one of `last` is due: `first` later, else `every` later, also
 /// when `every` changes meanwhile. Returns when it was due, `None` once the app is gone.
 fn wait(
@@ -223,6 +254,10 @@ struct Sampler {
     /// The hwmon device of `lenovo-wmi-other`, only where the owner of this machine type tested
     /// its fan speeds (decided once, from the support list).
     firmware: Option<Hwmon>,
+    /// The confirmation of the sensors through the LenovoLegionLinux module, where there is one
+    /// and the fans of `lenovo-wmi-other` are not read instead (decided once, from the support
+    /// list); whether they may be read now is asked at each sample.
+    lll: Option<&'static support::LllSensors>,
     /// Whether a page that shows those can be seen.
     fan_views: FanViews,
     cpufreq: Vec<PathBuf>,
@@ -231,6 +266,8 @@ struct Sampler {
     caps_read: Option<Instant>,
     /// The thermal mode read last while the daemon does not run, and when; `None` while it runs.
     mode_read: Option<(Instant, ModeReading)>,
+    /// How long the NVIDIA GPU has been awake on battery.
+    awake: AwakeClock,
 }
 
 impl Sampler {
@@ -245,10 +282,11 @@ impl Sampler {
         // Our module's device belongs with the interfaces a fake tree replaces.
         let legion = Hwmon::new(sysfs.path(paths::HWMON_ROOT), &[ids::HWMON_NAME]);
         let module = sysfs.module_in_use();
-        let firmware = sysfs
-            .support()
+        let support = sysfs.support();
+        let firmware = support
             .firmware_fans()
             .then(|| Hwmon::new(sysfs.path(paths::HWMON_ROOT), &[firmware_fans::CHIP]));
+        let lll = support.lll_confirmed().filter(|_| firmware.is_none());
         Self {
             sysfs,
             prev_cpu: None,
@@ -260,11 +298,13 @@ impl Sampler {
             legion,
             module,
             firmware,
+            lll,
             fan_views,
             cpufreq,
             installed_memory: installed_memory(),
             caps_read: None,
             mode_read: None,
+            awake: AwakeClock::default(),
         }
     }
 
@@ -296,6 +336,12 @@ impl Sampler {
                 self.sysfs.dgpu_power(),
             ),
         };
+        // Only on battery while it is awake: nothing more is read on a charger.
+        let awake = (source == Some(PowerSource::Battery) && dgpu == DgpuPower::Active)
+            .then(|| gpu_awake::look(&self.sysfs))
+            .flatten();
+        self.awake.saw(dgpu);
+        let dgpu_awake = self.awake.feed(awake);
         let charging = battery.status.as_deref() == Some("Charging");
         let discharging = battery.status.as_deref() == Some("Discharging");
         let minutes = (charging || discharging)
@@ -303,7 +349,15 @@ impl Sampler {
             .flatten();
 
         let (fans, ec_gpu_temp) = self.legion_sensors();
-        let firmware_fans = self.firmware_fans();
+        let (firmware_fans, lll_gpu_temp) = match self.firmware_fans() {
+            Some(fans) => (Some(fans), None),
+            None => match self.lll_sensors(dgpu == DgpuPower::Active) {
+                Some(reading) => (Some(reading.fans), reading.gpu_c),
+                None => (None, None),
+            },
+        };
+        let ec_gpu_temp = ec_gpu_temp.or(lll_gpu_temp);
+        let lll_reloaded = self.lll_reloaded();
         Sample {
             cpu: CpuMetrics {
                 temp_c: self
@@ -319,11 +373,14 @@ impl Sampler {
             ac_online: source.map(|s| s == PowerSource::PluggedIn),
             minutes,
             dgpu,
+            dgpu_awake,
             fans,
             firmware_fans,
+            lll_reloaded,
             ec_gpu_temp,
             local_state,
             local_caps,
+            boottime: boottime(),
         }
     }
 
@@ -363,8 +420,8 @@ impl Sampler {
         (fans.map(|(a, b)| [a, b]), gpu_temp)
     }
 
-    /// The fans of `lenovo-wmi-other`: only where they were tested and only while a page that shows
-    /// them can be seen. Empty without the device; without a value while it sleeps, which the
+    /// The fans of `lenovo-wmi-other`: only where they were tested or confirmed, and only while a
+    /// page that shows them can be seen. Empty without the device; without a value while it sleeps, which the
     /// Dashboard and the Performance page show as "can't be read" and the System page as
     /// "sleeping" (a WMI device's parents are not runtime-suspended in practice).
     fn firmware_fans(&mut self) -> Option<Vec<FirmwareFan>> {
@@ -380,6 +437,52 @@ impl Sampler {
             return Some(firmware_fans::read_fans(dir, |_| None));
         }
         Some(firmware_fans::read_fans(dir, firmware_fans::read_shared))
+    }
+
+    /// The fan speeds and the GPU's temperature of the LenovoLegionLinux module: only where that
+    /// project confirmed them, while the capabilities allow it and a page that shows them can be
+    /// seen, only while everything the support list asks still holds (checked again now), and only
+    /// from the load of the module whose `force` the service read (`Capabilities::lll_instance`,
+    /// compared with [`lll::instance`], one `stat` and no firmware call, before each reading). A
+    /// later load (unloaded, or loaded again, perhaps with `force=1`) is read only once the
+    /// service's next start gave it. The GPU's temperature only while it is awake (`gpu_awake`,
+    /// read right before). No fans while the module may not be read: the pages say that there are
+    /// none.
+    fn lll_sensors(&self, gpu_awake: bool) -> Option<lll_sensors::Reading> {
+        self.lll_sensors_through(gpu_awake, firmware_fans::read_shared_every)
+    }
+
+    /// The LenovoLegionLinux module is loaded as another load than the one the capabilities allow
+    /// (`Capabilities::lll_instance`): one `stat` of its folder, no firmware call, also while no
+    /// page that shows its sensors can be seen, so the System page can say that they are not read.
+    fn lll_reloaded(&self) -> bool {
+        let Some(load) = self.lll.and(self.fan_views.lll_load()) else {
+            return false;
+        };
+        lll::instance(&self.sysfs).is_some_and(|now| now != load)
+    }
+
+    /// [`Self::lll_sensors`], each file through `read`, with how old its value may be at most
+    /// (`LllAccess::every`): the app's one cache.
+    fn lll_sensors_through(
+        &self,
+        gpu_awake: bool,
+        mut read: impl FnMut(&Path, Duration) -> Option<String>,
+    ) -> Option<lll_sensors::Reading> {
+        let entry = self.lll?;
+        let load = self.fan_views.lll_load()?;
+        if !self.fan_views.any() {
+            return None;
+        }
+        let same_load = lll::instance(&self.sysfs) == Some(load);
+        let dir = same_load.then(|| lll::sensors_dir(&self.sysfs)).flatten();
+        let Some(dir) = dir else {
+            return Some(lll_sensors::Reading::default());
+        };
+        let every = entry.access.every();
+        Some(lll_sensors::read(&dir, entry.fans, gpu_awake, |path| {
+            read(path, every)
+        }))
     }
 
     /// Minutes until full (charging) or empty (discharging), from energy and power draw.
@@ -632,6 +735,7 @@ pub fn device_info(sysfs: &Sysfs) -> DeviceInfo {
         gpu_name: dgpu.as_deref().and_then(gpu_name),
         gpu_mode: gpu_mode(sysfs, dgpu.as_deref()),
         has_dgpu: dgpu.is_some() || known,
+        nvidia_dgpu: dgpu.as_deref().is_some_and(gpu_awake::is_nvidia),
         machine_type: sysfs.machine_type(),
         lenovo: read(sysfs.path(paths::DMI_SYS_VENDOR)).as_deref() == Some("LENOVO"),
         support: Some(sysfs.support()),
@@ -830,7 +934,7 @@ mod tests {
         let mainline = [Quiet, Balanced, Performance];
         // (model, mode, modes offered, a discrete GPU, the GPU mode row)
         type Row<'a> = (&'a str, Option<ThermalMode>, &'a [ThermalMode], bool, bool);
-        let expected: [Row; 15] = [
+        let expected: [Row; 20] = [
             ("82rg", Some(Performance), &all, true, true),
             // Custom only on the tested configuration (core's support list).
             ("82rg-gpu-missing", Some(Performance), &mainline, true, true),
@@ -843,8 +947,27 @@ mod tests {
             ("83f5-linux-7.2", Some(Quiet), &mainline, true, false),
             // balanced-performance is Performance on Linux 6.17 and 6.18.
             ("83ky-linux-6.17", Some(Performance), &mainline, true, false),
+            ("83nn-linux-7.2", Some(Quiet), &mainline, true, false),
             ("linux-6.12", None, &[], true, false),
             ("lll-0.0.20-6.18", Some(Balanced), &mainline, true, false),
+            // The LenovoLegionLinux module loaded alone changes nothing; bound and holding
+            // GameZone's WMI device it leaves no thermal mode, and none is read. The GPU mode is
+            // still shown, as our module reads it.
+            (
+                "lll-0.0.20-7.0-unbound",
+                Some(Performance),
+                &all,
+                true,
+                true,
+            ),
+            ("lll-0.1.11-7.0", None, &[], true, true),
+            (
+                "lll-0.1.11-7.3-83n2",
+                Some(Balanced),
+                &mainline,
+                true,
+                false,
+            ),
             ("loq-bat1", Some(Balanced), &mainline, true, false),
             // GPU modes without the MUX: Hybrid is offered, so a row, whose mode only the
             // service can tell. Custom through lenovo-wmi-other.
@@ -858,6 +981,7 @@ mod tests {
                 true,
                 false,
             ),
+            ("wmi-other-battery-7.2", Some(Quiet), &mainline, true, false),
         ];
         let names: Vec<&str> = expected.iter().map(|e| e.0).collect();
         assert_eq!(names, Model::names(), "a row for every model");
@@ -886,7 +1010,10 @@ mod tests {
             assert!(m.device.machine_type.is_some(), "{model}");
             let support = m.device.support.as_ref().unwrap();
             assert_eq!(*support, laptop.sysfs().support(), "{model}");
-            let profile = matches!(model, "82rg" | "82rg-other-bios");
+            let profile = matches!(
+                model,
+                "82rg" | "82rg-other-bios" | "lll-0.0.20-7.0-unbound" | "lll-0.1.11-7.0"
+            );
             assert_eq!(m.profile().is_some(), profile, "{model}");
             // GNOME's Performance is Extreme where GameZone lists balanced-performance.
             let extreme = matches!(
@@ -901,8 +1028,9 @@ mod tests {
         }
     }
 
-    /// The fans of `lenovo-wmi-other` are read only on a machine type of the mainline list, and
-    /// only while a page that shows them can be seen; elsewhere nothing changes.
+    /// The fans of `lenovo-wmi-other` are read only on a machine type of the mainline list or one
+    /// whose fan readings others confirmed, and only while a page that shows them can be seen;
+    /// elsewhere nothing changes.
     #[test]
     fn firmware_fans_only_where_listed_and_only_on_screen() {
         use firmware_fans::FanView;
@@ -911,7 +1039,12 @@ mod tests {
             let laptop = FakeLaptop::new(&model);
             let views = FanViews::default();
             let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
-            let listed = model.starts_with("mainline-tested");
+            // The 83NN and the 83KY (also two-handlers-6.18): confirmed by others.
+            let confirmed = matches!(
+                model.as_str(),
+                "83nn-linux-7.2" | "83ky-linux-6.17" | "two-handlers-6.18"
+            );
+            let listed = model.starts_with("mainline-tested") || confirmed;
             assert_eq!(sampler.firmware.is_some(), listed, "{model}");
             // Out of sight: not read.
             assert_eq!(sampler.sample(true).firmware_fans, None, "{model}");
@@ -920,13 +1053,14 @@ mod tests {
             let fans = sample.firmware_fans.as_deref().map(<[FirmwareFan]>::len);
             // A kernel before 7.0 has no fans of lenovo-wmi-other.
             let expected = match model.as_str() {
-                "mainline-tested" => Some(2),
-                "mainline-tested-6.17" => Some(0),
+                "mainline-tested" | "83nn-linux-7.2" => Some(2),
+                "mainline-tested-6.17" | "83ky-linux-6.17" | "two-handlers-6.18" => Some(0),
                 _ => None,
             };
             assert_eq!(fans, expected, "{model}");
             // Our module's fans as before.
-            assert_eq!(sample.fans.is_some(), model.starts_with("82rg"), "{model}");
+            let on_82rg = laptop.sysfs().machine_type().as_deref() == Some("82RG");
+            assert_eq!(sample.fans.is_some(), on_82rg, "{model}");
         }
         let laptop = FakeLaptop::new("mainline-tested");
         let views = FanViews::default();
@@ -949,6 +1083,351 @@ mod tests {
         assert_eq!(sampler.sample(true).firmware_fans, None);
     }
 
+    /// The sensors of the LenovoLegionLinux module: only on a machine type whose sensors that
+    /// project confirmed, only while the capabilities allow them and a page that shows them can be
+    /// seen, only while the support list's checks still hold, and the GPU's temperature only while
+    /// it is awake; elsewhere nothing changes.
+    #[test]
+    fn lll_sensors_only_where_confirmed_allowed_and_on_screen() {
+        use firmware_fans::FanView;
+        use legion_control_core::fake::{FakeLaptop, Model};
+        for model in Model::names() {
+            let laptop = FakeLaptop::new(&model);
+            let views = FanViews::default();
+            // A load the service allowed, also where the module is not there now.
+            views.allow_lll(lll::instance(laptop.sysfs()).or(Some(1)));
+            views.set(FanView::Dashboard, true);
+            let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+            let listed = matches!(
+                model.as_str(),
+                "82wm-linux-7.3"
+                    | "83f5"
+                    | "83f5-linux-7.2"
+                    | "wmi-other-battery-7.2"
+                    | "lll-0.1.11-7.3-83n2"
+            );
+            assert_eq!(sampler.lll.is_some(), listed, "{model}");
+            let fans = sampler.sample(true).firmware_fans;
+            let fans = fans.as_deref().map(<[FirmwareFan]>::len);
+            // Listed, but the module is not there: no fans to show.
+            let expected = match model.as_str() {
+                "lll-0.1.11-7.3-83n2" => Some(2),
+                _ if listed => Some(0),
+                _ if sampler.firmware.is_some() => fans,
+                _ => None,
+            };
+            assert_eq!(fans, expected, "{model}");
+        }
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let views = FanViews::default();
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+        // Out of sight, or not allowed: not read.
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+        views.set(FanView::Performance, true);
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+        views.allow_lll(lll::instance(laptop.sysfs()));
+        let sample = sampler.sample(true);
+        let fan = |number, rpm| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: None,
+        };
+        assert_eq!(sample.firmware_fans, Some(vec![fan(1, 2210), fan(2, 2240)]));
+        // The GPU sleeps: its temperature is not read; awake, it is (here it has no value).
+        assert_eq!(sample.ec_gpu_temp, None);
+        let hwmon = "/sys/devices/platform/legion/hwmon/hwmon7";
+        laptop.remove(&format!("{hwmon}/temp2_input"));
+        laptop.put(&format!("{hwmon}/temp2_input"), "41000\n");
+        assert_eq!(sampler.sample(true).ec_gpu_temp, None, "asleep");
+        laptop.put(
+            "/sys/bus/pci/devices/0000:01:00.0/power/runtime_status",
+            "active\n",
+        );
+        assert_eq!(sampler.sample(true).ec_gpu_temp, Some(41.0));
+        // The module no longer bound: no fans, read at the next sample.
+        laptop.remove("/sys/bus/platform/drivers/legion/legion");
+        let sample = sampler.sample(true);
+        assert_eq!(sample.firmware_fans, Some(Vec::new()));
+        assert_eq!(sample.ec_gpu_temp, None);
+        views.allow_lll(None);
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+    }
+
+    /// The service read `force` of one load of the LenovoLegionLinux module and gave it with the
+    /// capabilities: only that load is read. Once it is gone (unloaded, or loaded again, perhaps
+    /// with `force=1`), nothing of the module is read, also by a sampler started later (the app
+    /// opened again while the service runs on), until the service gives another load (its next
+    /// start), whatever the app saw in between.
+    #[test]
+    fn lll_sensors_only_from_the_load_the_service_saw() {
+        use firmware_fans::FanView;
+        use legion_control_core::fake::FakeLaptop;
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let seen = lll::instance(laptop.sysfs());
+        assert!(seen.is_some());
+        let views = FanViews::default();
+        views.allow_lll(seen);
+        views.set(FanView::Dashboard, true);
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+        let fans = |sampler: &mut Sampler| {
+            let mut asked = Vec::new();
+            let reading = sampler.lll_sensors_through(false, |path, _| {
+                asked.push(path.to_owned());
+                legion_control_core::read::read_trimmed(path)
+            });
+            (reading.map(|r| r.fans.len()), asked.len())
+        };
+        assert_eq!(fans(&mut sampler), (Some(2), 2));
+        assert!(!sampler.sample(true).lll_reloaded);
+        // Loaded again: a new folder while the old one is still there, so its inode is another.
+        let reload = || {
+            let module = laptop.sysfs().path("/sys/module/legion_laptop");
+            laptop.put("/sys/module/legion_laptop.new/parameters/force", "Y\n");
+            let old = laptop.sysfs().path("/sys/module/legion_laptop.old");
+            let _ = fs::remove_dir_all(&old);
+            fs::rename(&module, &old).unwrap();
+            fs::rename(
+                laptop.sysfs().path("/sys/module/legion_laptop.new"),
+                &module,
+            )
+            .unwrap();
+        };
+        reload();
+        let reloaded = lll::instance(laptop.sysfs());
+        assert!(reloaded.is_some() && reloaded != seen);
+        assert!(
+            lll::sensors_dir(laptop.sysfs()).is_some(),
+            "all else as before"
+        );
+        assert_eq!(fans(&mut sampler), (Some(0), 0));
+        let sample = sampler.sample(true);
+        assert_eq!(sample.firmware_fans, Some(Vec::new()));
+        // Which the pages say, also the System page while the others are out of sight.
+        assert!(sample.lll_reloaded);
+        views.set(FanView::Dashboard, false);
+        assert!(sampler.sample(true).lll_reloaded);
+        views.set(FanView::Dashboard, true);
+        // The app started again while the service runs on, with the answer of its start: the new
+        // load is not read either.
+        let mut later = Sampler::new(laptop.sysfs().clone(), views.clone());
+        assert_eq!(fans(&mut later), (Some(0), 0));
+        // The capabilities gone for a while (the service stopped) and back with the same answer:
+        // still nothing.
+        views.allow_lll(None);
+        assert_eq!(fans(&mut sampler), (None, 0));
+        assert!(!sampler.sample(true).lll_reloaded, "nothing allowed");
+        views.allow_lll(seen);
+        assert_eq!(fans(&mut sampler), (Some(0), 0));
+        // The service started again and gave the new load: read at once, with no sample between
+        // the two answers.
+        views.allow_lll(reloaded);
+        assert_eq!(fans(&mut sampler), (Some(2), 2));
+        assert_eq!(fans(&mut later), (Some(2), 2));
+        assert!(!sampler.sample(true).lll_reloaded);
+        // Unloaded, then loaded into a folder of the same name: another load, nothing.
+        laptop.remove("/sys/module/legion_laptop");
+        assert_eq!(fans(&mut sampler), (Some(0), 0));
+        assert!(!sampler.sample(true).lll_reloaded, "not loaded");
+        laptop.put("/sys/module/legion_laptop/refcnt", "0\n");
+        laptop.put("/sys/module/legion_laptop/parameters/force", "N\n");
+        assert_ne!(lll::instance(laptop.sysfs()), reloaded);
+        assert_eq!(fans(&mut sampler), (Some(0), 0));
+        assert!(sampler.sample(true).lll_reloaded);
+        // Out of sight: nothing is looked at.
+        views.set(FanView::Dashboard, false);
+        assert_eq!(fans(&mut sampler), (None, 0));
+    }
+
+    /// The 83S0's firmware gives fan 1's speed for fan 2 as well: only fan 1 is read and shown.
+    #[test]
+    fn lll_sensors_show_only_the_fans_of_the_entry() {
+        use firmware_fans::FanView;
+        use legion_control_core::{fake::FakeLaptop, paths};
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        laptop.put(paths::DMI_PRODUCT_NAME, "83S0\n");
+        laptop.put(paths::DMI_BIOS_VERSION, "SUCN15WW\n");
+        let views = FanViews::default();
+        views.allow_lll(lll::instance(laptop.sysfs()));
+        views.set(FanView::Dashboard, true);
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), views);
+        assert_eq!(sampler.lll.map(|e| e.fans), Some(1));
+        let fan = FirmwareFan {
+            number: 1,
+            rpm: Some(2210),
+            max: None,
+        };
+        assert_eq!(sampler.sample(true).firmware_fans, Some(vec![fan]));
+    }
+
+    /// Each file of the LenovoLegionLinux module goes through the one cache with the age its entry
+    /// allows: at most a second where that module reads in the EC, five seconds where each reading
+    /// is a firmware call.
+    #[test]
+    fn lll_sensors_are_cached_as_their_entry_says() {
+        use firmware_fans::{FanView, Throttle};
+        use legion_control_core::{fake::FakeLaptop, paths};
+        let wmi = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        // The same tree under a machine type whose module reads in the EC.
+        let ec = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        ec.put(paths::DMI_PRODUCT_NAME, "82JU\n");
+        ec.put(paths::DMI_BIOS_VERSION, "GKCN65WW\n");
+        let views = FanViews::default();
+        views.set(FanView::Performance, true);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        for (laptop, every, cached, fresh) in [
+            (&ec, Duration::from_secs(1), [0, 500, 999], 1000),
+            (&wmi, Duration::from_secs(5), [0, 1000, 4999], 5000),
+        ] {
+            views.allow_lll(lll::instance(laptop.sysfs()));
+            let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+            assert_eq!(sampler.lll.map(|e| e.access.every()), Some(every));
+            let mut throttle = Throttle::default();
+            let reads = std::cell::Cell::new(0);
+            let mut sample = |at, sampler: &mut Sampler| {
+                let mut ages = Vec::new();
+                let reading = sampler.lll_sensors_through(false, |path, age| {
+                    ages.push(age);
+                    throttle.read_every(path, at, age, |path| {
+                        reads.set(reads.get() + 1);
+                        legion_control_core::read::read_trimmed(path)
+                    })
+                });
+                assert!(ages.iter().all(|age| *age == every), "{ages:?}");
+                reading.unwrap().fans.len()
+            };
+            for at in cached {
+                assert_eq!(sample(ms(at), &mut sampler), 2);
+            }
+            assert_eq!(reads.get(), 2, "{every:?}: two fans, read once");
+            assert_eq!(sample(ms(fresh), &mut sampler), 2);
+            assert_eq!(reads.get(), 4, "{every:?}: read again");
+        }
+    }
+
+    /// How long the NVIDIA GPU has been awake is read only on battery and while it is awake, from
+    /// its runtime PM files.
+    #[test]
+    fn the_gpu_awake_time_only_on_battery_and_while_awake() {
+        use legion_control_core::fake::FakeLaptop;
+        const GPU: &str = "/sys/bus/pci/devices/0000:01:00.0/power";
+        let laptop = FakeLaptop::new("82rg");
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), FanViews::default());
+        let awake_ms = |sampler: &mut Sampler| sampler.sample(true).dgpu_awake.map(|a| a.ms);
+        // Plugged in, asleep.
+        assert_eq!(awake_ms(&mut sampler), None);
+        // Plugged in, awake: nothing is read.
+        laptop.put(&format!("{GPU}/runtime_status"), "active");
+        laptop.unreadable(&format!("{GPU}/runtime_active_time"));
+        assert_eq!(awake_ms(&mut sampler), None);
+        laptop.remove(&format!("{GPU}/runtime_active_time"));
+        laptop.put(&format!("{GPU}/runtime_active_time"), "100000");
+        // On battery: from now on.
+        laptop.put("/sys/class/power_supply/ADP0/online", "0");
+        assert_eq!(awake_ms(&mut sampler), Some(0));
+        laptop.put(&format!("{GPU}/runtime_active_time"), "160000");
+        assert_eq!(awake_ms(&mut sampler), Some(60_000));
+        // It slept in between.
+        laptop.put(&format!("{GPU}/runtime_suspended_time"), "13480000");
+        laptop.put(&format!("{GPU}/runtime_active_time"), "161000");
+        assert_eq!(awake_ms(&mut sampler), Some(0));
+        laptop.put(&format!("{GPU}/runtime_active_time"), "281000");
+        let sample = sampler.sample(true);
+        assert_eq!(
+            sample.dgpu_awake,
+            Some(DgpuAwake {
+                ms: 120_000,
+                sleep_off: false,
+                screen: false,
+                seen_asleep: true,
+            })
+        );
+        assert!(sample.boottime.is_some());
+        // Asleep again, then awake: starts over.
+        laptop.put(&format!("{GPU}/runtime_status"), "suspended");
+        assert_eq!(awake_ms(&mut sampler), None);
+        laptop.put(&format!("{GPU}/runtime_status"), "active");
+        assert_eq!(awake_ms(&mut sampler), Some(0));
+    }
+
+    /// The awake warning on a laptop of the mainline drivers alone (the 83F5): the service tells no
+    /// GPU mode there, so plain Hybrid comes from the app's own reading of the GPU that drives the
+    /// built-in screen. Where that can't be read, nothing is said; and nothing before the GPU was
+    /// seen asleep once.
+    #[test]
+    fn the_gpu_awake_warning_on_a_laptop_of_the_mainline_drivers() {
+        use legion_control_core::fake::FakeLaptop;
+
+        use crate::pages::graphics::{AwakeNow, awake_now};
+        const GPU: &str = "/sys/bus/pci/devices/0000:02:00.0";
+        let laptop = FakeLaptop::new("83f5");
+        laptop.put("/sys/class/power_supply/ADP0/online", "0");
+        laptop.put("/sys/class/power_supply/BAT0/status", "Discharging");
+        laptop.put(&format!("{GPU}/power/control"), "auto");
+        laptop.put(&format!("{GPU}/power/runtime_suspended_time"), "500000");
+        let state = laptop.sysfs().state();
+        assert_eq!(state.gpu_mode, None, "the service tells no mode");
+        let look = |sampler: &mut Sampler| {
+            let mut m = super::super::UiModel::empty(false);
+            m.apply_device(device_info(laptop.sysfs()));
+            m.apply_state(&state);
+            m.apply_sample(sampler.sample(true));
+            m
+        };
+        let awake = |active_ms: &str| {
+            laptop.put(&format!("{GPU}/power/runtime_status"), "active");
+            laptop.put(&format!("{GPU}/power/runtime_active_time"), active_ms);
+        };
+        // Awake on battery for 2 minutes, never seen asleep: nothing.
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), FanViews::default());
+        awake("1000");
+        look(&mut sampler);
+        awake("121000");
+        let m = look(&mut sampler);
+        assert!(m.device.nvidia_dgpu);
+        assert_eq!(
+            m.gpu.awake.map(|a| (a.ms, a.seen_asleep)),
+            Some((120_000, false))
+        );
+        assert_eq!(awake_now(&m), None);
+        // Seen asleep, awake again for 2 minutes; the tree has no built-in screen: the mode is not
+        // known, nothing is said.
+        laptop.put(&format!("{GPU}/power/runtime_status"), "suspended");
+        look(&mut sampler);
+        awake("122000");
+        look(&mut sampler);
+        awake("242000");
+        let m = look(&mut sampler);
+        assert_eq!(
+            m.gpu.awake.map(|a| (a.ms, a.seen_asleep)),
+            Some((120_000, true))
+        );
+        assert_eq!(crate::pages::graphics::running_mode(&m), None);
+        assert_eq!(awake_now(&m), None);
+        // The built-in screen on the Intel GPU's card: plain Hybrid, the warning.
+        laptop.put("/sys/class/drm/card1-eDP-1/status", "connected");
+        let card = laptop
+            .root()
+            .join("sys/bus/pci/devices/0000:00:02.0/drm/card1");
+        fs::create_dir_all(&card).unwrap();
+        std::os::unix::fs::symlink(
+            &card,
+            laptop.root().join("sys/class/drm/card1-eDP-1/device"),
+        )
+        .unwrap();
+        let m = look(&mut sampler);
+        assert_eq!(
+            crate::pages::graphics::running_mode(&m),
+            Some(GpuMode::Hybrid)
+        );
+        assert_eq!(awake_now(&m), Some(AwakeNow::Awake { minutes: 2 }));
+        // Another maker's discrete GPU: no switch (nothing is read for it either).
+        laptop.put(&format!("{GPU}/vendor"), "0x1002");
+        let device = device_info(laptop.sysfs());
+        assert!(device.has_dgpu && !device.nvidia_dgpu);
+        assert!(!device_info(FakeLaptop::new("no-dgpu").sysfs()).nvidia_dgpu);
+    }
+
     #[test]
     fn without_our_module_the_mode_is_read_every_30_seconds() {
         use legion_control_core::{ThermalMode, fake::FakeLaptop};
@@ -966,10 +1445,18 @@ mod tests {
                 continue;
             };
             let file = profiles.read_path();
+            // Where the LenovoLegionLinux module holds GameZone's WMI device, no mode is read.
+            if lll::Lll::detect(laptop.sysfs()).holds_gamezone() {
+                let mut sampler = Sampler::new(laptop.sysfs().clone(), FanViews::default());
+                fs::write(&file, balanced).unwrap();
+                assert_eq!(sampler.local_mode(Instant::now()), ModeReading::default());
+                continue;
+            }
             // Also where it was bound with force=1: used only on the machine types it was tested on.
             laptop.bind_our_module();
             let module = laptop.sysfs().find_hwmon().is_some();
-            assert_eq!(module, model.starts_with("82rg"), "{model}");
+            let on_82rg = laptop.sysfs().machine_type().as_deref() == Some("82RG");
+            assert_eq!(module, on_82rg, "{model}");
             let mut sampler = Sampler::new(laptop.sysfs().clone(), FanViews::default());
             let (fans, ec_gpu) = sampler.legion_sensors();
             assert_eq!(fans.is_some(), module, "{model}");

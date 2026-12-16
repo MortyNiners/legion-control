@@ -136,6 +136,9 @@ texts! {
     /// On the GPU’s tile: it does not sleep. EC: embedded controller, a chip of the laptop. It stays “EC”. At
     /// most about 30 letters, the rest is cut off.
     pub const GPU_ACTIVE_EC: &str = "Awake · temperature from the EC";
+    /// On the GPU’s tile: it does not sleep, and its temperature is read through LenovoLegionLinux,
+    /// the name of another program; keep it. At most about 30 letters, the rest is cut off.
+    pub const GPU_ACTIVE_LLL: &str = "Awake · via LenovoLegionLinux";
 
     /// Tooltip of a temperature. The embedded controller is a chip of the laptop; “EC” stays.
     // The tiles may show another sensor.
@@ -251,6 +254,80 @@ pub fn firmware_read_every(every: Duration) -> String {
         "Updates every {n} second: each reading asks the firmware",
         "Updates every {n} seconds: each reading asks the firmware"
     )
+}
+
+// ---- sensors through LenovoLegionLinux ----
+
+/// On the System page's card of the sensors of another program's driver (LenovoLegionLinux), under
+/// its name: they are read less often than the others, since on some laptops each reading asks the
+/// firmware and on others it does not. {n} is 5.
+pub fn firmware_may_read_every(every: Duration) -> String {
+    let n = every.as_secs();
+    trn!(
+        n,
+        "Updates every {n} second: a reading may ask the firmware",
+        "Updates every {n} seconds: a reading may ask the firmware"
+    )
+}
+
+/// The temperatures and fan speeds of another program's driver, read only, never changed: the
+/// title of its card under Sensors on the System page (on every laptop where that driver is), and,
+/// on the models where the app reads them, the name of a line of the Compatibility list
+/// and the start of the note under those fan speeds. LenovoLegionLinux is the name of that program;
+/// keep it. About 40 letters fit.
+pub fn lll_sensors() -> &'static str {
+    tr!("Sensors through LenovoLegionLinux")
+}
+
+/// The tooltip of fan speeds read through LenovoLegionLinux (the name of another program; keep
+/// it), and the note under them in the Dashboard's Fans panel: how often they are read. {n} is 5.
+pub fn lll_read_every(every: Duration) -> String {
+    let n = every.as_secs();
+    if n == 1 {
+        return tr!("Sensors through LenovoLegionLinux · updates every second").to_owned();
+    }
+    trn!(
+        n,
+        "Sensors through LenovoLegionLinux · updates every {n} second",
+        "Sensors through LenovoLegionLinux · updates every {n} seconds"
+    )
+}
+
+texts! {
+    /// Tooltip where there are no fan speeds through LenovoLegionLinux (the name of another program;
+    /// keep it) right now, and the note of the Dashboard's Fans panel then: its driver is no longer
+    /// in use, or another driver is. legion_hwmon is the name of that driver's sensors; keep it.
+    pub const LLL_FANS_MISSING_TIP: &str = "Fan speeds come from LenovoLegionLinux’s legion_hwmon, \
+         which shows none right now";
+    /// Tooltip where there are no fan speeds through LenovoLegionLinux (the name of another
+    /// program; keep it), and the note of the Dashboard's Fans panel then: its driver was loaded
+    /// again after the system service started, perhaps with other settings, and the Dashboard and
+    /// the Performance & cooling page read only the load of the driver that the system service
+    /// checked at its start (System › Sensors still shows its sensors). Whether they show them
+    /// again after the service's next start depends on that check. “Performance & cooling” is a
+    /// page of the app.
+    pub const LLL_RELOADED_TIP: &str = "LenovoLegionLinux was loaded again after the system \
+         service started, so the Dashboard and the Performance & cooling page don’t show its fan \
+         speeds. The system service checks it again at its next start (restart it, or the \
+         laptop).";
+}
+
+// ---- a message with “Undo”, for 10 seconds after a risky change ----
+texts! {
+    /// Button of that message: sets back what was just changed.
+    pub const UNDO: &str = "message" | "Undo";
+}
+
+/// That message: what was changed. {n} is how many power or temperature limits of Custom mode were set
+/// higher; “Custom” is a thermal mode. The fan curve is the one of the Performance page; “GPU overclock”
+/// is the setting of the Game tools page, now set to “Always”.
+pub fn undo_title(kind: crate::data::undo::Kind, count: usize) -> String {
+    use crate::data::undo::Kind;
+    match kind {
+        Kind::Limits => trn!(count, "{n} Custom limit raised", "{n} Custom limits raised"),
+        Kind::FanCurve => tr!("Fan curve applied").to_owned(),
+        Kind::Overclock => tr!("GPU overclock on at all times").to_owned(),
+    }
 }
 
 // ---- messages about the system service ----
@@ -387,7 +464,7 @@ pub fn could_not_change(command: Command) -> &'static str {
         Command::SetGpuMode(_) => tr!("Couldn’t change GPU mode"),
         Command::SetGpuOverclock(_) => tr!("Couldn’t change GPU overclock"),
         Command::SetPowerSourceModes(_) => tr!("Couldn’t change automatic mode switching"),
-        Command::Reconnect => SERVICE_START_FAILED(),
+        Command::Reconnect | Command::ReadState => SERVICE_START_FAILED(),
     }
 }
 
@@ -473,9 +550,21 @@ pub fn unavailable_reason(code: &str, fallback: &str) -> String {
         // Translators: The laptop's NVIDIA graphics card is not there right now (switched off by
         // the firmware or another program).
         support::CODE_GPU_NOT_FOUND => tr!("the graphics card can’t be found"),
-        // Translators: LenovoLegionLinux is the name of another program; keep it. Both change the
-        // same settings, so this one stays off.
-        support::CODE_CONFLICTING_MODULE => tr!("the LenovoLegionLinux module is loaded"),
+        // Translators: LenovoLegionLinux is the name of another program; keep it. Its driver
+        // works with this laptop and changes the same settings, so this one stays off.
+        support::CODE_CONFLICTING_MODULE => tr!("the LenovoLegionLinux module is in use"),
+        // Translators: LenovoLegionLinux is the name of another program, GameZone the part of the
+        // firmware that the thermal modes go through: keep both. That program's driver took it
+        // before Linux's own driver could, for as long as the laptop runs this time.
+        read::CODE_GAMEZONE_HELD => {
+            tr!("LenovoLegionLinux holds the GameZone interface in this start")
+        }
+        // Translators: LenovoLegionLinux is the name of another program, GameZone the part of the
+        // firmware that the thermal modes go through: keep both. Linux's own driver for it is not
+        // there, so only that program's driver could set the mode, and this app does not use it.
+        read::CODE_LLL_HANDLER_ONLY => {
+            tr!("Linux’s GameZone driver is missing while LenovoLegionLinux is in use")
+        }
         // The service's own words, in English.
         _ => fallback,
     };
@@ -782,10 +871,20 @@ pub fn duration(minutes: u32) -> String {
 // ---- tiles of the Dashboard ----
 
 /// On the CPU’s tile: "4.52 GHz · 27 % load". At most about 20 letters with the number, the rest is cut
-/// off.
-pub fn cpu_detail(clock_ghz: Option<f64>, load: Option<f64>) -> String {
-    let load = load.map(|l| tr!("{percent} load", percent = percent(l)));
-    let parts: Vec<String> = clock_ghz.map(ghz).into_iter().chain(load).collect();
+/// off. Where the service reports what the processor draws, the tile shows clock, load and power as the
+/// GPU's tile does, "4.52 GHz · 27 % · 38 W", without this text.
+pub fn cpu_detail(clock_ghz: Option<f64>, load: Option<f64>, power_w: Option<u32>) -> String {
+    let load = load.map(|l| match power_w {
+        Some(_) => percent(l),
+        None => tr!("{percent} load", percent = percent(l)),
+    });
+    let power = power_w.map(|w| watts(w.into(), 0));
+    let parts: Vec<String> = clock_ghz
+        .map(ghz)
+        .into_iter()
+        .chain(load)
+        .chain(power)
+        .collect();
     parts.join(" · ")
 }
 
@@ -1038,6 +1137,22 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_pseudo;
+
+    /// The CPU's tile: clock and load, and where the service reports it what the package draws,
+    /// as the GPU's tile has them.
+    #[test]
+    fn the_cpu_tile_with_and_without_the_power() {
+        assert_eq!(
+            cpu_detail(Some(4.523), Some(27.0), None),
+            "4.52 GHz · 27 % load"
+        );
+        assert_eq!(
+            cpu_detail(Some(4.523), Some(27.0), Some(38)),
+            "4.52 GHz · 27 % · 38 W"
+        );
+        assert_eq!(cpu_detail(None, None, Some(5)), "5 W");
+        assert_eq!(cpu_detail(None, None, None), "");
+    }
 
     #[test]
     fn groups_thousands_like_the_design() {

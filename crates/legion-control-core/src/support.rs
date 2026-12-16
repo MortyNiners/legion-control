@@ -1,5 +1,5 @@
-//! Which configurations the project tested, and what each of them may use (docs/ARCHITECTURE.md,
-//! safety rule 6). The one list for the service, its GPU start-up helper and the app:
+//! Which configurations the project tested, and what each of them may use.
+//! The one list for the service, its GPU start-up helper and the app:
 //! [`Sysfs::capabilities`] ends by removing what [`Support`] does not allow, each with a reason, so
 //! the service and the app cannot differ.
 //!
@@ -11,16 +11,26 @@
 //! | A tested machine type, NVIDIA GPU not on the bus | yes | yes | only Hybrid | no |
 //! | Tested by users, Basic | yes | no | no | no |
 //! | Tested by its owner with the standard drivers (`MAINLINE_TESTED`, also Tested by users) | yes | no; lenovo-wmi-other's fan speeds per entry (app only) | per entry: Hybrid, Hybrid-Auto and iGPU only with its tested GPU, without the LenovoLegionLinux module; no dGPU only, no overclock | per entry: Custom and its CPU limits through lenovo-wmi-other with its tested GPU and BIOS, without the LenovoLegionLinux module; no GPU limits, no fan curve |
+//! | Basic, fan readings confirmed by another project or person (`FAN_READINGS_CONFIRMED`) | yes | no; lenovo-wmi-other's fan speeds (app only, read only) | no | no |
+//! | Basic, sensors confirmed by LenovoLegionLinux (`LLL_CONFIRMED`) | yes | no; that module's sensors (app only, read only, while it is bound and ours is not) | no | no |
 //!
 //! "Tested by users" changes the words only; an entry of `MAINLINE_TESTED` adds what its owner
-//! tested. While the LenovoLegionLinux module is loaded, Custom and the fan curve stay off
-//! everywhere: both modules change the same settings. So do the GPU modes of an entry of
+//! tested. A public confirmation of the fan readings by another project or person
+//! ([`FAN_READINGS_CONFIRMED`]), or of the sensors of the LenovoLegionLinux module by that project
+//! ([`LLL_CONFIRMED`]), shows those readings and changes nothing else, not the badge either.
+//! While the LenovoLegionLinux module is bound to the laptop (not merely loaded,
+//! [`crate::lll::Lll::bound`]), Custom and the fan curve stay off everywhere: both modules change
+//! the same settings. So do the GPU modes, of the tested machine types and of an entry of
 //! `MAINLINE_TESTED`: that module can move the MUX while the system runs.
 //!
-//! [`of`] reads only DMI, the PCI ids the kernel caches and the list of loaded modules: it calls no
+//! [`of`] reads only DMI, the PCI ids the kernel caches, the list of loaded modules and which
+//! devices the LenovoLegionLinux module's drivers hold (links, [`crate::lll`]): it calls no
 //! firmware, never wakes the NVIDIA GPU and works before udev. An unreadable or unknown value
 //! always means less.
 
+use std::time::Duration;
+
+use crate::lll::{self, Lll};
 use crate::model::{Capabilities, CustomLimit, Feature, GpuMode, ThermalMode, Unavailable};
 use crate::paths;
 use crate::profile::{HardwareProfile, PROFILE_82RG};
@@ -112,7 +122,7 @@ const TESTED: &[TestedModel] = &[TestedModel {
 const USER_TESTED: &[&str] = &[];
 
 /// A machine type whose owner tested functions through the mainline drivers alone, without a
-/// kernel module of ours (docs/ARCHITECTURE.md, rule 6). Every function is off unless its field
+/// kernel module of ours. Every function is off unless its field
 /// turns it on.
 #[derive(Debug, PartialEq, Eq)]
 pub struct MainlineModel {
@@ -163,12 +173,410 @@ fn mainline_model(sysfs: &Sysfs, machine_type: &str) -> Option<&'static Mainline
     None
 }
 
+/// A machine type whose fan readings through lenovo-wmi-other's hwmon device (Linux 7.0 and
+/// newer) another project or person confirmed in public: they follow what the fans do. The app
+/// shows them on the Dashboard and the Performance page too, read only
+/// ([`Support::firmware_fans`]). Nothing else changes: the status and the badge stay those of an
+/// untested model (a confirmation elsewhere is not "Tested by users"), the service offers nothing
+/// new, and `fanN_target` is never written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FanReadings {
+    /// DMI `product_name`; never one of `TESTED` or `MAINLINE_TESTED`.
+    pub(crate) machine_type: &'static str,
+    /// Who confirmed them: a project or a person, by the name they publish under.
+    pub by: &'static str,
+    /// Where, in a few characters that need no translation; the entry's comment has the link.
+    pub source: &'static str,
+}
+
+/// Machine types whose fan readings of lenovo-wmi-other another project or person confirmed in
+/// public, credited as facts. Each entry's comment has the link, the BIOS and the kernel of the
+/// confirmation. A confirmation of `fanN_target` would count for nothing here: it is never written.
+const FAN_READINGS_CONFIRMED: &[FanReadings] = &[
+    // Legion Y7000P IRX10. Its owner ran a game for about 10 minutes: fan1 and fan2 of
+    // lenovo_wmi_other went from 1700/1700 RPM at idle to 2300/2500 RPM under load (min 1700,
+    // max 5300, div 100 in the attached `sensors` output), while LenovoLegionLinux's own EC
+    // readings stayed where they were (AXFOX in LenovoLegionLinux issue #506,
+    // https://github.com/johnfanv2/LenovoLegionLinux/issues/506#issuecomment-5871509977; the idle
+    // readings and the dmesg with 83NN and the BIOS in #issuecomment-5870963484). LenovoLegionLinux
+    // records it in its docs/FEATURES_AND_TESTING.md, "Legion Y7000P IRX10 (83NN, S9CN)".
+    // BIOS S9CN19WW. Kernel not stated; 7.0 or newer, which has this hwmon device (another 83NN
+    // owner in the same issue ran 7.1.8 and 7.2.2). fanN_target was not tested.
+    FanReadings {
+        machine_type: "83NN",
+        by: "LenovoLegionLinux",
+        source: "GitHub #506",
+    },
+    // Legion 7 16IAX10. Kurt Borja wrote 3550 to fan1_target and fan2_target of the series that
+    // added this hwmon device (v9) on his 83KY; fan1_input and fan2_input then read 3500/3500 and
+    // the fans reached about the speed he asked for, https://lkml.iu.edu/2601.1/09306.html. His
+    // Tested-by on v10 7/7, https://lkml.iu.edu/hypermail/linux/kernel/2601.2/02701.html, went
+    // with v11 into the mainline commit 51ed34282f63, first in Linux 7.0,
+    // https://github.com/torvalds/linux/commit/51ed34282f63fab5b3996477cc56135eb4de5284. Fans 1
+    // and 2 only on that SKU, with a fan test range of 1700 to 5700 RPM,
+    // https://lkml.iu.edu/hypermail/linux/kernel/2601.2/06566.html. BIOS not stated; kernel: the
+    // series' v9 and v10 on a base not stated (v11 is the one merged in 7.0). fanN_target failed
+    // on v9 (-EIO, read back 0), which v10 fixed,
+    // https://lkml.iu.edu/hypermail/linux/kernel/2601.2/06138.html; going back to automatic (0)
+    // was not tested on the 83KY.
+    FanReadings {
+        machine_type: "83KY",
+        by: "Kurt Borja",
+        source: "LKML",
+    },
+];
+
+/// The confirmation of the fan readings of a Lenovo machine type, if there is one.
+fn confirmed_fan_readings(machine_type: &str) -> Option<&'static FanReadings> {
+    FAN_READINGS_CONFIRMED
+        .iter()
+        .find(|m| m.machine_type == machine_type)
+}
+
+/// How the LenovoLegionLinux module reads a machine type's sensors, by the configuration its BIOS
+/// selects there (`access_method_temperature` and `access_method_fanspeed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LllAccess {
+    /// From the embedded controller's memory: no firmware call.
+    Ec,
+    /// Through WMI methods: each reading is a firmware call.
+    Wmi,
+}
+
+impl LllAccess {
+    /// How often the app reads each of the module's sensor files at most.
+    pub fn every(self) -> Duration {
+        match self {
+            Self::Ec => Duration::from_secs(1),
+            Self::Wmi => Duration::from_secs(5),
+        }
+    }
+}
+
+/// A machine type whose sensors through the LenovoLegionLinux module (its hwmon device
+/// `legion_hwmon`) that project confirmed in its documentation or its issues. The app reads them
+/// there, read only, and shows them on the Dashboard and the Performance page as "Sensors through
+/// LenovoLegionLinux" ([`Support::lll_sensors`]): only while that
+/// module is bound and ours is not, without `force`, and only its temperatures and fan speeds
+/// ([`crate::lll::is_sensor_file`]). Nothing else changes: the status and the badge stay those of
+/// an untested model, the service offers nothing new, and nothing of that module is written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LllSensors {
+    /// DMI `product_name`; never one of `TESTED`, `MAINLINE_TESTED` or `FAN_READINGS_CONFIRMED`.
+    pub(crate) machine_type: &'static str,
+    /// The first four characters of the BIOS versions by which the module picks the configuration
+    /// that was confirmed: with another BIOS family it may read elsewhere.
+    pub(crate) bios_prefix: &'static str,
+    pub access: LllAccess,
+    /// How many of its fans the Dashboard and the Performance page show, the first ones by number:
+    /// 1 or 2. Fewer than two where the source says that the second one reads another fan's speed.
+    pub fans: usize,
+    pub source: LllSource,
+}
+
+/// Where a confirmation of [`LLL_CONFIRMED`] is, in a few characters that need no translation; the
+/// entry's comment has the link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LllSource {
+    /// That project confirms them: in its documentation, or in an issue its documentation names.
+    Project(&'static str),
+    /// An owner of the laptop reported them in an issue of that project, whose own documentation
+    /// does not confirm them yet: the System page credits the owner, not the project.
+    Owner(&'static str),
+}
+
+impl LllSource {
+    /// Where, as the System page names it.
+    pub fn place(self) -> &'static str {
+        match self {
+            Self::Project(place) | Self::Owner(place) => place,
+        }
+    }
+}
+
+/// Where the documentation of LenovoLegionLinux v0.1.11 lists the sensors of the model.
+const LLL_MODELS_DOC: &str = "compatible-models.md";
+/// Where its notes of the tests, v0.1.11, tell how they were checked.
+const LLL_TESTING_DOC: &str = "FEATURES_AND_TESTING.md";
+
+/// Machine types whose sensors through the LenovoLegionLinux module that project confirmed, credited
+/// as facts. Each entry's comment has the link, what was shown and where the module reads them
+/// there, from its `kernel_module/legion-laptop.c` at v0.1.11 (`C` below,
+/// https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/kernel_module/legion-laptop.c): the
+/// embedded controller's memory (EC, cached 1 s) or WMI methods (each reading a firmware call,
+/// cached 5 s, the GPU temperature only while the GPU is awake). Every entry was looked for a
+/// report that contradicts it before it was kept; "weak" marks one whose evidence is thin, and says
+/// why.
+const LLL_CONFIRMED: &[LllSensors] = &[
+    // Legion Slim 5 16AHP9, BIOS NRCN (tested with NRCN20WW). Both fans went from 3500 to about
+    // 5000 RPM in a full-speed test, read with `sensors` (temperatures not named); LenovoLegionLinux
+    // 0.0.34 with a fix, Debian's kernel 6.12.111,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L25-L27;
+    // compatible-models.md L6 lists the sensors. WMI: `model_nrcn`, C L2518-L2519 (which way the
+    // build of the test read them is not said).
+    LllSensors {
+        machine_type: "83DH",
+        bios_prefix: "NRCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 Pro 16ACH6H, BIOS GKCN (GKCN58WW). Listed with sensors, fan curve and power profile,
+    // confirmed on two laptops, kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L9.
+    // Weak: that line, no issue. EC: GKCN selects `model_v0` (C L3770), C L770-L771.
+    LllSensors {
+        machine_type: "82JQ",
+        bios_prefix: "GKCN",
+        access: LllAccess::Ec,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // Legion 5 15ACH6H, BIOS GKCN (GKCN65WW). `legion_hwmon` checked: CPU, GPU and IC
+    // temperatures and both fans, with the GKCN configuration; kernel 7.2.9-1-cachyos, the module
+    // built from its main branch,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L1632-L1640.
+    // EC: `model_v0`, C L770-L771.
+    LllSensors {
+        machine_type: "82JU",
+        bios_prefix: "GKCN",
+        access: LllAccess::Ec,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 15ITH6H, BIOS H1CN (H1CN49WW, H1CN58WW). Listed with sensors, fan curve and power
+    // profile, kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L13.
+    // Weak: that line only. EC: `model_h1cn_8227`, chosen for the 82JH by name (C L3840), C
+    // L804-L805.
+    LllSensors {
+        machine_type: "82JH",
+        bios_prefix: "H1CN",
+        access: LllAccess::Ec,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // Legion Y7000 2021, BIOS H1CN (H1CN49WW). With the module's fix, on Linux 7.3.4,
+    // `legion_hwmon` shows fan and temperature readings; the GPU temperature reads 0 while the GPU
+    // sleeps and follows nvidia-smi once it is awake,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L717-L727
+    // (on 6.18.63 the same file records only that the probe succeeds); compatible-models.md L14
+    // lists the sensors. EC: `model_h1cn_8227` (C L3852), C L804-L805.
+    LllSensors {
+        machine_type: "82JK",
+        bios_prefix: "H1CN",
+        access: LllAccess::Ec,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 7 16ARHA7, BIOS K9CN (K9CN38WW, K9CN46WW). Sensors listed as confirmed, kernel not
+    // said, https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L18;
+    // its known-issues.md L13 says that the fan-curve failure of K9CN46WW leaves the sensors alone.
+    // Weak: no reading was posted. EC: `model_k9cn`, C L1703-L1704.
+    LllSensors {
+        machine_type: "82UH",
+        bios_prefix: "K9CN",
+        access: LllAccess::Ec,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // Legion Pro 5 16ARX8, BIOS LPCN (LPCN59WW). Checked through the module: in its Custom mode the
+    // fans settled at 1900 and 1800 RPM at 51 °C, as the table of level 2 says; kernel 7.2.9, module
+    // at dfb9d06,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L1835-L1843;
+    // compatible-models.md L25 lists the sensors. WMI: `model_lpcn`, C L1592-L1593.
+    LllSensors {
+        machine_type: "82WM",
+        bios_prefix: "LPCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 7 16IAX7, BIOS K1CN (K1CN48WW). Listed with sensors, fan curve and power profile,
+    // kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L28.
+    // Weak: that line only. WMI: `model_k1cn`, C L1395-L1396.
+    LllSensors {
+        machine_type: "82TD",
+        bios_prefix: "K1CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // Legion Pro 5 16IRX8, BIOS KWCN (KWCN54WW). Measured on Linux through the module's hwmon
+    // device: 4400 and 4600 RPM at level 9, 5400 and 5400 RPM at level 10; kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L83-L87;
+    // compatible-models.md L30 lists the sensors. WMI: `model_kwcn`, C L1049-L1050. The Pro 7
+    // 16IRX8H shares the BIOS family; its machine type is not said, so it is not listed.
+    LllSensors {
+        machine_type: "82WK",
+        bios_prefix: "KWCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion Pro 7 16IAX10H, BIOS Q7CN (Q7CN78WW). Its documentation lists the sensors, the third
+    // fan included,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L31;
+    // its notes of the tests have Verify steps, marked verified on Q7CN78WW with Linux 7.2.7, that
+    // include `sensors` showing the temperatures and fan speeds of `legion_hwmon`,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L259-L264,
+    // and fans 1 to 3 settle on the levels of their tables and stop at 0 RPM when idle (L189-L194).
+    // WMI: `model_q7cn`, C L3251-L3252.
+    LllSensors {
+        machine_type: "83F5",
+        bios_prefix: "Q7CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 16IAX10, BIOS Q6CN (Q6CN32WW, Q6CN79WW). CPU and GPU temperatures and fan speeds
+    // read through WMI agree with the ACPI path, checked again after reloads and a BIOS update
+    // (L408-L415); the EC's own bytes are no use on this laptop; Ubuntu 26.04, kernel 7.0.0-30 and
+    // -31,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L371-L376.
+    // WMI: `model_q6cn`, chosen for the 83NX by name (C L4365), C L2708-L2709.
+    LllSensors {
+        machine_type: "83NX",
+        bios_prefix: "Q6CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 15AHP10, BIOS RGCN (tested with RGCN34WW). Its documentation says that the runtime
+    // validation is in progress (compatible-models.md L36), so the credit is the owner's: in the
+    // issue, an owner with the RGCN configuration posted 53 °C for CPU and GPU and 2300 RPM for
+    // both fans from `legion_hwmon` and called the check a success, without comparing them with
+    // another tool; kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/issues/373#issuecomment-5800719419. WMI:
+    // `model_rgcn`, C L3437-L3438.
+    LllSensors {
+        machine_type: "83M0",
+        bios_prefix: "RGCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Owner("GitHub #373"),
+    },
+    // Legion Pro 5 16IAX10, BIOS Q6CN (Q6CN79WW). Its documentation says that the runtime
+    // validation is in progress (compatible-models.md L37), so the credit is the owner's: in the
+    // issue, an owner with the final 83F3 configuration found the temperatures of `legion_hwmon`
+    // within about 1 °C of coretemp under load and the fans in agreement with lenovo_wmi_other and
+    // the module's WMI readings; `fan1_max` reads 10000; Fedora 44 live, kernel 7.2.5-200.fc44, the
+    // module built from main at f71f088,
+    // https://github.com/johnfanv2/LenovoLegionLinux/issues/471#issuecomment-5764791435. WMI:
+    // `model_q6cn_f3`, C L2873-L2874.
+    LllSensors {
+        machine_type: "83F3",
+        bios_prefix: "Q6CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Owner("GitHub #471"),
+    },
+    // Legion 5 15IAX10, BIOS S2CN (S2CN26WW). Checked on an 83N2 with Linux 7.3.5 (CachyOS): CPU
+    // temperature and fan speeds through WMI; `temp2_input` has a value only for about 20 s after
+    // something asked the GPU; the fans went from 2300 to 3000 RPM in a test of the curve,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L541-L564.
+    // WMI: `model_s2cn`, C L2951-L2952; that configuration is not tied to the 83N2's name (the 83F0
+    // shares it), so only the 83N2 is listed.
+    LllSensors {
+        machine_type: "83N2",
+        bios_prefix: "S2CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // LOQ 15ARP10E, BIOS SUCN (SUCN15WW). Fan speeds and temperatures through WMI read on the laptop
+    // (its issue #666); the fans went from 1100 to 4300 RPM in a test that wrote levels; kernel not
+    // said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L1390-L1395.
+    // The firmware gives fan 1's speed for fan 2 as well (L1371-L1372, compatible-models.md L41),
+    // so only fan 1 is shown. WMI: `model_sucn`, C L2246-L2247.
+    LllSensors {
+        machine_type: "83S0",
+        bios_prefix: "SUCN",
+        access: LllAccess::Wmi,
+        fans: 1,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 15IRX10, BIOS QNCN (QNCN38WW). Checked on the laptop: the fans read 4600 and 1800
+    // RPM at the two ends of their table, and under a stepped CPU load the settled fan level never
+    // fell below the level that the table gives for the CPU temperature; the tool that read the
+    // speeds and the temperature is not named; kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L963-L986.
+    // WMI: `model_qncn`, C L1546-L1547.
+    LllSensors {
+        machine_type: "83LY",
+        bios_prefix: "QNCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion Pro 5 16IRX9, BIOS N0CN (N0CN32WW, N0CN35WW). Fan speeds and CPU and GPU temperatures
+    // through WMI confirmed on the laptop with both BIOS versions (its issue #497); kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L1229-L1231.
+    // WMI: `model_n0cn`, C L1153-L1154.
+    LllSensors {
+        machine_type: "83DF",
+        bios_prefix: "N0CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_TESTING_DOC),
+    },
+    // Legion 5 16IRX9 (Y7000P IRX9), BIOS NMCN (NMCN32WW). Sensors listed,
+    // https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L50;
+    // in its issue #676 (Arch, kernel 7.3.5-zen) the owner's debugfs fancurve output shows the GPU
+    // at 36 °C and the fans at 4500 and 4800 RPM while idle, which the owner takes as real (loud
+    // fans) without comparing them (the CPU's 98 °C there the owner later traced to the energy
+    // setting of the performance profile), https://github.com/johnfanv2/LenovoLegionLinux/issues/676.
+    // Weak: no `legion_hwmon` output and no line of the configuration were posted. WMI:
+    // `model_nmcn`, C L1231-L1232.
+    LllSensors {
+        machine_type: "83DG",
+        bios_prefix: "NMCN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // LOQ 15IAX9, BIOS NECN (NECN50WW). Sensors listed as confirmed, no issue named, kernel not
+    // said, https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/compatible-models.md?plain=1#L52.
+    // Weak: that line only. WMI: `model_necn_83gs`, chosen for the 83GS by name (C L4198), C
+    // L2063-L2064.
+    LllSensors {
+        machine_type: "83GS",
+        bios_prefix: "NECN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project(LLL_MODELS_DOC),
+    },
+    // Legion 5 15AHP11, BIOS T2CN (T2CN33WW). Its notes of the tests name the owner's readings in
+    // the issue (FEATURES_AND_TESTING.md L1270-L1271): with the T2CN configuration `legion_hwmon`
+    // showed 1300 and 1600 RPM, CPU 44 °C and GPU 35 °C, and a collaborator of the project called
+    // them right (#issuecomment-5522312972); kernel not said,
+    // https://github.com/johnfanv2/LenovoLegionLinux/issues/504#issuecomment-5522070200. Weak: not
+    // in compatible-models.md, and a day later the fans read 0 with no change of their sound noticed
+    // (#issuecomment-5534346352), which nobody explained. WMI: `model_t2cn`, C L2299-L2300.
+    LllSensors {
+        machine_type: "83Q7",
+        bios_prefix: "T2CN",
+        access: LllAccess::Wmi,
+        fans: 2,
+        source: LllSource::Project("GitHub #504"),
+    },
+];
+
+/// The entry of a machine type in [`LLL_CONFIRMED`], when the BIOS is of the family it names.
+fn lll_entry(machine_type: &str, bios: Option<&str>) -> Option<&'static LllSensors> {
+    LLL_CONFIRMED.iter().find(|entry| {
+        entry.machine_type == machine_type && bios.is_some_and(|b| b.starts_with(entry.bios_prefix))
+    })
+}
+
 /// DMI `sys_vendor` of every machine type above (the kernel module matches it too).
 const VENDOR: &str = "LENOVO";
 
-/// The kernel module of LenovoLegionLinux. It drives the same firmware settings: with it loaded,
-/// Custom mode and the fan curve would be changed by two programs.
-pub const LENOVO_LEGION_LINUX_MODULE: &str = "legion_laptop";
+/// The kernel module of LenovoLegionLinux. It drives the same firmware settings: with it bound to
+/// the laptop, Custom mode and the fan curve would be changed by two programs.
+pub const LENOVO_LEGION_LINUX_MODULE: &str = lll::MODULE;
 
 /// Stable [`Unavailable::code`] values of the gate.
 pub const CODE_NOT_TESTED: &str = "not-tested";
@@ -257,23 +665,35 @@ pub struct Support {
     /// type of `MAINLINE_TESTED` whose entry has Custom).
     pub tested_bios: Option<&'static str>,
     dgpu: Dgpu,
-    /// The LenovoLegionLinux module is loaded.
+    /// The LenovoLegionLinux module is bound to the laptop ([`Lll::bound`]).
     conflict: bool,
+    /// What the system shows of that module.
+    lll: Lll,
     /// The entry of `MAINLINE_TESTED`, never on a machine type of `TESTED`.
     mainline: Option<&'static MainlineModel>,
+    /// The confirmation of the fan readings by another project or person
+    /// (`FAN_READINGS_CONFIRMED`), only where neither `TESTED` nor `MAINLINE_TESTED` names the
+    /// machine type.
+    fan_readings: Option<&'static FanReadings>,
+    /// The confirmation of the sensors by LenovoLegionLinux (`LLL_CONFIRMED`), for this BIOS
+    /// family, only where none of the lists above names the machine type.
+    lll_confirmed: Option<&'static LllSensors>,
+    /// Its module may be read for them now ([`lll::sensors_dir`]).
+    lll_ready: bool,
 }
 
-/// What this laptop may use. Reads DMI, the cached PCI ids and `/sys/module` only.
+/// What this laptop may use. Reads DMI, the cached PCI ids, `/sys/module`, the links of the
+/// LenovoLegionLinux module's two drivers and the `driver` link of GameZone's WMI device
+/// ([`Lll::detect`]), and, on a machine type of `LLL_CONFIRMED` alone, the kernel release, whether
+/// our module shows a sign of being there and the `name` of each hwmon device
+/// ([`lll::sensors_dir`]). No firmware call, nothing that wakes the GPU.
 pub fn of(sysfs: &Sysfs) -> Support {
     let dmi = |path: &str| read_trimmed(&sysfs.path(path)).filter(|s| !s.is_empty());
     let lenovo = dmi(paths::DMI_SYS_VENDOR).as_deref() == Some(VENDOR);
     let machine_type = sysfs.machine_type().filter(|_| lenovo);
-    let conflict = std::fs::symlink_metadata(
-        sysfs
-            .path(paths::SYS_MODULE)
-            .join(LENOVO_LEGION_LINUX_MODULE),
-    )
-    .is_ok();
+    let lll = Lll::detect(sysfs);
+    // Loaded alone it does nothing: Ubuntu 26.04's 0.0.20 on Linux 7.0 never binds.
+    let conflict = lll.bound();
     let tested = machine_type
         .as_deref()
         .and_then(|mt| TESTED.iter().find(|m| m.machine_type == mt));
@@ -293,6 +713,20 @@ pub fn of(sysfs: &Sysfs) -> Support {
             } else {
                 GpuControl::None
             };
+        // Fan readings that another project confirmed, where no entry of ours says more: the
+        // status stays as it is.
+        let fan_readings = machine_type
+            .as_deref()
+            .filter(|_| mainline.is_none())
+            .and_then(confirmed_fan_readings);
+        // Sensors that LenovoLegionLinux confirmed, where no list of ours says more. Its module
+        // picks its configuration by the BIOS family, so that one counts too.
+        let lll_confirmed = machine_type
+            .as_deref()
+            .filter(|_| mainline.is_none() && fan_readings.is_none())
+            .filter(|mt| LLL_CONFIRMED.iter().any(|e| e.machine_type == *mt))
+            .and_then(|mt| lll_entry(mt, dmi(paths::DMI_BIOS_VERSION).as_deref()));
+        let lll_ready = lll_confirmed.is_some() && lll::sensors_dir(sysfs).is_some();
         // Read only for an entry with Custom; the badge stays "Tested by users" ([`Support::case`]).
         let tested_bios = mainline.and_then(|m| m.custom.as_ref()).and_then(|custom| {
             let bios = dmi(paths::DMI_BIOS_VERSION);
@@ -316,7 +750,11 @@ pub fn of(sysfs: &Sysfs) -> Support {
             tested_bios,
             dgpu,
             conflict,
+            lll,
             mainline,
+            fan_readings,
+            lll_confirmed,
+            lll_ready,
         };
     };
     let dgpu = compare_dgpu(sysfs, model.dgpu);
@@ -342,7 +780,11 @@ pub fn of(sysfs: &Sysfs) -> Support {
         },
         dgpu,
         conflict,
+        lll,
         mainline: None,
+        fan_readings: None,
+        lll_confirmed: None,
+        lll_ready: false,
     };
     support.custom = support.custom_refusal().is_none();
     support
@@ -382,7 +824,11 @@ pub fn reference() -> Support {
         tested_bios: None,
         dgpu: Dgpu::Tested,
         conflict: false,
+        lll: Lll::default(),
         mainline: None,
+        fan_readings: None,
+        lll_confirmed: None,
+        lll_ready: false,
     }
 }
 
@@ -411,9 +857,36 @@ pub fn dgpu_known(machine_type: &str) -> bool {
 }
 
 impl Support {
-    /// The LenovoLegionLinux module is loaded.
+    /// The LenovoLegionLinux module is bound to the laptop: it changes the same settings. Loaded
+    /// but bound to nothing, it is not ([`Self::lll`]).
     pub fn conflicting_module(&self) -> bool {
         self.conflict
+    }
+
+    /// What the system showed of the LenovoLegionLinux module when the list was asked.
+    pub fn lll(&self) -> Lll {
+        self.lll
+    }
+
+    /// Why what the LenovoLegionLinux module changes too stays off, while it is bound.
+    pub fn lll_refusal(&self) -> Option<Refusal> {
+        self.conflict.then(conflict_refusal)
+    }
+
+    /// The confirmation of the sensors by LenovoLegionLinux for this machine type and BIOS family
+    /// (`LLL_CONFIRMED`), whether or not they may be read now: for the System page, which names
+    /// it, and the app's pages, which read them as it says.
+    pub fn lll_confirmed(&self) -> Option<&'static LllSensors> {
+        self.lll_confirmed
+    }
+
+    /// The sensors of the LenovoLegionLinux module may be read here:
+    /// the machine type and BIOS family have a confirmation, the module is bound to the device
+    /// of the running kernel and is 0.0.32 or newer, our kernel module shows no sign of being bound,
+    /// and there is exactly one `legion_hwmon` ([`lll::sensors_dir`]). Its `force` parameter, which
+    /// only root can read, [`Sysfs::capabilities`] asks as well (`Capabilities::lll_sensors`).
+    pub fn lll_sensors(&self) -> Option<&'static LllSensors> {
+        self.lll_confirmed.filter(|_| self.lll_ready)
     }
 
     /// Its owner tested this machine type with the mainline drivers alone: an entry of
@@ -423,9 +896,16 @@ impl Support {
     }
 
     /// The app may show the fan speeds of lenovo-wmi-other's hwmon device on the Dashboard and the
-    /// Performance page: its owner tested them.
+    /// Performance page: its owner tested them, or another project or person confirmed them in
+    /// public ([`Self::fan_readings_confirmed`]).
     pub fn firmware_fans(&self) -> bool {
-        self.mainline.is_some_and(|m| m.fan_speeds)
+        self.mainline.is_some_and(|m| m.fan_speeds) || self.fan_readings.is_some()
+    }
+
+    /// Who confirmed the fan readings of lenovo-wmi-other on this machine type, and where, when
+    /// that is why [`Self::firmware_fans`] holds: for the System page, which names them.
+    pub fn fan_readings_confirmed(&self) -> Option<&'static FanReadings> {
+        self.fan_readings
     }
 
     /// Which line of the status table this laptop is on. A missing graphics card goes before
@@ -482,8 +962,8 @@ impl Support {
     }
 
     /// Custom through lenovo-wmi-other on a listed machine type: its entry has it, the
-    /// LenovoLegionLinux module is not loaded (it changes the same settings), the GPU and the BIOS
-    /// are the tested ones. The order of [`Self::custom_refusal`].
+    /// LenovoLegionLinux module is not bound to the laptop ([`Lll::bound`]; it changes the same
+    /// settings), the GPU and the BIOS are the tested ones. The order of [`Self::custom_refusal`].
     fn mainline_custom_refusal(&self, model: &MainlineModel) -> Option<Refusal> {
         if model.custom.is_none() {
             return Some(not_tested());
@@ -509,10 +989,12 @@ impl Support {
         self.module_refusal().or_else(|| self.dgpu_refusal())
     }
 
-    /// Why the GPU modes stay off, when they do: as [`Self::gpu_refusal`], but on a machine type
-    /// of `MAINLINE_TESTED` whose owner tested them without our module (Hybrid, Hybrid-Auto and
-    /// iGPU only, [`GpuControl::WithoutMux`]) only while the LenovoLegionLinux module is loaded
-    /// (it can move the MUX while the system runs) or the GPU is not the tested one.
+    /// Why the GPU modes stay off, when they do: as [`Self::gpu_refusal`], and on a machine type
+    /// of our kernel module also while the LenovoLegionLinux module is bound (its `gsync` and
+    /// `igpumode` can move the MUX or eject the GPU while the system runs); on a machine type of
+    /// `MAINLINE_TESTED` whose owner tested them without our module (Hybrid, Hybrid-Auto and iGPU
+    /// only, [`GpuControl::WithoutMux`]) only while that module is bound or the GPU is not the
+    /// tested one.
     pub fn gpu_modes_refusal(&self) -> Option<Refusal> {
         match self.mainline {
             Some(model) if model.gpu_modes => {
@@ -522,6 +1004,7 @@ impl Support {
                     self.dgpu_refusal()
                 }
             }
+            _ if self.module && self.conflict => Some(conflict_refusal()),
             _ => self.gpu_refusal(),
         }
     }
@@ -572,12 +1055,20 @@ impl Support {
             refuse(caps, Feature::FanCurve, None, &refusal);
             refuse(caps, Feature::CustomLimits, None, &refusal);
         }
-        let Some(refusal) = self.gpu_refusal() else {
+        if let Some(refusal) = self.gpu_refusal() {
+            caps.gpu_overclock = None;
+            refuse(caps, Feature::GpuOverclock, None, &refusal);
+        }
+        let Some(refusal) = self.gpu_modes_refusal() else {
             return;
         };
-        caps.gpu_overclock = None;
-        refuse(caps, Feature::GpuOverclock, None, &refusal);
         match self.gpu_control {
+            // The LenovoLegionLinux module bound to a tested machine type: no mode at all, as it
+            // can move the MUX too.
+            _ if refusal.code == CODE_CONFLICTING_MODULE => {
+                caps.gpu_modes.clear();
+                refuse(caps, Feature::GpuMode, None, &refusal);
+            }
             GpuControl::Full => {}
             GpuControl::OnlyHybrid => {
                 let had_mux = caps.gpu_modes.contains(&GpuMode::Hybrid);
@@ -660,12 +1151,12 @@ fn not_tested() -> Refusal {
     )
 }
 
-/// Why something that the LenovoLegionLinux module changes too stays off while it is loaded.
+/// Why something that the LenovoLegionLinux module changes too stays off while it is bound.
 fn conflict_refusal() -> Refusal {
     Refusal::new(
         format!(
-            "the LenovoLegionLinux kernel module ({LENOVO_LEGION_LINUX_MODULE}) is loaded and \
-             changes the same settings"
+            "the LenovoLegionLinux kernel module ({LENOVO_LEGION_LINUX_MODULE}) is in use on this \
+             laptop and changes the same settings"
         ),
         CODE_CONFLICTING_MODULE,
     )
@@ -691,9 +1182,10 @@ fn pci_ids(dev: &std::path::Path) -> Option<(u16, u16)> {
 mod tests {
     use super::*;
     use crate::fake::{FakeLaptop, Model};
+    use crate::read;
 
     /// Every fake laptop: its status, the kernel module's features, Custom and the GPU.
-    const TREES: [(&str, ModelStatus, bool, bool, GpuControl); 15] = [
+    const TREES: [(&str, ModelStatus, bool, bool, GpuControl); 20] = [
         ("82rg", ModelStatus::Verified, true, true, GpuControl::Full),
         (
             "82rg-gpu-missing",
@@ -739,6 +1231,13 @@ mod tests {
             GpuControl::None,
         ),
         (
+            "83nn-linux-7.2",
+            ModelStatus::Basic,
+            false,
+            false,
+            GpuControl::None,
+        ),
+        (
             "linux-6.12",
             ModelStatus::Basic,
             false,
@@ -747,6 +1246,29 @@ mod tests {
         ),
         (
             "lll-0.0.20-6.18",
+            ModelStatus::Basic,
+            false,
+            false,
+            GpuControl::None,
+        ),
+        // Loaded, bound to nothing: as without it.
+        (
+            "lll-0.0.20-7.0-unbound",
+            ModelStatus::Verified,
+            true,
+            true,
+            GpuControl::Full,
+        ),
+        // Bound: Custom off (and the GPU modes, `Support::restrict`).
+        (
+            "lll-0.1.11-7.0",
+            ModelStatus::Verified,
+            true,
+            false,
+            GpuControl::Full,
+        ),
+        (
+            "lll-0.1.11-7.3-83n2",
             ModelStatus::Basic,
             false,
             false,
@@ -787,6 +1309,13 @@ mod tests {
             false,
             GpuControl::None,
         ),
+        (
+            "wmi-other-battery-7.2",
+            ModelStatus::Basic,
+            false,
+            false,
+            GpuControl::None,
+        ),
     ];
 
     #[test]
@@ -802,7 +1331,10 @@ mod tests {
             assert_eq!(support.gpu_control, gpu, "{name}");
             assert_eq!(support.custom, support.custom_refusal().is_none(), "{name}");
             // The profile only where the machine type and the graphics card were tested.
-            let profiled = matches!(name, "82rg" | "82rg-other-bios");
+            let profiled = matches!(
+                name,
+                "82rg" | "82rg-other-bios" | "lll-0.0.20-7.0-unbound" | "lll-0.1.11-7.0"
+            );
             assert_eq!(support.profile.is_some(), profiled, "{name}");
             assert_eq!(
                 support.tested_bios,
@@ -812,7 +1344,28 @@ mod tests {
             // Only the fake laptops of the test-only entry are on the mainline list.
             let listed = name.starts_with("mainline-tested");
             assert_eq!(support.mainline_tested(), listed, "{name}");
-            assert_eq!(support.firmware_fans(), listed, "{name}");
+            // The fan readings that others confirmed: the 83NN and the 83KY (two-handlers-6.18 is
+            // one too), whatever the kernel.
+            let confirmed = matches!(
+                name,
+                "83nn-linux-7.2" | "83ky-linux-6.17" | "two-handlers-6.18"
+            );
+            assert_eq!(
+                support.fan_readings_confirmed().is_some(),
+                confirmed,
+                "{name}"
+            );
+            assert_eq!(support.firmware_fans(), listed || confirmed, "{name}");
+            // The sensors that LenovoLegionLinux confirmed: the 82WM, the 83F5 and the 83N2 with
+            // their BIOS families, read only on the 83N2, where that module is bound.
+            let lll = name == "lll-0.1.11-7.3-83n2";
+            let lll_listed = lll
+                || matches!(
+                    name,
+                    "82wm-linux-7.3" | "83f5" | "83f5-linux-7.2" | "wmi-other-battery-7.2"
+                );
+            assert_eq!(support.lll_confirmed().is_some(), lll_listed, "{name}");
+            assert_eq!(support.lll_sensors().is_some(), lll, "{name}");
             assert_eq!(support.mainline_custom_limits().is_some(), listed, "{name}");
             if !listed {
                 assert_eq!(
@@ -854,20 +1407,60 @@ mod tests {
         }
     }
 
+    /// The code of the entry of `feature` (and `value`).
+    fn code_of(caps: &Capabilities, feature: Feature, value: Option<&str>) -> Option<String> {
+        caps.unavailable
+            .iter()
+            .find(|u| u.feature == feature && u.value.as_deref() == value)
+            .map(|u| u.code.clone())
+    }
+
+    /// Loaded but bound to nothing (Ubuntu 26.04's 0.0.20 on Linux 7.0), the LenovoLegionLinux
+    /// module keeps nothing off: the 82RG offers what it offers without it.
     #[test]
-    fn the_lenovo_legion_linux_module_turns_custom_and_the_curve_off() {
+    fn the_lenovo_legion_linux_module_loaded_alone_changes_nothing() {
+        let idle = FakeLaptop::new("lll-0.0.20-7.0-unbound");
+        let support = of(idle.sysfs());
+        assert!(!support.conflicting_module() && support.lll().idle());
+        assert_eq!(support.lll_refusal(), None);
+        assert!(support.custom && support.gpu_control == GpuControl::Full);
+        let reference = FakeLaptop::new("82rg");
+        assert_eq!(
+            idle.sysfs().capabilities(),
+            reference.sysfs().capabilities()
+        );
+        assert_eq!(idle.sysfs().state(), reference.sysfs().state());
+        // Its support differs only by what it saw of that module.
+        let mut without = support.clone();
+        without.lll = Lll::default();
+        assert_eq!(without, of(reference.sysfs()));
+    }
+
+    /// Bound to the laptop, the LenovoLegionLinux module turns Custom, its limits, the fan curve
+    /// and on the 82RG the GPU modes off (its `gsync` and `igpumode` can move the MUX); the rest
+    /// stays.
+    #[test]
+    fn the_lenovo_legion_linux_module_bound_turns_off_what_it_changes_too() {
         let laptop = FakeLaptop::new("82rg");
-        laptop.put("/sys/module/legion_laptop/refcnt", "0");
+        laptop.bind_lll();
         let support = of(laptop.sysfs());
         assert!(support.conflicting_module() && !support.custom);
+        assert!(support.lll().bound() && !support.lll().holds_gamezone());
         assert_eq!(support.gpu_control, GpuControl::Full);
+        assert_eq!(support.gpu_refusal(), None, "the overclock stays");
+        assert_eq!(
+            support.gpu_modes_refusal().unwrap().code,
+            CODE_CONFLICTING_MODULE
+        );
         let caps = laptop.sysfs().capabilities();
         assert!(!caps.thermal_modes.contains(&ThermalMode::Custom));
         assert!(caps.fan_curve.is_none() && caps.custom_limits.is_empty());
+        assert!(caps.gpu_modes.is_empty());
         for (feature, value) in [
             (Feature::ThermalMode, Some("custom")),
             (Feature::FanCurve, None),
             (Feature::CustomLimits, None),
+            (Feature::GpuMode, None),
         ] {
             let entry = caps
                 .unavailable
@@ -876,15 +1469,177 @@ mod tests {
                 .unwrap();
             assert_eq!(entry.code, CODE_CONFLICTING_MODULE, "{feature:?}");
             assert!(entry.reason.contains("LenovoLegionLinux"));
+            assert!(entry.reason.contains("in use"), "{}", entry.reason);
         }
-        // The rest stays.
+        // The rest stays: the sensors, the firmware settings, the overclock, the stock modes.
         assert!(caps.fan_sensors && caps.panel_overdrive && caps.fan_full_speed);
-        assert!(caps.gpu_overclock.is_some() && !caps.gpu_modes.is_empty());
-        // On the tree where it is loaded next to the mainline driver, the model is not tested
+        assert!(caps.gpu_overclock.is_some());
+        assert_eq!(
+            caps.thermal_modes,
+            [
+                ThermalMode::Quiet,
+                ThermalMode::Balanced,
+                ThermalMode::Performance
+            ]
+        );
+        // Its WMI driver bound alone counts too.
+        let laptop = FakeLaptop::new("lll-0.1.11-7.0");
+        laptop.remove("/sys/bus/platform/drivers/legion/legion");
+        let support = of(laptop.sysfs());
+        assert_eq!(support.lll().device, lll::Device::Unbound);
+        assert!(support.conflicting_module() && !support.custom);
+        // The GPU gone from the bus too: no mode at all, not even Hybrid.
+        let laptop = FakeLaptop::new("82rg-gpu-missing");
+        laptop.bind_lll();
+        let caps = laptop.sysfs().capabilities();
+        assert!(caps.gpu_modes.is_empty());
+        assert_eq!(
+            code_of(&caps, Feature::GpuMode, None).as_deref(),
+            Some(CODE_CONFLICTING_MODULE)
+        );
+        assert_eq!(code_of(&caps, Feature::GpuMode, Some("dgpu")), None);
+        // On the tree where it is bound next to the mainline driver, the model is not tested
         // in the first place.
         let lll = of(FakeLaptop::new("lll-0.0.20-6.18").sysfs());
         assert!(lll.conflicting_module());
         assert_eq!(lll.custom_refusal().unwrap().code, CODE_NOT_TESTED);
+        assert_eq!(lll.gpu_modes_refusal().unwrap().code, CODE_NOT_TESTED);
+    }
+
+    /// Where its `legion_wmi` holds GameZone's WMI device, the kernel has no GameZone handler in
+    /// that boot: no thermal mode is offered or read, with that reason, also on the 82RG.
+    #[test]
+    fn the_lenovo_legion_linux_module_holding_gamezone_leaves_no_thermal_mode() {
+        let laptop = FakeLaptop::new("lll-0.1.11-7.0");
+        let support = of(laptop.sysfs());
+        assert!(support.lll().holds_gamezone() && support.conflicting_module());
+        let caps = laptop.sysfs().capabilities();
+        assert!(caps.thermal_modes.is_empty());
+        let entry = caps
+            .unavailable
+            .iter()
+            .find(|u| u.feature == Feature::ThermalMode && u.value.is_none())
+            .unwrap();
+        assert_eq!(entry.code, read::CODE_GAMEZONE_HELD);
+        assert!(entry.reason.contains("legion_wmi") && entry.reason.contains("GameZone"));
+        // No entry of Custom of its own: the reason for every mode says it.
+        assert_eq!(code_of(&caps, Feature::ThermalMode, Some("custom")), None);
+        assert_eq!(laptop.sysfs().state().thermal_mode, None);
+        // The rest as with the module only bound.
+        assert!(caps.fan_sensors && caps.gpu_modes.is_empty() && caps.fan_curve.is_none());
+        // Let go, but the kernel's driver did not take it: only the module's handler is left, so
+        // still none (`lll-handler-only`).
+        let device = "/sys/bus/wmi/devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0";
+        laptop.remove(&format!("{device}/driver"));
+        let caps = laptop.sysfs().capabilities();
+        assert!(caps.thermal_modes.is_empty());
+        assert_eq!(
+            code_of(&caps, Feature::ThermalMode, None).as_deref(),
+            Some(read::CODE_LLL_HANDLER_ONLY)
+        );
+        // Given back to the kernel's driver, with its handler (another start): the modes are there
+        // again.
+        let gamezone = "/sys/class/platform-profile/platform-profile-1";
+        laptop.put(&format!("{gamezone}/name"), "lenovo-wmi-gamezone\n");
+        laptop.put(
+            &format!("{gamezone}/choices"),
+            "low-power balanced performance max-power custom\n",
+        );
+        laptop.put(&format!("{gamezone}/profile"), "balanced\n");
+        std::os::unix::fs::symlink(
+            "../../drivers/lenovo_wmi_gamezone",
+            laptop.sysfs().path(&format!("{device}/driver")),
+        )
+        .unwrap();
+        let caps = laptop.sysfs().capabilities();
+        assert_eq!(
+            caps.thermal_modes,
+            [
+                ThermalMode::Quiet,
+                ThermalMode::Balanced,
+                ThermalMode::Performance
+            ]
+        );
+    }
+
+    /// Bound while the kernel has no GameZone handler for another reason (its driver not loaded,
+    /// GameZone's WMI device without a driver or with another one): only the module's own handler
+    /// would get a mode, an untested firmware call, so none is offered or read either, with a
+    /// reason of its own. Loaded alone, or next to GameZone's handler, it keeps them as before.
+    #[test]
+    fn the_lenovo_legion_linux_handler_alone_gets_no_thermal_mode() {
+        use crate::profiles::ModeReading;
+        let device = "/sys/bus/wmi/devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0";
+        // The 83N2's configuration leaves GameZone's device to the kernel; lenovo_wmi_gamezone
+        // left out (blacklisted, or not built), only the module's handler `lenovo-legion` is left.
+        let without_gamezone = || {
+            let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+            laptop.remove("/sys/class/platform-profile/platform-profile-0");
+            laptop.remove("/sys/bus/wmi/drivers/lenovo_wmi_gamezone");
+            laptop.remove(&format!("{device}/driver"));
+            laptop
+        };
+        let quiet_balanced_performance = [
+            ThermalMode::Quiet,
+            ThermalMode::Balanced,
+            ThermalMode::Performance,
+        ];
+        let laptop = without_gamezone();
+        let refused = |laptop: &FakeLaptop, gamezone: lll::GameZone| {
+            let support = of(laptop.sysfs());
+            assert!(support.lll().bound() && !support.lll().holds_gamezone());
+            assert_eq!(support.lll().gamezone, gamezone);
+            let caps = laptop.sysfs().capabilities();
+            assert!(caps.thermal_modes.is_empty(), "{gamezone:?}");
+            let entry = caps
+                .unavailable
+                .iter()
+                .find(|u| u.feature == Feature::ThermalMode && u.value.is_none())
+                .unwrap();
+            assert_eq!(entry.code, read::CODE_LLL_HANDLER_ONLY);
+            assert_eq!(entry.reason, read::LLL_HANDLER_ONLY_REASON);
+            assert_eq!(code_of(&caps, Feature::ThermalMode, Some("custom")), None);
+            // Not read either: the legacy file would ask the module's handler.
+            for name in ["low-power", "performance"] {
+                laptop.put(paths::PLATFORM_PROFILE, name);
+                assert_eq!(laptop.sysfs().mode_reading(), ModeReading::default());
+                assert_eq!(laptop.sysfs().state().thermal_mode, None);
+            }
+        };
+        refused(&laptop, lll::GameZone::Unbound);
+        // Another driver holds GameZone's device: the same.
+        std::os::unix::fs::symlink(
+            "../../drivers/other_wmi",
+            laptop.sysfs().path(&format!("{device}/driver")),
+        )
+        .unwrap();
+        refused(&laptop, lll::GameZone::Other);
+        // The sensors stay as the support list says: this changes the thermal modes alone.
+        assert!(of(laptop.sysfs()).lll_sensors().is_some());
+        // No longer bound (loaded alone): the legacy list, as before.
+        let laptop = without_gamezone();
+        laptop.remove("/sys/bus/platform/drivers/legion/legion");
+        laptop.remove("/sys/bus/wmi/drivers/legion_wmi/D320289E-8FEA-41E0-86F9-611D83151B5F");
+        assert!(of(laptop.sysfs()).lll().idle());
+        let caps = laptop.sysfs().capabilities();
+        assert_eq!(caps.thermal_modes, quiet_balanced_performance);
+        laptop.put(paths::PLATFORM_PROFILE, "low-power");
+        assert_eq!(laptop.sysfs().mode_reading().mode, Some(ThermalMode::Quiet));
+        // Bound next to GameZone's handler, as the tree has it: offered (both handlers get a legacy
+        // write; that is for a later decision).
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let caps = laptop.sysfs().capabilities();
+        assert_eq!(caps.thermal_modes, quiet_balanced_performance);
+        // No handler at all (its own turned off too): nothing to answer, the usual reason.
+        let laptop = without_gamezone();
+        laptop.remove("/sys/class/platform-profile");
+        laptop.remove(paths::PLATFORM_PROFILE);
+        laptop.remove(paths::PLATFORM_PROFILE_CHOICES);
+        let caps = laptop.sysfs().capabilities();
+        assert_ne!(
+            code_of(&caps, Feature::ThermalMode, None).as_deref(),
+            Some(read::CODE_LLL_HANDLER_ONLY)
+        );
     }
 
     #[test]
@@ -927,6 +1682,8 @@ mod tests {
                 assert_eq!(flag, support.module, "{name}");
             }
             let modes: &[GpuMode] = match support.gpu_control {
+                // The LenovoLegionLinux module bound: none.
+                _ if support.module && support.conflicting_module() => &[],
                 GpuControl::Full => &[GpuMode::Hybrid, GpuMode::Dgpu],
                 GpuControl::OnlyHybrid | GpuControl::WithoutMux => &[GpuMode::Hybrid],
                 GpuControl::None => &[],
@@ -1066,7 +1823,7 @@ mod tests {
         for name in Model::names() {
             let support = of(FakeLaptop::new(&name).sysfs());
             let case = match name.as_str() {
-                "82rg" => Case::Verified,
+                "82rg" | "lll-0.0.20-7.0-unbound" | "lll-0.1.11-7.0" => Case::Verified,
                 "82rg-other-bios" => Case::OtherBios("JUCN68WW"),
                 "82rg-rtx3060" => Case::OtherGpu,
                 "82rg-gpu-missing" => Case::GpuNotFound,
@@ -1351,7 +2108,7 @@ mod tests {
             ),
             (
                 "the LenovoLegionLinux module",
-                |l, _| l.put("/sys/module/legion_laptop/refcnt", "0"),
+                |l, _| l.bind_lll(),
                 ModelStatus::UserTested,
                 CODE_CONFLICTING_MODULE,
             ),
@@ -1377,10 +2134,13 @@ mod tests {
         std::fs::rename(laptop.sysfs().path(dgpu), moved).unwrap();
         assert_eq!(of(laptop.sysfs()).gpu_control, GpuControl::WithoutMux);
 
-        // Everywhere else the GPU modes have the reasons they had.
+        // Everywhere else the GPU modes have the reasons they had, but where the
+        // LenovoLegionLinux module is bound to a machine type of our module.
         for name in Model::names() {
             let support = of(FakeLaptop::new(&name).sysfs());
-            if !name.starts_with("mainline-tested") {
+            if support.module && support.conflicting_module() {
+                assert_eq!(support.gpu_modes_refusal(), support.lll_refusal(), "{name}");
+            } else if !name.starts_with("mainline-tested") {
                 assert_eq!(support.gpu_modes_refusal(), support.gpu_refusal(), "{name}");
             }
         }
@@ -1491,7 +2251,7 @@ mod tests {
             ),
             (
                 "the LenovoLegionLinux module",
-                |l, _| l.put("/sys/module/legion_laptop/refcnt", "0"),
+                |l, _| l.bind_lll(),
                 CODE_CONFLICTING_MODULE,
                 false,
             ),
@@ -1557,6 +2317,295 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The machine types of the confirmed fan readings: exactly the two whose sources were checked,
+    /// each once, as Lenovo writes them, never one with an entry of its own (tested by the project
+    /// or by its owner), each with a short credit and no link.
+    #[test]
+    fn the_confirmed_fan_readings_keep_their_rules() {
+        let mut seen = Vec::new();
+        for entry in FAN_READINGS_CONFIRMED {
+            let mt = entry.machine_type;
+            assert!(!seen.contains(&mt), "{mt}: twice");
+            seen.push(mt);
+            let lenovo = mt.len() == 4
+                && mt
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+            assert!(lenovo, "{mt}: not a machine type");
+            assert!(!TESTED.iter().any(|m| m.machine_type == mt), "{mt}");
+            let mut mainline = MAINLINE_TESTED.iter().chain(crate::fake::MAINLINE_TESTED);
+            assert!(!mainline.any(|m| m.machine_type == mt), "{mt}");
+            for text in [entry.by, entry.source] {
+                assert!(
+                    !text.trim().is_empty() && text.len() <= 24,
+                    "{mt}: {text:?}"
+                );
+                assert!(!text.contains("://") && !text.contains(['{', '}']), "{mt}");
+            }
+            assert_eq!(confirmed_fan_readings(mt), Some(entry));
+        }
+        assert_eq!(seen, ["83NN", "83KY"]);
+        assert_eq!(confirmed_fan_readings("83nn"), None, "as Lenovo writes it");
+        assert_eq!(confirmed_fan_readings("82RG"), None);
+    }
+
+    /// A confirmation of the fan readings turns on those readings in the app and nothing else: the
+    /// support, the capabilities and the state are those of the same laptop under an untested
+    /// machine type, the badge included.
+    #[test]
+    fn confirmed_fan_readings_change_nothing_but_the_fans() {
+        let untested = FakeLaptop::new("83nn-linux-7.2");
+        untested.put(paths::DMI_PRODUCT_NAME, "83F5");
+        let basic = of(untested.sysfs());
+        assert!(!basic.firmware_fans() && basic.fan_readings_confirmed().is_none());
+        assert_eq!(basic.case(), Case::NotTested);
+        for machine_type in ["83NN", "83KY"] {
+            let laptop = FakeLaptop::new("83nn-linux-7.2");
+            laptop.put(paths::DMI_PRODUCT_NAME, machine_type);
+            let support = of(laptop.sysfs());
+            assert!(support.firmware_fans(), "{machine_type}");
+            let confirmed = support.fan_readings_confirmed().unwrap();
+            assert_eq!(confirmed.machine_type, machine_type);
+            assert_eq!(support.status, ModelStatus::Basic, "{machine_type}");
+            assert_eq!(support.case(), Case::NotTested, "{machine_type}");
+            assert!(!support.mainline_tested() && !support.module && !support.custom);
+            assert!(!module_known(laptop.sysfs()), "{machine_type}");
+            let mut without = support.clone();
+            without.fan_readings = None;
+            assert_eq!(without, basic, "{machine_type}");
+            assert_same_answers(
+                &laptop.sysfs().capabilities(),
+                &untested.sysfs().capabilities(),
+            );
+            assert_eq!(laptop.sysfs().state(), untested.sysfs().state());
+        }
+        // The service offers the same as on the untested twin.
+        let laptop = FakeLaptop::new("83nn-linux-7.2");
+        let twin = FakeLaptop::new("83f5-linux-7.2");
+        assert!(of(laptop.sysfs()).firmware_fans() && !of(twin.sysfs()).firmware_fans());
+        let without_bios = |caps: Capabilities| Capabilities {
+            bios_version: String::new(),
+            ..caps
+        };
+        assert_same_answers(
+            &without_bios(laptop.sysfs().capabilities()),
+            &without_bios(twin.sysfs().capabilities()),
+        );
+    }
+
+    /// The confirmation counts only for a Lenovo of that machine type; it reads the same with the
+    /// LenovoLegionLinux module loaded, as reading the fans changes nothing.
+    #[test]
+    fn confirmed_fan_readings_need_lenovo_and_the_machine_type() {
+        for vendor in [Some("Lenovo Group"), None] {
+            let laptop = FakeLaptop::new("83nn-linux-7.2");
+            match vendor {
+                Some(vendor) => laptop.put(paths::DMI_SYS_VENDOR, vendor),
+                None => laptop.remove(paths::DMI_SYS_VENDOR),
+            }
+            let support = of(laptop.sysfs());
+            assert!(!support.firmware_fans(), "{vendor:?}");
+            assert!(support.fan_readings_confirmed().is_none(), "{vendor:?}");
+        }
+        for machine_type in ["83nn", "83NNX", ""] {
+            let laptop = FakeLaptop::new("83nn-linux-7.2");
+            laptop.put(paths::DMI_PRODUCT_NAME, machine_type);
+            assert!(!of(laptop.sysfs()).firmware_fans(), "{machine_type:?}");
+        }
+        let laptop = FakeLaptop::new("83nn-linux-7.2");
+        laptop.bind_lll();
+        let support = of(laptop.sysfs());
+        assert!(support.conflicting_module() && support.firmware_fans());
+        // The tested laptop keeps what it had, and so does a listed model: their own entries.
+        assert_eq!(reference().fan_readings_confirmed(), None);
+        let listed = of(FakeLaptop::new("mainline-tested").sysfs());
+        assert!(listed.firmware_fans() && listed.fan_readings_confirmed().is_none());
+    }
+
+    /// The machine types whose sensors LenovoLegionLinux confirmed: exactly the twenty whose sources
+    /// were checked, each once, as Lenovo writes them, with the BIOS family as Lenovo writes it,
+    /// never one with an entry of its own, each with a short credit and no link.
+    #[test]
+    fn the_lll_confirmed_list_keeps_its_rules() {
+        let mut seen = Vec::new();
+        for entry in LLL_CONFIRMED {
+            let mt = entry.machine_type;
+            assert!(!seen.contains(&mt), "{mt}: twice");
+            seen.push(mt);
+            let lenovo = |s: &str| {
+                s.len() == 4
+                    && s.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            };
+            assert!(lenovo(mt), "{mt}: not a machine type");
+            assert!(lenovo(entry.bios_prefix), "{mt}: {}", entry.bios_prefix);
+            assert!(entry.bios_prefix.ends_with("CN"), "{mt}");
+            assert!(!TESTED.iter().any(|m| m.machine_type == mt), "{mt}");
+            let mut mainline = MAINLINE_TESTED.iter().chain(crate::fake::MAINLINE_TESTED);
+            assert!(!mainline.any(|m| m.machine_type == mt), "{mt}");
+            assert!(confirmed_fan_readings(mt).is_none(), "{mt}");
+            let source = entry.source.place();
+            assert!(!source.trim().is_empty() && source.len() <= 24, "{mt}");
+            assert!((1..=2).contains(&entry.fans), "{mt}");
+            assert!(
+                !source.contains("://") && !source.contains(['{', '}']),
+                "{mt}"
+            );
+            let bios = format!("{}26WW", entry.bios_prefix);
+            assert_eq!(lll_entry(mt, Some(&bios)), Some(entry));
+            assert_eq!(lll_entry(mt, Some("XXCN26WW")), None, "{mt}");
+            assert_eq!(lll_entry(mt, None), None, "{mt}");
+        }
+        assert_eq!(
+            seen,
+            [
+                "83DH", "82JQ", "82JU", "82JH", "82JK", "82UH", "82WM", "82TD", "82WK", "83F5",
+                "83NX", "83M0", "83F3", "83N2", "83S0", "83LY", "83DF", "83DG", "83GS", "83Q7"
+            ]
+        );
+        // Where the module reads in the EC, and where through WMI.
+        let ec: Vec<&str> = LLL_CONFIRMED
+            .iter()
+            .filter(|e| e.access == LllAccess::Ec)
+            .map(|e| e.machine_type)
+            .collect();
+        assert_eq!(ec, ["82JQ", "82JU", "82JH", "82JK", "82UH"]);
+        // Fan 2 of the 83S0 reads fan 1's speed; the 83M0 and 83F3 only their owners confirmed, in
+        // that project's issues; the 83Q7's issue its notes of the tests name.
+        let only = |keep: fn(&LllSensors) -> bool| -> Vec<&str> {
+            let entries = LLL_CONFIRMED.iter().filter(|e| keep(e));
+            entries.map(|e| e.machine_type).collect()
+        };
+        assert_eq!(only(|e| e.fans != 2), ["83S0"]);
+        assert_eq!(
+            only(|e| matches!(e.source, LllSource::Owner(_))),
+            ["83M0", "83F3"]
+        );
+        assert_eq!(
+            lll_entry("83Q7", Some("T2CN33WW")).unwrap().source,
+            LllSource::Project("GitHub #504")
+        );
+        assert_eq!(LllAccess::Ec.every(), Duration::from_secs(1));
+        assert_eq!(LllAccess::Wmi.every(), Duration::from_secs(5));
+        assert_eq!(
+            lll_entry("83n2", Some("S2CN26WW")),
+            None,
+            "as Lenovo writes it"
+        );
+        assert_eq!(lll_entry("82RG", Some("JUCN68WW")), None);
+    }
+
+    /// The sensors through LenovoLegionLinux need every precondition:
+    /// the machine type with its BIOS family, that module bound to the device of the running
+    /// kernel and 0.0.32 or newer, ours not bound, one legion_hwmon, and for the service `force=N`.
+    #[test]
+    fn the_sensors_through_lll_need_every_precondition() {
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let support = of(laptop.sysfs());
+        let entry = support.lll_sensors().unwrap();
+        assert_eq!(entry.machine_type, "83N2");
+        assert_eq!(entry.access, LllAccess::Wmi);
+        assert_eq!(entry.source, LllSource::Project("FEATURES_AND_TESTING.md"));
+        assert_eq!(entry.fans, 2);
+        let caps = laptop.sysfs().capabilities();
+        assert!(caps.lll_sensors);
+        // For the load whose `force` was read.
+        assert!(caps.lll_instance.is_some());
+        assert_eq!(caps.lll_instance, lll::instance(laptop.sysfs()));
+        type Change = fn(&FakeLaptop);
+        let cases: [(&str, Change); 10] = [
+            ("another BIOS family", |l| {
+                l.put(paths::DMI_BIOS_VERSION, "S9CN26WW\n")
+            }),
+            ("no BIOS version", |l| l.remove(paths::DMI_BIOS_VERSION)),
+            ("another vendor", |l| {
+                l.put(paths::DMI_SYS_VENDOR, "Lenovo Group\n")
+            }),
+            ("an unlisted machine type of that BIOS family", |l| {
+                l.put(paths::DMI_PRODUCT_NAME, "83F0\n")
+            }),
+            ("a machine type of the mainline list", |l| {
+                let listed = crate::fake::MAINLINE_FANS_MACHINE_TYPE;
+                l.put(paths::DMI_PRODUCT_NAME, &format!("{listed}\n"))
+            }),
+            ("our module bound too", FakeLaptop::bind_our_module),
+            ("that module not bound", |l| {
+                l.remove("/sys/bus/platform/drivers/legion/legion")
+            }),
+            ("a kernel before 7.0", |l| {
+                l.put(paths::KERNEL_RELEASE, "6.18.2\n")
+            }),
+            ("a release before 0.0.32", |l| {
+                l.remove("/sys/devices/platform/legion/fancurve_speed_unit")
+            }),
+            ("two devices called legion_hwmon", |l| {
+                l.put("/sys/class/hwmon/hwmon30/name", "legion_hwmon\n")
+            }),
+        ];
+        for (case, change) in cases {
+            let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+            change(&laptop);
+            assert_eq!(of(laptop.sysfs()).lll_sensors(), None, "{case}");
+            let caps = laptop.sysfs().capabilities();
+            assert!(!caps.lll_sensors && caps.lll_instance.is_none(), "{case}");
+        }
+        // `force` alone the support list cannot see (root's alone); the capabilities ask it.
+        let set_force = |laptop: &FakeLaptop, value: Option<&str>| {
+            let file = "/sys/module/legion_laptop/parameters/force";
+            laptop.remove(file);
+            match value {
+                Some(value) => laptop.put(file, value),
+                None => laptop.unreadable(file),
+            }
+        };
+        for force in [Some("Y\n"), None] {
+            let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+            set_force(&laptop, force);
+            assert!(of(laptop.sysfs()).lll_sensors().is_some(), "{force:?}");
+            let caps = laptop.sysfs().capabilities();
+            assert!(
+                !caps.lll_sensors && caps.lll_instance.is_none(),
+                "{force:?}"
+            );
+        }
+        // The 82RG is a tested machine type: never, also with the module bound and ours not.
+        let laptop = FakeLaptop::new("lll-0.1.11-7.0");
+        laptop.remove(paths::LCW_WMI_DIR);
+        laptop.remove("/sys/class/hwmon/hwmon11");
+        assert!(lll::sensors_dir(laptop.sysfs()).is_some());
+        assert_eq!(of(laptop.sysfs()).lll_sensors(), None);
+        assert_eq!(of(laptop.sysfs()).lll_confirmed(), None);
+    }
+
+    /// A confirmation of the sensors by LenovoLegionLinux turns on their reading in the app and
+    /// nothing else: the support, the capabilities and the state are those of the same laptop
+    /// under a machine type of the same BIOS family that is not listed, the badge included.
+    #[test]
+    fn the_sensors_through_lll_change_nothing_but_the_sensors() {
+        let listed = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let twin = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        twin.put(paths::DMI_PRODUCT_NAME, "83F0\n");
+        let support = of(listed.sysfs());
+        let basic = of(twin.sysfs());
+        assert!(support.lll_sensors().is_some() && basic.lll_sensors().is_none());
+        assert_eq!(support.case(), Case::NotTested);
+        assert_eq!(support.status, ModelStatus::Basic);
+        assert!(!support.firmware_fans() && !support.module && !support.custom);
+        let mut without = support.clone();
+        without.lll_confirmed = None;
+        without.lll_ready = false;
+        assert_eq!(without, basic);
+        let caps = listed.sysfs().capabilities();
+        assert!(caps.lll_sensors);
+        let others = Capabilities {
+            lll_sensors: false,
+            lll_instance: None,
+            ..caps
+        };
+        assert_same_answers(&others, &twin.sysfs().capabilities());
+        assert_eq!(listed.sysfs().state(), twin.sysfs().state());
     }
 
     #[test]

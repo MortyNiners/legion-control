@@ -13,6 +13,7 @@ use std::io::{self, Read as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+use crate::lll::{self, Lll};
 use crate::model::{
     BatteryInfo, BatteryMode, Capabilities, CustomLimit, DgpuPower, FAN_CURVE_POINTS, FanCurve,
     FanCurveLimits, FanReading, Feature, GpuAutoStatus, GpuBootMode, GpuBootStatus, GpuMode,
@@ -54,16 +55,51 @@ pub const CODE_GPU_BOOT_AFTER_RESTART: &str = "gpu-boot-after-restart";
 pub const CODE_GPU_BOOT_REQUEST_UNREAD: &str = "gpu-boot-request-unread";
 
 /// Why `custom` is not offered without the kernel module's slot initialisation
-/// (`custom_prepare`, docs/DESIGN.md).
+/// (`custom_prepare`).
 pub const CUSTOM_MODE_REASON: &str = "Custom mode needs the firmware CPU/GPU limit slots to be \
      initialised first (they are 0 after boot, which would give the GPU a 0 °C target); \
      the loaded kernel module cannot do that initialisation";
 
 /// Why `custom` and the Custom limits are not offered on a machine type of
 /// `support::MAINLINE_TESTED` whose owner tested Custom, when the kernel lacks a piece of it
-/// ([`CODE_NO_KERNEL_INTERFACE`]; docs/DESIGN.md 4.1.1).
+/// ([`CODE_NO_KERNEL_INTERFACE`]).
 pub const MAINLINE_CUSTOM_REASON: &str = "Custom mode through the standard drivers needs \
      GameZone's custom mode, lenovo-wmi-other's tested CPU limits and the CPU's temperature sensor";
+
+/// The LenovoLegionLinux module's WMI driver holds GameZone's WMI device: the kernel's
+/// `lenovo-wmi-gamezone` has none in this boot, so no thermal mode is offered, read or written
+/// (through that module's own handler they would be untested firmware calls).
+pub const CODE_GAMEZONE_HELD: &str = "gamezone-held";
+pub const GAMEZONE_HELD_REASON: &str = "the LenovoLegionLinux module's legion_wmi driver holds \
+     GameZone's WMI device in this boot, so the kernel's lenovo-wmi-gamezone driver is missing";
+
+/// The LenovoLegionLinux module is bound to the laptop and the kernel has no GameZone handler for
+/// another reason (its `lenovo-wmi-gamezone` not loaded, GameZone's WMI device without a driver or
+/// with another one): only that module's own platform-profile handler would get a thermal mode,
+/// so none is offered, read or written either ([`lll_thermal_refusal`]).
+pub const CODE_LLL_HANDLER_ONLY: &str = "lll-handler-only";
+pub const LLL_HANDLER_ONLY_REASON: &str = "the LenovoLegionLinux module is bound and the kernel's \
+     lenovo-wmi-gamezone driver is missing, so only that module's platform-profile handler would get \
+     the mode";
+
+/// Why the LenovoLegionLinux module keeps the thermal modes from being offered, read or written,
+/// when it does: its `legion_wmi` holds GameZone's WMI device ([`CODE_GAMEZONE_HELD`]), or it is
+/// bound while the kernel has no GameZone handler for another reason ([`CODE_LLL_HANDLER_ONLY`]).
+/// Either way only that module's own handler would get the name or answer the read, an untested
+/// firmware call. Where GameZone's handler is there too, the module
+/// keeps nothing here. Reads no file of the module.
+pub fn lll_thermal_refusal(lll: &Lll, profiles: &Profiles) -> Option<support::Refusal> {
+    let refusal = |reason: &str, code| support::Refusal {
+        reason: reason.to_owned(),
+        code,
+    };
+    if lll.holds_gamezone() {
+        return Some(refusal(GAMEZONE_HELD_REASON, CODE_GAMEZONE_HELD));
+    }
+    // Without any handler there is nothing it could answer.
+    (lll.bound() && !profiles.has_gamezone() && profiles.status() != Status::Missing)
+        .then(|| refusal(LLL_HANDLER_ONLY_REASON, CODE_LLL_HANDLER_ONLY))
+}
 
 /// Reason for kernel-module attributes that a loaded but older module (or firmware) lacks.
 pub const MODULE_TOO_OLD_REASON: &str =
@@ -422,7 +458,14 @@ impl Sysfs {
             reason: MAINLINE_CUSTOM_REASON.to_owned(),
             code: CODE_NO_KERNEL_INTERFACE.to_owned(),
         };
+        let lll_refusal = lll_thermal_refusal(&support.lll(), &profiles);
         match profiles.status() {
+            // The module's handler is all the kernel has: in this boot, or while it is bound.
+            _ if lll_refusal.is_some() => caps.unavailable.extend(
+                lll_refusal
+                    .iter()
+                    .map(|refusal| refusal.unavailable(Feature::ThermalMode, None)),
+            ),
             Status::Ready => {
                 for mode in profiles.modes() {
                     if mode == ThermalMode::Custom && !custom_prepared && !mainline_ready {
@@ -552,6 +595,12 @@ impl Sysfs {
                 });
             }
         }
+        // The module's `force` only now: the model report, which asks the support list, reads
+        // nothing of it. The app reads only the load whose `force` this was.
+        caps.lll_instance = support
+            .lll_sensors()
+            .and_then(|_| lll::unforced_instance(self));
+        caps.lll_sensors = caps.lll_instance.is_some();
         support.restrict(&mut caps);
         caps
     }
@@ -688,7 +737,7 @@ impl Sysfs {
 
     /// A snapshot with a thermal mode read before: everything else is read now. Reading the mode
     /// is a firmware call, so where nothing tells of a change it is read less often
-    /// (docs/ARCHITECTURE.md, safety rule 12). Our kernel module's files are read only on the
+    /// Our kernel module's files are read only on the
     /// machine types it was tested on ([`Self::module_in_use`]).
     pub fn state_with(&self, mode: ModeReading) -> State {
         let module = self.module_in_use();
@@ -765,7 +814,7 @@ impl Sysfs {
                 .and_then(|path| read_trimmed(&path))
                 .and_then(|t| parse_fan_curve(&t)),
             custom_limits,
-            // Daemon-only knowledge (docs/DESIGN.md): filled by legion-controld.
+            // Daemon-only knowledge: filled by legion-controld.
             thermal_warning: None,
             gpu_mode,
             gpu_mode_pending: None,
@@ -775,6 +824,8 @@ impl Sysfs {
             gpu_overclock_applied: None,
             power_source_modes: None,
             battery_mode_restore: None,
+            // Root's counter: only the service reads it (`paths::RAPL_ENERGY`).
+            cpu_power_watts: None,
         }
     }
 
@@ -991,9 +1042,23 @@ impl Sysfs {
         read_trimmed(&self.path(paths::DMI_PRODUCT_NAME)).filter(|s| !s.is_empty())
     }
 
-    /// The thermal mode and whether Extreme runs: one firmware call ([`profiles`]).
+    /// The thermal mode and whether Extreme runs: one firmware call ([`profiles`]). None while
+    /// only the LenovoLegionLinux module's handler would answer ([`lll_thermal_refusal`]): its
+    /// own handler would make the call.
     pub fn mode_reading(&self) -> ModeReading {
-        self.profiles().reading()
+        let profiles = self.profiles();
+        if lll_thermal_refusal(&Lll::detect(self), &profiles).is_some() {
+            return ModeReading::default();
+        }
+        profiles.reading()
+    }
+
+    /// Why no thermal mode may be read now, if the LenovoLegionLinux module keeps it from being
+    /// read ([`lll_thermal_refusal`]): for a reader of the mode other than [`Self::mode_reading`],
+    /// such as the service's watcher of the legacy `platform_profile`. Links, names and the lists
+    /// of the modes, no mode.
+    pub fn lll_mode_refusal(&self) -> Option<support::Refusal> {
+        lll_thermal_refusal(&Lll::detect(self), &self.profiles())
     }
 
     pub fn thermal_mode(&self) -> Option<ThermalMode> {
@@ -1046,6 +1111,15 @@ impl Sysfs {
             return None;
         }
         self.our_hwmon()
+    }
+
+    /// Our kernel module shows a sign of being bound, whether or not it is used here: it is
+    /// loaded, its hwmon device is there, or its WMI device has a driver (any driver there counts,
+    /// whatever its name: that fails closed). Links and names only.
+    pub fn our_module_present(&self) -> bool {
+        fs::symlink_metadata(self.path(paths::SYS_MODULE).join(KERNEL_MODULE_NAME)).is_ok()
+            || fs::symlink_metadata(self.path(paths::LCW_WMI_DIR).join("driver")).is_ok()
+            || self.our_hwmon().is_some()
     }
 
     /// [`Self::find_hwmon`] without asking whether the module is used here.
@@ -1395,7 +1469,7 @@ mod tests {
             self.put(&format!("{}/touchpad_lock", paths::LCW_WMI_DIR), "1\n");
         }
 
-        /// The attributes of our kernel module (docs/DESIGN.md 1), in Custom mode.
+        /// The attributes of our kernel module, in Custom mode.
         fn add_module_attributes(&self) {
             let dir = paths::LCW_WMI_DIR;
             for (attr, value) in [
@@ -1604,9 +1678,9 @@ mod tests {
         Option<&'static str>,
     );
 
-    /// Every fake laptop. Custom needs our kernel module (rule 3) and the tested configuration
+    /// Every fake laptop. Custom needs our kernel module and the tested configuration
     /// ([`crate::support`]), or a machine type whose owner tested it through lenovo-wmi-other.
-    const TREES: [Tree; 15] = [
+    const TREES: [Tree; 20] = [
         ("82rg", QBPC, Some("performance"), None),
         ("82rg-gpu-missing", QBP, Some("performance"), None),
         ("82rg-other-bios", QBP, Some("performance"), None),
@@ -1630,12 +1704,28 @@ mod tests {
             Some("balanced-performance"),
             Some("performance"),
         ),
+        (
+            "83nn-linux-7.2",
+            QBP,
+            Some("performance"),
+            Some("max-power"),
+        ),
         ("linux-6.12", &[], None, None),
         (
             "lll-0.0.20-6.18",
             QBP,
             Some("balanced-performance"),
             Some("performance"),
+        ),
+        // Loaded but not bound: the 82RG as without it.
+        ("lll-0.0.20-7.0-unbound", QBPC, Some("performance"), None),
+        // Its legion_wmi holds GameZone's WMI device: no mode, and none is read.
+        ("lll-0.1.11-7.0", &[], Some("performance"), None),
+        (
+            "lll-0.1.11-7.3-83n2",
+            QBP,
+            Some("performance"),
+            Some("max-power"),
         ),
         ("loq-bat1", QBP, Some("performance"), None),
         (
@@ -1657,6 +1747,12 @@ mod tests {
             Some("balanced-performance"),
             Some("performance"),
         ),
+        (
+            "wmi-other-battery-7.2",
+            QBP,
+            Some("performance"),
+            Some("max-power"),
+        ),
     ];
 
     #[test]
@@ -1670,13 +1766,14 @@ mod tests {
             let profiles = sysfs.profiles();
             assert_eq!(profiles.name(Performance), performance, "{name}");
             let read = profiles.read_path();
+            let held = Lll::detect(sysfs).holds_gamezone();
             for &mode in ThermalMode::ALL
                 .iter()
                 .filter(|m| profiles.name(**m).is_some())
             {
                 fs::write(&read, profiles.name(mode).unwrap()).unwrap();
                 let reading = ModeReading {
-                    mode: Some(mode),
+                    mode: (!held).then_some(mode),
                     extreme: false,
                 };
                 assert_eq!(sysfs.mode_reading(), reading, "{name} {mode:?}");
@@ -1706,7 +1803,7 @@ mod tests {
             laptop.bind_our_module();
             let sysfs = laptop.sysfs();
             assert!(sysfs.lcw_path(paths::GPU_MUX).is_file(), "{name}");
-            let tested = name.starts_with("82rg");
+            let tested = sysfs.machine_type().as_deref() == Some("82RG");
             assert_eq!(sysfs.module_in_use(), tested, "{name}");
             assert_eq!(sysfs.find_hwmon().is_some(), tested, "{name}");
             let state = sysfs.state();
@@ -2376,6 +2473,43 @@ mod tests {
         }
     }
 
+    /// Linux 7.2's lenovo-wmi-other on a Legion whose ideapad device has no battery methods: its
+    /// `charge_types` has Standard and Long_Life alone, so Normal and Conservation are offered and
+    /// Rapid charge is not. The same generic path as ideapad's, on BAT0 or BAT1; its
+    /// `charge_behaviour` is never read.
+    #[test]
+    fn the_charging_modes_of_lenovo_wmi_other_have_no_rapid_charge() {
+        let laptop = FakeLaptop::new("wmi-other-battery-7.2");
+        let sysfs = laptop.sysfs();
+        let caps = sysfs.capabilities();
+        assert_eq!(
+            caps.battery_modes,
+            [BatteryMode::Normal, BatteryMode::Conservation]
+        );
+        let said = |caps: &Capabilities| {
+            caps.unavailable
+                .iter()
+                .any(|u| u.feature == Feature::BatteryMode)
+        };
+        assert!(!said(&caps));
+        assert_eq!(sysfs.state().battery_mode, Some(BatteryMode::Normal));
+        assert_eq!(
+            sysfs.charge_types_path(),
+            Some(sysfs.path(paths::BAT_CHARGE_TYPES))
+        );
+        // Not read: the same answers while it cannot be.
+        let before = (caps.clone(), sysfs.state());
+        laptop.unreadable("/sys/class/power_supply/BAT0/charge_behaviour");
+        assert_eq!((sysfs.capabilities(), sysfs.state()), before);
+        // Where the firmware does not mark it settable, the driver shows it read-only: nothing is
+        // offered, as for any other driver.
+        let file = sysfs.path(paths::BAT_CHARGE_TYPES);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        let caps = sysfs.capabilities();
+        assert!(caps.battery_modes.is_empty() && said(&caps));
+        assert_eq!(sysfs.state().battery_mode, Some(BatteryMode::Normal));
+    }
+
     #[test]
     fn the_boot_id() {
         let id = "0f8e2d6c4b1a49e8a7c3d5b9e1f20a64";
@@ -2791,9 +2925,13 @@ mod tests {
             let caps = laptop.sysfs().capabilities();
             let expected = match name.as_str() {
                 "loq-bat1" => Some(1),
-                "83f5" | "83f5-linux-7.2" | "mainline-tested" | "lll-0.0.20-6.18" | "no-dgpu" => {
-                    None
-                }
+                "83f5"
+                | "83f5-linux-7.2"
+                | "83nn-linux-7.2"
+                | "mainline-tested"
+                | "lll-0.0.20-6.18"
+                | "no-dgpu"
+                | "wmi-other-battery-7.2" => None,
                 _ => Some(2),
             };
             assert_eq!(caps.keyboard_backlight_max, expected, "{name}");

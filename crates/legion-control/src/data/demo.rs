@@ -1,5 +1,7 @@
 //! Sample data for `--demo` and the screenshots in docs/screenshots.
 
+use std::time::Duration;
+
 use legion_control_core::{
     BatteryInfo, BatteryMode, Capabilities, CustomLimit, DgpuPower, FanCurve, FanCurveLimits,
     Feature, GpuAutoHolder, GpuAutoReason, GpuAutoState, GpuAutoStatus, GpuBootReason, GpuMode,
@@ -10,12 +12,13 @@ use legion_control_core::{
 use super::{
     Command, CpuMetrics, DeviceInfo, DiskInfo, GpuMetrics, History, MemoryInfo, PowerInfo,
     ServiceStatus, Settings, Shortcuts, Trace, UiModel,
-    desktop::{AdaptiveRefresh, ProfileSync, RefreshLock},
+    desktop::{AdaptiveRefresh, ChargeLimit, ProfileSync, RefreshLock},
     details::{
         AppCpu, AppMemory, Core, CpuDetail, Detail, Dgpu, DgpuReading, Drive, FansDetail,
         GpuDetail, HeldBack, Igpu, MemoryDetail, MemoryModule, PowerDetail, StorageDetail, Thread,
         Tile, Usage,
     },
+    gpu_awake::DgpuAwake,
 };
 use crate::{
     refresh::{Reason, Status, layout::Rates},
@@ -42,6 +45,7 @@ pub fn model(service_down: bool) -> UiModel {
         gpu_name: Some("RTX 3070 Ti Laptop".into()),
         gpu_mode: Some(GpuMode::Hybrid),
         has_dgpu: true,
+        nvidia_dgpu: true,
         machine_type: Some("82RG".into()),
         lenovo: true,
         support: Some(legion_control_core::support::reference()),
@@ -56,6 +60,7 @@ pub fn model(service_down: bool) -> UiModel {
         power: DgpuPower::Active,
         temp_c: Some(61.0),
         reading: Some(GPU_PLUGGED_IN),
+        awake: None,
     };
     m.memory = Some(MemoryInfo {
         used_bytes: (11.4 * GIB) as u64,
@@ -80,7 +85,7 @@ pub fn model(service_down: bool) -> UiModel {
             drive: "nvme1n1".into(),
         },
     ];
-    // The 82RG reports fans in 100 rpm steps (kernel/README.md).
+    // The 82RG reports fans in 100 rpm steps.
     m.fans = Some([2900, 3100]);
     m.power = PowerInfo {
         ac_online: Some(true),
@@ -92,6 +97,8 @@ pub fn model(service_down: bool) -> UiModel {
             power_watts: Some(41.0),
         },
         minutes: Some(25),
+        unplugged_at: None,
+        sampled_at: Some(DEMO_UPTIME),
     };
     m.settings = Settings {
         extreme_active: false,
@@ -138,6 +145,7 @@ pub fn model(service_down: bool) -> UiModel {
         power_source: Some(PowerSource::PluggedIn),
         power_source_modes: Some(PowerSourceModes::default()),
         battery_mode_restore: None,
+        cpu_power_watts: Some(38),
     };
     m.adaptive = Some(AdaptiveRefresh {
         on: false,
@@ -149,6 +157,12 @@ pub fn model(service_down: bool) -> UiModel {
         status: None,
     });
     m.profile_sync = Some(ProfileSync::InSync);
+    // GNOME's “Preserve Battery Health” is off.
+    m.charge_limit = Some(ChargeLimit {
+        supported: true,
+        enabled: false,
+        strategy: None,
+    });
     m.caps = Capabilities {
         model: m.device.model.clone(),
         bios_version: "JUCN68WW".into(),
@@ -195,6 +209,9 @@ pub fn model(service_down: bool) -> UiModel {
         }),
         power_source_modes: true,
         battery_mode_restore: true,
+        cpu_power: true,
+        lll_sensors: false,
+        lll_instance: None,
         unavailable: Vec::new(),
     };
     m.service = if service_down {
@@ -728,6 +745,7 @@ pub fn run_lock_service(m: &mut UiModel, lock: LockService) {
             power: DgpuPower::Suspended,
             temp_c: None,
             reading: None,
+            awake: None,
         };
         m.history.gpu.values.clear();
     }
@@ -759,9 +777,15 @@ pub fn run_lock_service(m: &mut UiModel, lock: LockService) {
     });
 }
 
+/// How long the demo laptop has been running, by `CLOCK_BOOTTIME`.
+const DEMO_UPTIME: Duration = Duration::from_secs(3 * 3600);
+/// How long it has been on battery once unplugged.
+pub const ON_BATTERY: Duration = Duration::from_secs(38 * 60);
+
 /// The cable is pulled, with the dGPU awake.
-fn unplug(m: &mut UiModel) {
+pub fn unplug(m: &mut UiModel) {
     m.power.ac_online = Some(false);
+    m.power.unplugged_at = DEMO_UPTIME.checked_sub(ON_BATTERY);
     m.settings.power_source = Some(PowerSource::Battery);
     m.power.battery.percent = Some(64);
     m.power.battery.status = Some("Discharging".into());
@@ -773,6 +797,13 @@ fn unplug(m: &mut UiModel) {
     m.settings.gpu_overclock_applied = Some(false);
     m.gpu.temp_c = Some(48.0);
     m.gpu.reading = Some(GPU_ON_BATTERY);
+    // Awake since the cable was pulled.
+    m.gpu.awake = (m.gpu.power == DgpuPower::Active).then_some(DgpuAwake {
+        ms: ON_BATTERY.as_millis() as u64,
+        sleep_off: false,
+        screen: false,
+        seen_asleep: true,
+    });
 }
 
 /// The service's entry next to an offered iGPU only that this start-up left out.
@@ -827,6 +858,7 @@ pub fn run_gpu_mode(m: &mut UiModel, mode: GpuMode) {
             power: DgpuPower::Off,
             temp_c: None,
             reading: None,
+            awake: None,
         };
         m.history.gpu.values.clear();
         m.caps.gpu_overclock = None;
@@ -937,7 +969,7 @@ pub fn apply(m: &mut UiModel, command: Command) {
                 follow_charger(m);
             }
         }
-        Command::Reconnect => {}
+        Command::Reconnect | Command::ReadState => {}
     }
 }
 

@@ -1,5 +1,5 @@
 //! Builds a fake laptop (`tests/models/`) into an empty directory, to run the service and the app
-//! against it (CONTRIBUTING.md, "Fake laptops"):
+//! against it:
 //! `fake-laptop <model or file.txt> <directory>`, or `fake-laptop --list`.
 
 use std::path::Path;

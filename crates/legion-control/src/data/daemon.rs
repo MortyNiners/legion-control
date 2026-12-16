@@ -29,7 +29,7 @@ pub enum Command {
     SetKeyboardBacklight(u32),
     SetWinKeyLock(bool),
     SetTouchpadLock(bool),
-    // Firmware features and GPU modes (docs/DESIGN.md 3).
+    // Firmware features and GPU modes.
     SetPanelOverdrive(bool),
     SetFanFullSpeed(bool),
     SetFanCurve(FanCurve),
@@ -42,6 +42,9 @@ pub enum Command {
     /// Fetch capabilities and state again (also D-Bus-activates the service if installed), and
     /// open a new bus connection first if the last one was lost.
     Reconnect,
+    /// Fetch the state again, for its readings (the CPU package power), which StateChanged does
+    /// not announce. Nothing is reported when it fails.
+    ReadState,
 }
 
 #[derive(Debug)]
@@ -135,6 +138,7 @@ async fn worker(mut cmds: UnboundedReceiver<Command>, events: UnboundedSender<Da
             match cmds.next().await {
                 None => return,
                 Some(Command::Reconnect) => break,
+                Some(Command::ReadState) => {}
                 Some(command) => emit(
                     &events,
                     DaemonEvent::CommandDone {
@@ -197,6 +201,10 @@ impl Session {
                 cmd = cmds.next() => match cmd {
                     None => return End::Closed,
                     Some(Command::Reconnect) => refresh(proxy, events).await,
+                    Some(Command::ReadState) => match fetch_state(proxy).await {
+                        Ok(state) => emit(events, DaemonEvent::State(Box::new(state))),
+                        Err(e) => tracing::debug!("GetState: {e}"),
+                    },
                     Some(command) => inflight.push(
                         async move {
                             if self.will_prompt().await {
@@ -359,7 +367,7 @@ async fn call(proxy: &DaemonProxy<'_>, command: Command) -> Result<(), Failure> 
                 modes.on_battery.code()
             )
         ),
-        Command::Reconnect => return Ok(()),
+        Command::Reconnect | Command::ReadState => return Ok(()),
     };
     result.map(|_| ()).map_err(|e| match &e {
         zbus::Error::MethodError(name, ..) if name.as_str().ends_with(".NotAuthorized") => {

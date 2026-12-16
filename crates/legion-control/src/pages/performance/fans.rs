@@ -9,9 +9,15 @@
 //! Full speed: a live switch (`SetFanFullSpeed`), held on while the watchdog has tripped.
 //! Extreme mode appears only on models whose profile has it (not on 82RG).
 //!
+//! Under the panel's title, one line says what decides about the fans right now
+//! ([`UiModel::fan_control`], as the Dashboard's "Controlled by"): the firmware's curve, the user's
+//! curve in Custom mode, the full-speed switch or the temperature watchdog. It reads nothing of its
+//! own and is hidden where our kernel module's fans are not read.
+//!
 //! The speeds are our kernel module's. On a machine type whose owner tested the fan speeds of
-//! `lenovo-wmi-other` (`UiModel::firmware_fans_offered`) the first two cards show those instead,
-//! as "Fan 1" and "Fan 2" ([`firmware_cards`]): the kernel does not say which fan cools what.
+//! `lenovo-wmi-other`, or whose fan readings another project or person confirmed
+//! (`UiModel::firmware_fans_offered`), the first two cards show those instead, as "Fan 1" and
+//! "Fan 2" ([`firmware_cards`]): the kernel does not say which fan cools what.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -28,7 +34,7 @@ use super::{
     view::{self, Levels, Preset},
 };
 use crate::{
-    data::{Command, Controller, CurveDraft, UiModel, firmware_fans},
+    data::{Command, Controller, CurveDraft, UiModel, details::FansDetail},
     strings,
     style::tokens,
     widgets::{
@@ -108,20 +114,20 @@ struct FanCard {
 
 /// The cards of the fans of `lenovo-wmi-other`, as the kernel numbers them.
 fn firmware_cards(m: &UiModel) -> Vec<FanCard> {
-    let every = strings::firmware_read_every(firmware_fans::EVERY);
+    let every = m.other_fans_note();
     let fan_card = |number: u32, value: Option<String>, note: &str, tip: &str| FanCard {
         caption: strings::fan(number),
         value,
         note: note.to_owned(),
         tip: tip.to_owned(),
     };
-    let numbers = 1..=firmware_fans::SHOWN as u32;
+    let numbers = 1..=m.other_fans_shown() as u32;
     match m.firmware_fans.as_deref() {
         // Before the first reading.
         None => numbers.map(|n| fan_card(n, None, "", &every)).collect(),
         Some([]) => {
             let reason = strings::unavailable_reason(read::CODE_NO_KERNEL_INTERFACE, "");
-            let tip = strings::FIRMWARE_FANS_MISSING_TIP();
+            let tip = m.other_fans_missing_tip();
             numbers.map(|n| fan_card(n, None, &reason, tip)).collect()
         }
         Some(fans) => fans
@@ -156,6 +162,8 @@ impl Metric {
 pub struct FansPanel {
     pub root: gtk::Box,
     profile: Option<&'static HardwareProfile>,
+    /// What decides about the fans right now ([`control_line`]).
+    control: gtk::Label,
     cpu_fan: Metric,
     gpu_fan: Metric,
     cpu_temp: Metric,
@@ -169,9 +177,14 @@ impl FansPanel {
     pub fn new(ctrl: &Controller, profile: Option<&'static HardwareProfile>) -> Self {
         let root = vbox(tokens::SPACE_4);
         root.add_css_class("panel");
+        let head = vbox(2);
         let title = wrapping(strings::FANS(), Type::Title);
         title.set_accessible_role(gtk::AccessibleRole::Heading);
-        root.append(&title);
+        head.append(&title);
+        let control = wrapping("", Type::Caption);
+        control.set_visible(false);
+        head.append(&control);
+        root.append(&head);
 
         let grid = AutoGrid::new(180, tokens::SPACE_3);
         let cpu_fan = metric_card(s::CPU_FAN());
@@ -234,6 +247,7 @@ impl FansPanel {
         Self {
             root,
             profile,
+            control,
             cpu_fan,
             gpu_fan,
             cpu_temp,
@@ -245,6 +259,10 @@ impl FansPanel {
     }
 
     pub fn update(&self, m: &UiModel, ec: &EcReadings) {
+        let control = control_line(m, ec);
+        self.control.set_visible(control.is_some());
+        self.control.set_text(control.unwrap_or_default());
+
         let fans = if m.firmware_fans_offered() {
             self.update_firmware_fans(m);
             None
@@ -281,6 +299,10 @@ impl FansPanel {
             gpu_note,
             near_limit(gpu_c, temp_limit(self.profile, "gpu-temp-limit", mode)),
         );
+        // Where it comes from, where that is another program's driver.
+        self.gpu_temp
+            .card
+            .set_tooltip_text(m.gpu_temp_tip().as_deref());
 
         if let Some(curve) = &self.curve {
             curve.editor.set_now(Now { cpu_c, gpu_c, fans });
@@ -348,6 +370,17 @@ impl FansPanel {
             metric.card.set_tooltip_text(Some(&card.tip));
         }
     }
+}
+
+/// The line under the panel's title: what decides about the fans right now. `None` where our kernel
+/// module's fans are not read (also on a model with the fans of `lenovo-wmi-other`), and in Custom
+/// mode while nobody can say whether the firmware runs it.
+fn control_line(m: &UiModel, ec: &EcReadings) -> Option<&'static str> {
+    let fans = FansDetail {
+        full_speed: ec.full_speed,
+        ..FansDetail::default()
+    };
+    m.fan_control(&fans).map(s::fan_control)
 }
 
 /// The fan-curve card: editor, presets, status, Reset and Apply.
@@ -495,8 +528,95 @@ impl CurveCard {
 mod tests {
     use legion_control_core::fake::FakeLaptop;
 
+    use legion_control_core::{ThermalWarning, WatchdogAction};
+
     use super::*;
-    use crate::data::{demo, firmware_fans::FirmwareFan};
+    use crate::data::{demo, details::FanControl, firmware_fans::FirmwareFan};
+
+    /// The line under the title: why the fans turn as they do, where our kernel module's fans are
+    /// read (the 82RG), and nowhere else.
+    #[test]
+    fn the_control_line_says_what_runs_the_fans() {
+        let ec = |full_speed| EcReadings {
+            cpu_temp_c: None,
+            full_speed,
+        };
+        let mut m = demo::model(false);
+        assert_eq!(
+            control_line(&m, &ec(Some(false))),
+            Some(s::fan_control(FanControl::Automatic))
+        );
+        assert_eq!(
+            control_line(&m, &ec(None)),
+            Some("Firmware curve in control")
+        );
+        demo::apply(&mut m, Command::SetThermalMode(ThermalMode::Custom));
+        assert_eq!(
+            control_line(&m, &ec(Some(false))),
+            Some("Your fan curve in control (Custom mode)")
+        );
+        // Custom chosen, but whether the firmware runs it is not known: nothing is said.
+        m.settings.custom_active = None;
+        assert_eq!(control_line(&m, &ec(Some(false))), None);
+        m.settings.custom_active = Some(true);
+        demo::apply(&mut m, Command::SetFanFullSpeed(true));
+        assert_eq!(
+            control_line(&m, &ec(Some(true))),
+            Some("Full speed · the switch below is on")
+        );
+        // The firmware's own switch counts too, while the service does not say.
+        m.settings.fan_full_speed = None;
+        assert_eq!(
+            control_line(&m, &ec(Some(true))),
+            Some("Full speed · the switch below is on")
+        );
+        m.settings.thermal_warning = Some(ThermalWarning {
+            sensor: "cpu".into(),
+            celsius: 96.0,
+            since_unix_s: 0,
+            action: WatchdogAction::FullSpeed,
+        });
+        assert_eq!(
+            control_line(&m, &ec(Some(true))),
+            Some("Full speed · temperature watchdog")
+        );
+
+        // The tested laptop without the service: our module's fans, the firmware's curve.
+        let mut tested = UiModel::of_sysfs(FakeLaptop::new("82rg").sysfs());
+        tested.fans = Some([1900, 2100]);
+        assert_eq!(
+            control_line(&tested, &ec(Some(false))),
+            Some("Firmware curve in control")
+        );
+        // Without our module's fans (another model, the module not loaded): no line.
+        for laptop in ["mainline-tested", "83f5-linux-7.2", "no-dgpu"] {
+            let m = UiModel::of_sysfs(FakeLaptop::new(laptop).sysfs());
+            assert_eq!(m.fans, None, "{laptop}");
+            assert_eq!(control_line(&m, &ec(None)), None, "{laptop}");
+        }
+    }
+
+    /// Where another project confirmed the fan readings (the 83NN), the first two cards show them,
+    /// and our kernel module's fan functions stay off as on any untested model.
+    #[test]
+    fn firmware_cards_where_others_confirmed_the_readings() {
+        let mut m = UiModel::of_sysfs(FakeLaptop::new("83nn-linux-7.2").sysfs());
+        assert!(m.firmware_fans_offered());
+        assert!(m.fans_not_tested());
+        assert!(m.caps.fan_curve.is_none() && !m.caps.fan_full_speed);
+        let fan = |number, rpm| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: Some(5300),
+        };
+        m.firmware_fans = Some(vec![fan(1, 2300), fan(2, 2500)]);
+        let cards = firmware_cards(&m);
+        let shown: Vec<(&str, Option<&str>)> = cards
+            .iter()
+            .map(|c| (c.caption.as_str(), c.value.as_deref()))
+            .collect();
+        assert_eq!(shown, [("Fan 1", Some("2 300")), ("Fan 2", Some("2 500"))]);
+    }
 
     /// The cards where the owner of the machine type tested the fans of the firmware.
     #[test]
@@ -544,5 +664,54 @@ mod tests {
             firmware_cards(&m),
             [card(1, None, missing, tip), card(2, None, missing, tip)]
         );
+    }
+
+    /// Sensors through LenovoLegionLinux: the first two cards show its fans, with where they come
+    /// from and how often they are read; our kernel module's fan functions stay off.
+    #[test]
+    fn firmware_cards_with_the_sensors_through_lenovo_legion_linux() {
+        let mut m = UiModel::of_sysfs(FakeLaptop::new("lll-0.1.11-7.3-83n2").sysfs());
+        assert!(m.firmware_fans_offered() && m.fans_not_tested());
+        assert!(m.caps.fan_curve.is_none() && !m.caps.fan_full_speed);
+        let every = "Sensors through LenovoLegionLinux · updates every 5 seconds";
+        let fan = |number, rpm| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: None,
+        };
+        m.firmware_fans = Some(vec![fan(1, 2210), fan(2, 2240)]);
+        let cards = firmware_cards(&m);
+        let shown: Vec<(&str, Option<&str>, &str)> = cards
+            .iter()
+            .map(|c| (c.caption.as_str(), c.value.as_deref(), c.tip.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Fan 1", Some("2 210"), every),
+                ("Fan 2", Some("2 240"), every)
+            ]
+        );
+        // The module no longer in use: none, and why.
+        m.firmware_fans = Some(Vec::new());
+        let cards = firmware_cards(&m);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].tip, strings::LLL_FANS_MISSING_TIP());
+        // Loaded again after the service's start: why there are none.
+        m.lll_reloaded = true;
+        assert_eq!(firmware_cards(&m)[0].tip, strings::LLL_RELOADED_TIP());
+        m.lll_reloaded = false;
+        // The 83S0, whose second fan reads the first one's speed: one card, also before the first
+        // reading and where there is none.
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        laptop.put(legion_control_core::paths::DMI_PRODUCT_NAME, "83S0\n");
+        laptop.put(legion_control_core::paths::DMI_BIOS_VERSION, "SUCN15WW\n");
+        let mut s0 = UiModel::of_sysfs(laptop.sysfs());
+        assert_eq!(firmware_cards(&s0).len(), 1);
+        s0.firmware_fans = Some(Vec::new());
+        assert_eq!(firmware_cards(&s0).len(), 1);
+        // Without the service's word (its force, an older service): our module's cards, untested.
+        m.caps.lll_sensors = false;
+        assert!(!m.firmware_fans_offered());
     }
 }

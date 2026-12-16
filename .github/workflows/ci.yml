@@ -1,7 +1,7 @@
 # Checks every push and pull request; a tag v* also builds the Debian package.
 #
 # Runs in an Ubuntu 26.04 container: the GitHub runners' own Ubuntu is too old for GTK 4.16 and
-# libadwaita 1.6. The same commands work on an Ubuntu 26.04 laptop (CONTRIBUTING.md).
+# libadwaita 1.6. The same commands work on an Ubuntu 26.04 laptop.
 name: CI
 
 on:

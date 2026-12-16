@@ -14,8 +14,9 @@
 //! The tiles of System status open a panel with more about their component ([`panels`]).
 //!
 //! The Fans tile shows our kernel module's fans. On a machine type whose owner tested the fan
-//! speeds of `lenovo-wmi-other` ([`UiModel::firmware_fans_offered`]) it shows those instead, as
-//! the kernel numbers them, read every 5 seconds and only while the page can be seen.
+//! speeds of `lenovo-wmi-other`, or whose fan readings another project or person confirmed
+//! ([`UiModel::firmware_fans_offered`]), it shows those instead, as the kernel numbers them, read
+//! every 5 seconds and only while the page can be seen.
 
 mod panels;
 
@@ -35,7 +36,6 @@ use crate::{
         Command, Controller, OutsideMode, QuickRow, Trace, UiModel,
         desktop::{AdaptiveLine, AdaptiveView},
         details::Tile,
-        firmware_fans,
     },
     i18n::verbatim,
     strings,
@@ -388,7 +388,7 @@ fn firmware_tile(m: &UiModel) -> FirmwareTile {
             })
             .collect(),
         // Before the first reading, and where there is none.
-        _ => (1..=firmware_fans::SHOWN as u32)
+        _ => (1..=m.other_fans_shown() as u32)
             .map(|number| (strings::fan_rpm(number), strings::NO_VALUE.to_owned()))
             .collect(),
     };
@@ -604,8 +604,11 @@ impl StatusCards {
             .set_text(&strings::card_title("CPU", &m.device.cpu_name));
         self.cpu_value
             .set_text(&opt(m.cpu.temp_c.map(strings::celsius)));
-        self.cpu_detail
-            .set_text(&strings::cpu_detail(m.cpu.freq_ghz, m.cpu.load_pct));
+        self.cpu_detail.set_text(&strings::cpu_detail(
+            m.cpu.freq_ghz,
+            m.cpu.load_pct,
+            m.cpu_power_watts(),
+        ));
         self.cpu_spark
             .set_series(vec![trace_or_baseline(&m.history.cpu, Tone::Info, 20.0)]);
 
@@ -629,7 +632,8 @@ impl StatusCards {
         self.gpu_badge.set_tone(tone);
         self.gpu_value
             .set_text(&opt(m.gpu.temp_c.map(strings::celsius)));
-        self.gpu_detail.set_text(&m.gpu.detail());
+        self.gpu_value.set_tooltip_text(m.gpu_temp_tip().as_deref());
+        self.gpu_detail.set_text(&m.gpu_detail());
         self.gpu_spark
             .set_series(vec![trace_or_baseline(&m.history.gpu, Tone::Warning, 20.0)]);
 
@@ -740,7 +744,8 @@ impl StatusCards {
         }
     }
 
-    /// The fans of `lenovo-wmi-other`, as the kernel numbers them.
+    /// The fans of `lenovo-wmi-other` or of the LenovoLegionLinux module, as the kernel numbers
+    /// them.
     fn update_firmware_fans(&self, m: &UiModel) {
         let tile = firmware_tile(m);
         let columns = [
@@ -752,7 +757,7 @@ impl StatusCards {
             value.set_text(number);
         }
         self.fan_gpu_col.set_visible(tile.columns.len() > 1);
-        let every = strings::firmware_read_every(firmware_fans::EVERY);
+        let every = m.other_fans_note();
         let tip = (!tile.missing).then_some(every.as_str());
         self.fans_row.set_tooltip_text(tip);
         self.fan_spark.set_visible(!tile.missing);
@@ -762,7 +767,7 @@ impl StatusCards {
             self.fan_reason_text
                 .set_text(&strings::unavailable(&reason));
             self.fan_reason
-                .set_tooltip_text(Some(strings::FIRMWARE_FANS_MISSING_TIP()));
+                .set_tooltip_text(Some(m.other_fans_missing_tip()));
             return;
         }
         let range = (0.0, tile.top_rpm);
@@ -1592,8 +1597,9 @@ mod tests {
             m.device = crate::data::metrics::device_info(laptop.sysfs());
             let notice = basic_notice(&m, &[]);
             // Tested by users (the mainline list's fake laptop) is no Basic model either.
-            let tested = (model.starts_with("82rg") && model != "82rg-rtx3060")
-                || model.starts_with("mainline-tested");
+            let on_82rg = laptop.sysfs().machine_type().as_deref() == Some("82RG");
+            let tested =
+                (on_82rg && model != "82rg-rtx3060") || model.starts_with("mainline-tested");
             assert_eq!(notice.is_none(), tested, "{model}");
             let Some((machine_type, body)) = notice else {
                 continue;
@@ -1621,6 +1627,64 @@ mod tests {
             None,
             "the demo is verified"
         );
+    }
+
+    /// Where another project confirmed the fan readings (the 83NN), the Fans tile shows the fans of
+    /// the firmware, and the laptop stays a Basic one: its notice as on any untested model.
+    #[test]
+    fn confirmed_fan_readings_show_on_a_basic_laptop() {
+        use legion_control_core::{
+            fake::FakeLaptop,
+            support::{Case, ModelStatus},
+        };
+
+        use crate::data::firmware_fans::FirmwareFan;
+        let mut m = UiModel::of_sysfs(FakeLaptop::new("83nn-linux-7.2").sysfs());
+        assert!(m.firmware_fans_offered());
+        let support = m.device.support.as_ref().unwrap();
+        assert_eq!(support.status, ModelStatus::Basic);
+        assert_eq!(support.case(), Case::NotTested);
+        let (machine_type, body) = basic_notice(&m, &[]).unwrap();
+        assert_eq!(machine_type, "83NN");
+        assert!(body.starts_with("This version has no test reports for the 83NN."));
+        // Its owner's readings under load.
+        let fan = |number, rpm| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: Some(5300),
+        };
+        m.firmware_fans = Some(vec![fan(1, 2300), fan(2, 2500)]);
+        let tile = firmware_tile(&m);
+        let column = |number: u32, value: &str| (format!("Fan {number} · RPM"), value.to_owned());
+        assert_eq!(tile.columns, [column(1, "2 300"), column(2, "2 500")]);
+        assert!(!tile.missing);
+        assert_eq!(tile.top_rpm, 5300.0);
+        // The 83KY on Linux 6.17, before the kernel had those fans: the tile says that it has none.
+        let mut m = UiModel::of_sysfs(FakeLaptop::new("83ky-linux-6.17").sysfs());
+        assert!(m.firmware_fans_offered());
+        assert_eq!(m.device.support.as_ref().unwrap().case(), Case::NotTested);
+        m.firmware_fans = Some(Vec::new());
+        assert!(firmware_tile(&m).missing);
+    }
+
+    /// The 83S0's second fan reads the first one's speed (sensors through LenovoLegionLinux): one
+    /// column, also before the first reading and where there is none; two elsewhere.
+    #[test]
+    fn the_fans_tile_keeps_a_place_for_each_fan_of_the_entry() {
+        use legion_control_core::{fake::FakeLaptop, paths};
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        laptop.put(paths::DMI_PRODUCT_NAME, "83S0\n");
+        laptop.put(paths::DMI_BIOS_VERSION, "SUCN15WW\n");
+        let mut m = UiModel::of_sysfs(laptop.sysfs());
+        assert!(m.firmware_fans_offered());
+        let column = || ("Fan 1 · RPM".to_owned(), "—".to_owned());
+        assert_eq!(firmware_tile(&m).columns, [column()]);
+        m.firmware_fans = Some(Vec::new());
+        let tile = firmware_tile(&m);
+        assert_eq!(tile.columns, [column()]);
+        assert!(tile.missing);
+        let n2 = UiModel::of_sysfs(FakeLaptop::new("lll-0.1.11-7.3-83n2").sysfs());
+        assert_eq!(firmware_tile(&n2).columns.len(), 2);
     }
 
     /// The Fans tile where the owner of the machine type tested the fans of the firmware.

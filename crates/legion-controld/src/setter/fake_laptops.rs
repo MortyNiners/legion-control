@@ -1,9 +1,9 @@
-//! Every thermal-mode request, from every mode, on every fake laptop (the core's `tests/models/`;
-//! docs/ARCHITECTURE.md, safety rule 12): Extreme's name is never written, `custom` only by the
+//! Every thermal-mode request, from every mode, on every fake laptop (the core's `tests/models/`):
+//! Extreme's name is never written, `custom` only by the
 //! Custom entry where it is offered, `balanced-performance` never to a legacy file that another
 //! module shares, and nothing at all while the GameZone driver's list cannot be read. And every
 //! other setter on every fake laptop: refused, without a write, where the support list does not
-//! allow it (safety rule 6, `legion_control_core::support`).
+//! allow it (`legion_control_core::support`).
 
 use std::fs;
 use std::path::PathBuf;
@@ -482,7 +482,11 @@ fn every_setter_is_refused_where_the_support_list_does_not_allow_it() {
         }
         let caps = laptop.hw.caps.clone();
         let module_files = laptop.hw.sysfs.lcw_path(paths::GPU_MUX).exists();
-        let gpu = support.gpu_control;
+        // No GPU mode while the LenovoLegionLinux module is bound (it can move the MUX too).
+        let gpu = match support.lll_refusal() {
+            Some(_) => GpuControl::None,
+            None => support.gpu_control,
+        };
         // (request, allowed, sure to succeed where allowed)
         let requests = [
             (
@@ -565,7 +569,7 @@ fn every_setter_is_refused_where_the_support_list_does_not_allow_it() {
         ];
         assert_eq!(
             caps.gpu_overclock.is_some(),
-            gpu == GpuControl::Full && module_files,
+            support.gpu_control == GpuControl::Full && module_files,
             "{model}"
         );
         for (request, allowed, succeeds) in requests {

@@ -1,4 +1,4 @@
-//! Macro data (docs/DESIGN.md §6): ten numpad slots, the recorded actions,
+//! Macro data: ten numpad slots, the recorded actions,
 //! the on / gaming / off mode, the JSON file format and key names. Pure: no I/O besides the
 //! explicit `load` / `save` helpers.
 //!

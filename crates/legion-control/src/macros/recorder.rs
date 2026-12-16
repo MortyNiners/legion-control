@@ -1,4 +1,4 @@
-//! Recording state machine (docs/DESIGN.md §6): key events in, `{key, down, delay_ms}` actions out.
+//! Recording state machine: key events in, `{key, down, delay_ms}` actions out.
 //! Auto-repeat and repeated states are ignored, the first delay is 0, recording is full at
 //! [`MAX_ACTIONS`] and times out after [`RECORD_IDLE_TIMEOUT_MS`] without input. Time is passed
 //! in (milliseconds on any monotonic clock), so the logic is tested without devices.

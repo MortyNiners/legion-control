@@ -12,7 +12,7 @@
 # installed, or removed but not purged, and the package does not install while that file exists.
 #
 #   1. kernel module legion_control_wmi via DKMS (signed with your enrolled MOK key, rebuilt on
-#      kernel updates), then loaded: hwmon sensors and the firmware settings (kernel/README.md).
+#      kernel updates), then loaded: hwmon sensors and the firmware settings.
 #      Only on the machine types it knows (MODULE_MACHINE_TYPES); elsewhere it would not bind.
 #   2. legion-controld (system service, D-Bus activated) + D-Bus policy + polkit action, and the
 #      GPU start-up helper legion-control-gpu-boot.service (enabled only on the machine types of the

@@ -1,0 +1,57 @@
+{
+  "model": "Legion 5 Pro 16ARH7H (82RG)",
+  "bios_version": "JUCN68WW",
+  "thermal_modes": [],
+  "battery_modes": [
+    "normal",
+    "conservation",
+    "rapid"
+  ],
+  "fn_lock": true,
+  "usb_charging": true,
+  "keyboard_backlight_max": 2,
+  "fan_sensors": true,
+  "win_key_lock": true,
+  "touchpad_lock": true,
+  "panel_overdrive": true,
+  "fan_full_speed": true,
+  "fan_curve": null,
+  "custom_limits": [],
+  "gpu_modes": [],
+  "gpu_auto_lock": true,
+  "gpu_overclock": {
+    "core_max_mhz": 150,
+    "core_preset_mhz": 100,
+    "memory_max_mhz": 300,
+    "memory_preset_mhz": 200
+  },
+  "power_source_modes": false,
+  "battery_mode_restore": true,
+  "cpu_power": true,
+  "unavailable": [
+    {
+      "feature": "thermal-mode",
+      "value": null,
+      "reason": "the LenovoLegionLinux module's legion_wmi driver holds GameZone's WMI device in this boot, so the kernel's lenovo-wmi-gamezone driver is missing",
+      "code": "gamezone-held"
+    },
+    {
+      "feature": "fan-curve",
+      "value": null,
+      "reason": "the LenovoLegionLinux kernel module (legion_laptop) is in use on this laptop and changes the same settings",
+      "code": "conflicting-module"
+    },
+    {
+      "feature": "custom-limits",
+      "value": null,
+      "reason": "the LenovoLegionLinux kernel module (legion_laptop) is in use on this laptop and changes the same settings",
+      "code": "conflicting-module"
+    },
+    {
+      "feature": "gpu-mode",
+      "value": null,
+      "reason": "the LenovoLegionLinux kernel module (legion_laptop) is in use on this laptop and changes the same settings",
+      "code": "conflicting-module"
+    }
+  ]
+}

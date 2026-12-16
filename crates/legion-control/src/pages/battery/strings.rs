@@ -81,6 +81,25 @@ texts! {
     /// starts. Legion Control is the name of the app.
     pub const CHARGING_MODE_KEPT: &str = "If something else, such as BIOS setup, changes the mode \
          while the laptop is off, Legion Control sets your choice back at the next start.";
+    /// Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME
+    /// then has “Maximize Charge”).
+    pub const CHARGE_LIMIT_OFF: &str = "Turn it off";
+    /// Title of a message after that button. “Preserve Battery Health” is the name of one of two
+    /// choices in GNOME Settings › Power › Battery Charging (the other is “Maximize Charge”): use the
+    /// name it has in your language's GNOME.
+    pub const CHARGE_LIMIT_OFF_FAILED: &str = "Couldn’t turn off “Preserve Battery Health”";
+}
+
+/// Under the charging modes while GNOME’s “Preserve Battery Health” is on and {mode} is chosen:
+/// Normal or Rapid charge. “Preserve Battery Health” is the name of one of two choices in GNOME
+/// Settings › Power › Battery Charging (the other is “Maximize Charge”): use the name it has in your
+/// language's GNOME. Conservation is a charging mode. A button “Turn it off” follows.
+pub fn charge_limit_takes_back(mode: BatteryMode) -> String {
+    tr!(
+        "GNOME’s “Preserve Battery Health” is on: it sets Conservation again at the next start. \
+         Turn it off to keep {mode}.",
+        mode = mode_title(mode)
+    )
 }
 
 /// Title of a charging mode.
@@ -192,6 +211,28 @@ pub fn voltage(v: Option<f64>) -> String {
         Some(v) => tr!("Voltage {value}\u{a0}V", value = i18n::decimal(v, 1)),
         None => VOLTAGE_NOT_REPORTED().to_owned(),
     }
+}
+
+/// Under the time to full: how fast the battery takes in energy now. {power} is "22.3 W".
+pub fn charging_at(watts: f64) -> String {
+    tr!("Charging at {power}", power = app::watts(watts, 1))
+}
+
+/// Under the time left: how long the laptop has run on battery since the charger was unplugged, the
+/// time it slept included.
+pub fn on_battery_for(minutes: u32) -> String {
+    match minutes {
+        // Translators: Unplugged less than a minute ago.
+        0 => tr!("On battery for less than a minute").to_owned(),
+        // Translators: {time} is “1 h 10 min”.
+        m => tr!("On battery for {time}", time = app::duration(m)),
+    }
+}
+
+texts! {
+    /// Tooltip of “On battery for 1 h 10 min”. Asleep: in suspend, with the lid closed.
+    // CLOCK_BOOTTIME, counted from the unplugging the app saw.
+    pub const ON_BATTERY_FOR_TIP: &str = "Since the charger was unplugged, time asleep included";
 }
 
 /// Under “Adapter”. {power} is what the laptop uses: "41.0 W".

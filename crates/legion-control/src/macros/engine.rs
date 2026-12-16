@@ -1,4 +1,4 @@
-//! The macro engine thread (docs/DESIGN.md §6). It only touches the
+//! The macro engine thread. It only touches the
 //! keyboards while it is needed (recording, or macros active with at least one macro):
 //!
 //! 1. Creates two virtual keyboards through `/dev/uinput`: one that forwards everything the

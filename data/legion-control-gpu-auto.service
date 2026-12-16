@@ -4,7 +4,7 @@
 #             systemctl enable legion-control-gpu-auto.service (graphical.target.wants)
 # Binary:     /usr/libexec/legion-controld (the daemon's binary, run with --gpu-auto)
 #
-# What it does (docs/DESIGN.md 4.2, crates/legion-controld/src/gpu/auto/)
+# What it does (crates/legion-controld/src/gpu/auto/)
 # ----------------------------------------------------------------------------
 # It runs from boot while Hybrid-Auto is chosen in the app (the first condition below), without the
 # app, the daemon or our kernel module. Plugged in it does nothing. On battery it attaches a device

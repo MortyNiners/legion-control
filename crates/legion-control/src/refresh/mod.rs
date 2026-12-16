@@ -1,4 +1,4 @@
-//! Adaptive refresh rate (docs/DESIGN.md 5.1): the built-in panel at its highest rate when
+//! Adaptive refresh rate: the built-in panel at its highest rate when
 //! plugged in and at about 60 Hz on battery. Off by default.
 //!
 //! It is this program run without a window ([`FLAG`], [`service`]) by a systemd user unit

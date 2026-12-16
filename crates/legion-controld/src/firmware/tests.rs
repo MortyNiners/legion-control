@@ -947,7 +947,7 @@ fn a_stored_custom_choice_is_forgotten_where_custom_is_not_offered() {
             let sysfs = match model.strip_suffix("+lll") {
                 Some(model) => {
                     let sysfs = fake_laptop(model, &sys);
-                    put(&sysfs, "/sys/module/legion_laptop/refcnt", "0\n");
+                    legion_control_core::fake::bind_lll(&sysfs);
                     sysfs
                 }
                 None => fake_laptop(model, &sys),
@@ -996,17 +996,17 @@ fn a_stored_custom_choice_is_forgotten_where_custom_is_not_offered() {
 }
 
 /// The support list changes after the start-up capabilities were made: the LenovoLegionLinux
-/// module is loaded, or the NVIDIA GPU leaves the PCI bus. Custom, its limits and the curve are
+/// module is bound, or the NVIDIA GPU leaves the PCI bus. Custom, its limits and the curve are
 /// refused from then on, and a selected Custom is left for Balanced at the next read.
 #[test]
 fn custom_is_refused_once_the_support_list_changes_after_the_start() {
-    for change in ["lll loaded", "gpu gone"] {
+    for change in ["lll bound", "gpu gone"] {
         let rig = Rig::new();
         assert!(rig.hw.caps.thermal_modes.contains(&ThermalMode::Custom));
         rig.enter();
         assert!(rig.stored().custom_selected, "{change}");
         match change {
-            "lll loaded" => put(&rig.hw.sysfs, "/sys/module/legion_laptop/refcnt", "0\n"),
+            "lll bound" => legion_control_core::fake::bind_lll(&rig.hw.sysfs),
             _ => fs::remove_dir_all(rig.hw.sysfs.path(paths::DGPU_PCI)).unwrap(),
         }
         written::take();

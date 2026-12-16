@@ -1,4 +1,4 @@
-//! Hybrid-Auto (docs/DESIGN.md 4.2): `legion-controld --gpu-auto`, run by
+//! Hybrid-Auto: `legion-controld --gpu-auto`, run by
 //! `legion-control-gpu-auto.service` from boot while the mode is chosen.
 //!
 //! Plugged in, it does nothing: plain Hybrid. On battery it holds one kernel object, a device

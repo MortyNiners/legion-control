@@ -1,5 +1,4 @@
-//! What the change monitor tells the feature modules after every hardware read
-//! (docs/DESIGN.md 4, "Hooks").
+//! What the change monitor tells the feature modules after every hardware read.
 //!
 //! [`crate::service::Ctx`] reads a [`State`] snapshot (sysfs plus the daemon's own knowledge),
 //! then hands the previous and the new snapshot to `Firmware::on_refresh` and `Gpu::on_refresh`

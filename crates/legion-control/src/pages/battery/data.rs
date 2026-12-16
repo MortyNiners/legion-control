@@ -156,6 +156,9 @@ pub struct Inputs {
     pub adapter: Option<Adapter>,
     /// Minutes to full (charging) or to empty (discharging), from energy and power_now.
     pub minutes: Option<u32>,
+    /// How long the laptop has been on battery, time asleep included; `None` on a charger and when
+    /// the app did not see the charger go ([`UiModel::on_battery_minutes`]).
+    pub on_battery_minutes: Option<u32>,
     pub power_w: Option<f64>,
     pub mode: Option<BatteryMode>,
     pub cycles: Option<u32>,
@@ -184,6 +187,7 @@ impl Inputs {
             ac,
             adapter,
             minutes: m.power.minutes,
+            on_battery_minutes: m.on_battery_minutes(),
             power_w: b.power_watts,
             mode,
             cycles: b.cycle_count,
@@ -211,6 +215,7 @@ impl Inputs {
             ac: m.power.ac_online,
             adapter: m.adapter(),
             minutes,
+            on_battery_minutes: m.on_battery_minutes(),
             power_w: Some(power_w),
             mode,
             cycles: Some(214),

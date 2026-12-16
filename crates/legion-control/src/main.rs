@@ -12,6 +12,7 @@ mod macros;
 mod pages;
 mod refresh;
 mod screenshot;
+mod shortcuts;
 mod strings;
 mod style;
 mod tray;
@@ -145,7 +146,7 @@ fn run(args: cli::Args, background: bool) -> ExitCode {
             Controller::demo(args.service_down)
         } else {
             let ctrl = Controller::live();
-            // User-session engines (docs/DESIGN.md): macros and game detection.
+            // User-session engines: macros and game detection.
             macros::start(&ctrl);
             games::start(&ctrl);
             ctrl

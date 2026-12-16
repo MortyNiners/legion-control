@@ -6,8 +6,8 @@
 #
 # legion-controld is started on demand by D-Bus, so without the app nothing would start it. This
 # unit does, if one of the conditions' files exists (triggering conditions, "|"): the daemon creates
-# the first when the switch is turned on and removes it when it is turned off (docs/DESIGN.md
-# 4.4); it creates the second with the first charging mode chosen through it (4.5).
+# the first when the switch is turned on and removes it when it is turned off; it creates the
+# second with the first charging mode chosen through it.
 #
 # * The conditions are here and not on legion-controld.service, where they would break the
 #   activation.
@@ -17,7 +17,7 @@
 #   its sandbox binds the driver files that exist then. power-profiles-daemon restores its own last
 #   profile when it starts, so the mode for the charger has to come after it.
 # * The charging mode: the daemon compares it with the last one it read, in the boot before, and
-#   sets the chosen one back if it changed while the laptop was off (docs/ARCHITECTURE.md, rule 15).
+#   sets the chosen one back if it changed while the laptop was off.
 #   Started here, it reads it before anybody can change it in a session, and at shutdown it reads it
 #   once more. After UPower: while GNOME's "Preserve battery health" is on, UPower sets Conservation
 #   at its start (before it takes its bus name, so before its start ends), and the daemon must see

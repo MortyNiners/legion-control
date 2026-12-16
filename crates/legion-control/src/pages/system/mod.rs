@@ -33,7 +33,7 @@ use std::{
 
 use gtk::{gio, glib, pango::EllipsizeMode, prelude::*};
 use legion_control_core::{
-    Capabilities, DgpuPower, ids,
+    Capabilities, DgpuPower, ids, lll,
     profile::HardwareProfile,
     read as core_read,
     support::{self, Case, Support as Tested},
@@ -47,7 +47,7 @@ use self::{
     strings as s,
     updater::Updater,
 };
-use super::{Navigate, PageId, page_box, scroller, title_block};
+use super::{Navigate, PageId, on_screen, page_box, scroller, title_block};
 use crate::{
     data::{Controller, ServiceStatus, UiModel, due},
     i18n, strings as app,
@@ -71,6 +71,12 @@ pub fn build(ctrl: &Controller, _navigate: Navigate) -> (gtk::ScrolledWindow, gt
     ctrl.subscribe(move |m| v.update(m));
     view.start();
     let root = scroller(&page);
+    let weak = Rc::downgrade(&view);
+    on_screen(&root, move |shown| {
+        if let Some(v) = weak.upgrade() {
+            v.show(shown);
+        }
+    });
     if std::env::var(report::DIALOG_ENV).is_ok_and(|v| v == report::DIALOG_MODEL_REPORT) {
         show_report_preview(&root, ctrl);
     }
@@ -122,6 +128,9 @@ struct Context {
     service: ServiceStatus,
     dgpu: DgpuPower,
     fan_sensors: bool,
+    /// The sensors of the LenovoLegionLinux module are read for the Dashboard and the Performance
+    /// page (`UiModel::lll_sensors_read`).
+    lll_sensors: bool,
 }
 
 impl Context {
@@ -130,6 +139,7 @@ impl Context {
             service: m.service.clone(),
             dgpu: m.gpu.power,
             fan_sensors: m.caps.fan_sensors,
+            lll_sensors: m.lll_sensors_read().is_some(),
         }
     }
 }
@@ -153,7 +163,6 @@ struct Pending {
 
 struct SystemPage {
     ctrl: Controller,
-    page: gtk::Box,
     demo: bool,
     info: Rc<InfoPanel>,
     firmware: FirmwarePanel,
@@ -167,6 +176,17 @@ struct SystemPage {
     dgpu: Cell<DgpuPower>,
     /// The kernel's firmware driver (`lenovo_wmi_other`) shows fan speeds: the Sensors card has them.
     firmware_fans: Cell<bool>,
+    /// So does the LenovoLegionLinux module's `legion_hwmon`.
+    lll_fans: Cell<bool>,
+    /// The page can be seen: mapped, and its window not suspended (`pages::on_screen`).
+    shown: Cell<bool>,
+}
+
+/// Whether the Sensors card is read again at a notification of the model: live, when it is due,
+/// and only while the page can be seen. A minimised window stays mapped, and some of the devices
+/// read there are firmware calls (`lenovo_wmi_other`, `legion_hwmon` on some models).
+fn sensors_wanted(demo: bool, due: bool, shown: bool) -> bool {
+    !demo && due && shown
 }
 
 impl SystemPage {
@@ -183,7 +203,6 @@ impl SystemPage {
 
         let view = Rc::new(Self {
             ctrl: ctrl.clone(),
-            page: page.clone(),
             demo,
             info,
             firmware,
@@ -196,6 +215,8 @@ impl SystemPage {
             last_sensor_read: Cell::new(None),
             dgpu: Cell::new(DgpuPower::Unknown),
             firmware_fans: Cell::new(false),
+            lll_fans: Cell::new(false),
+            shown: Cell::new(false),
         });
 
         let weak = Rc::downgrade(&view);
@@ -215,20 +236,20 @@ impl SystemPage {
                 glib::spawn_future_local(v.export(b.clone()));
             }
         });
-        // Fresh readings as soon as the page is shown, and fwupd is asked on first view if it
-        // was not running at start-up (asking would start it).
-        let weak = Rc::downgrade(&view);
-        page.connect_map(move |_| {
-            if let Some(v) = weak.upgrade()
-                && !v.demo
-            {
-                v.read_sensors();
-                if !v.fw_started.get() {
-                    v.start_firmware_query();
-                }
-            }
-        });
         view
+    }
+
+    /// Whether the page can be seen ([`build`] asks `pages::on_screen`). Fresh readings as soon as
+    /// it can, and fwupd is asked on first view if it was not running at start-up (asking would
+    /// start it).
+    fn show(self: &Rc<Self>, shown: bool) {
+        self.shown.set(shown);
+        if shown && !self.demo {
+            self.read_sensors();
+            if !self.fw_started.get() {
+                self.start_firmware_query();
+            }
+        }
     }
 
     /// Demo: fixtures right away. Live: the first reads.
@@ -332,6 +353,7 @@ impl SystemPage {
         }
         if let Some(chips) = pending.sensors {
             self.firmware_fans.set(sensors::firmware_fans(&chips));
+            self.lll_fans.set(sensors::lll_fans(&chips));
             self.sensors.show(&chips, m.gpu.power);
         }
 
@@ -352,6 +374,8 @@ impl SystemPage {
                     case: Some(reference.case()),
                     has_dgpu: true,
                     firmware_fans: false,
+                    fans_confirmed: None,
+                    lll_sensors: None,
                 },
             );
         } else {
@@ -368,12 +392,20 @@ impl SystemPage {
                     case: m.device.support.as_ref().map(support::Support::case),
                     has_dgpu: m.device.has_dgpu,
                     firmware_fans: self.firmware_fans.get(),
+                    fans_confirmed: m
+                        .device
+                        .support
+                        .as_ref()
+                        .and_then(support::Support::fan_readings_confirmed),
+                    // Only while the Sensors card finds that module's fans, as for the kernel's,
+                    // and while they are read (not after a reload of the module).
+                    lll_sensors: m.lll_sensors_read().filter(|_| self.lll_fans.get()),
                 },
             );
         }
 
         let due = due(self.last_sensor_read.get(), m.sensor_refresh);
-        if !self.demo && due && self.page.is_mapped() {
+        if sensors_wanted(self.demo, due, self.shown.get()) {
             self.read_sensors();
         }
     }
@@ -936,6 +968,35 @@ fn build_rows(
                 s::module_not_loaded(why)
             }),
     );
+    // The LenovoLegionLinux module, while it is loaded: whether it works with this laptop, and what
+    // that keeps off. Loaded alone it is only this line.
+    let support = hw
+        .and_then(|h| h.support.as_ref())
+        .filter(|support| support.lll().loaded || support.lll().bound());
+    if let Some(support) = support {
+        let lll = support.lll();
+        // Custom, the fan curve and the GPU modes are off because of it only where they could be
+        // offered at all: elsewhere they are not tested, and the Compatibility list says so.
+        let keeps_off = support.module || support.mainline_tested();
+        let detail = if lll.holds_gamezone() && keeps_off {
+            s::LLL_HOLDS_GAMEZONE()
+        } else if lll.holds_gamezone() {
+            s::LLL_HOLDS_GAMEZONE_ONLY()
+        } else if !lll.bound() {
+            s::LLL_IDLE()
+        } else if keeps_off {
+            s::LLL_BOUND()
+        } else if ctx.is_some_and(|c| c.lll_sensors) {
+            s::LLL_IN_USE_SENSORS()
+        } else {
+            s::LLL_IN_USE()
+        };
+        software.push(
+            kv(i18n::verbatim!("LenovoLegionLinux"), lll::MODULE)
+                .mono()
+                .detail(detail),
+        );
+    }
     [device, components, software]
 }
 
@@ -1384,8 +1445,8 @@ impl SensorsPanel {
             id.add_css_class("muted");
             may_be_cut(&id, EllipsizeMode::End);
             head.append(&id);
-            if let Some(every) = chip.read_every() {
-                head.append(&wrapping(&app::firmware_read_every(every), Type::Caption));
+            if let Some(note) = chip.read_every_note() {
+                head.append(&wrapping(&note, Type::Caption));
             }
             card.append(&head);
             let rows = vbox(0);
@@ -1491,7 +1552,12 @@ impl CompatPanel {
             return;
         };
         let rows = (
-            compat::detected(caps, laptop.firmware_fans),
+            compat::detected(
+                caps,
+                laptop.firmware_fans,
+                laptop.fans_confirmed,
+                laptop.lll_sensors,
+            ),
             compat::model(caps, laptop.profile, laptop.has_dgpu),
         );
         // A tested machine type whose graphics card is another one, or gone: what that means.
@@ -1524,6 +1590,10 @@ struct Laptop<'a> {
     has_dgpu: bool,
     /// The Sensors card shows fan speeds of the kernel's firmware driver.
     firmware_fans: bool,
+    /// Another project or person confirmed those readings on this machine type.
+    fans_confirmed: Option<&'static support::FanReadings>,
+    /// The sensors of the LenovoLegionLinux module are read, as that project confirmed them.
+    lll_sensors: Option<&'static support::LllSensors>,
 }
 
 fn compat_row(r: &compat::Row) -> gtk::Box {
@@ -1570,18 +1640,29 @@ mod tests {
 
     use super::*;
 
+    /// The Sensors card is read again only while the page can be seen, not while its window is
+    /// minimised (it stays mapped then), and never in the demo.
+    #[test]
+    fn the_sensors_are_read_only_while_the_page_can_be_seen() {
+        assert!(sensors_wanted(false, true, true));
+        assert!(!sensors_wanted(false, true, false), "minimised or hidden");
+        assert!(!sensors_wanted(false, false, true), "not due");
+        assert!(!sensors_wanted(true, true, true), "demo");
+    }
+
     /// The "Machine type" row and the kernel module's row of every fake laptop.
     #[test]
     fn every_fake_laptop_says_how_far_it_was_tested() {
         for model in Model::names() {
             let laptop = FakeLaptop::new(&model);
             let sysfs = laptop.sysfs();
+            let on_82rg = sysfs.machine_type().as_deref() == Some("82RG");
             let hw = HardwareInfo {
                 machine_type: sysfs.machine_type(),
                 bios_version: core_read::read_trimmed(
                     &sysfs.path(legion_control_core::paths::DMI_BIOS_VERSION),
                 ),
-                module_loaded: model.starts_with("82rg"),
+                module_loaded: on_82rg,
                 support: Some(sysfs.support()),
                 ..HardwareInfo::default()
             };
@@ -1596,7 +1677,8 @@ mod tests {
             };
             let detail = row.detail.as_deref().unwrap();
             let (want, want_tone, starts) = match model.as_str() {
-                "82rg" => (
+                // The LenovoLegionLinux module changes no badge either.
+                "82rg" | "lll-0.0.20-7.0-unbound" | "lll-0.1.11-7.0" => (
                     "Verified",
                     BadgeTone::Positive,
                     "Tested by the project with BIOS JUCN68WW",
@@ -1621,6 +1703,7 @@ mod tests {
                     BadgeTone::Accent,
                     "Users reported that thermal and charging modes work",
                 ),
+                // The 83NN and the 83KY too: fan readings that others confirmed change no badge.
                 _ => (
                     "Basic functions",
                     BadgeTone::Neutral,
@@ -1630,13 +1713,75 @@ mod tests {
             assert_eq!((badge, tone), (want, want_tone), "{model}");
             assert!(detail.starts_with(starts), "{model}: {detail}");
             let module = software.iter().find(|r| r.key == s::KEY_MODULE()).unwrap();
-            let want = if model.starts_with("82rg") {
+            let want = if on_82rg {
                 s::MODULE_LOADED()
             } else {
                 s::MODULE_NOT_USED()
             };
             assert_eq!(module.detail.as_deref(), Some(want), "{model}");
+            // The LenovoLegionLinux module, while it is loaded: whether it is in use, and what that
+            // keeps off: on the 82RG Custom, the fan curve and the GPU modes; on an untested model
+            // nothing that was offered (those are not tested there), but its sensors are read where
+            // they may be.
+            let lll = |ctx: Option<&Context>| {
+                let [_, _, software] = build_rows(Some(&hw), ctx, false, false);
+                let row = software.iter().find(|r| r.key == "LenovoLegionLinux")?;
+                Some((row.value.clone(), row.detail.clone()?))
+            };
+            let want = match model.as_str() {
+                "lll-0.0.20-7.0-unbound" => Some(s::LLL_IDLE()),
+                "lll-0.1.11-7.0" => Some(s::LLL_HOLDS_GAMEZONE()),
+                "lll-0.0.20-6.18" | "lll-0.1.11-7.3-83n2" => Some(s::LLL_IN_USE()),
+                _ => None,
+            };
+            let want = want.map(|w| ("legion_laptop".to_owned(), w.to_owned()));
+            assert_eq!(lll(None), want, "{model}");
+            let mut m = UiModel::of_sysfs(sysfs);
+            let ctx = Context::from_model(&m);
+            let read = match model.as_str() {
+                "lll-0.1.11-7.3-83n2" => Some(s::LLL_IN_USE_SENSORS()),
+                _ => want.as_ref().map(|(_, w)| w.as_str()),
+            };
+            let read = read.map(|w| ("legion_laptop".to_owned(), w.to_owned()));
+            assert_eq!(lll(Some(&ctx)), read, "{model}");
+            // The module loaded again after the service's start: its sensors are not read, and
+            // the row does not say they are.
+            m.lll_reloaded = true;
+            let ctx = Context::from_model(&m);
+            assert!(!ctx.lll_sensors, "{model}");
+            assert_eq!(lll(Some(&ctx)), want, "{model}");
         }
+    }
+
+    /// The LenovoLegionLinux row names Custom, the fan curve and the GPU modes only where its
+    /// module keeps them off: on our module's machine types, not where they are untested anyway.
+    #[test]
+    fn the_lenovo_legion_linux_row_says_what_it_keeps_off() {
+        let row = |laptop: &FakeLaptop| {
+            let hw = HardwareInfo {
+                support: Some(laptop.sysfs().support()),
+                ..HardwareInfo::default()
+            };
+            let [_, _, software] = build_rows(Some(&hw), None, false, false);
+            let row = software.iter().find(|r| r.key == "LenovoLegionLinux");
+            row.and_then(|r| r.detail.clone())
+        };
+        // The 82RG with the module bound, GameZone left to the kernel.
+        let laptop = FakeLaptop::new("82rg");
+        assert_eq!(row(&laptop), None);
+        laptop.bind_lll();
+        assert_eq!(row(&laptop).as_deref(), Some(s::LLL_BOUND()));
+        // An untested model whose GameZone it holds: only that.
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let device = "/sys/bus/wmi/devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0/driver";
+        laptop.remove(device);
+        std::os::unix::fs::symlink("../../drivers/legion_wmi", laptop.sysfs().path(device))
+            .unwrap();
+        assert_eq!(row(&laptop).as_deref(), Some(s::LLL_HOLDS_GAMEZONE_ONLY()));
+        assert_eq!(
+            s::LLL_IN_USE_SENSORS(),
+            "In use · its sensors are read on the Dashboard and the Performance & cooling page"
+        );
     }
 
     /// Without the module, the 82RG says what keeps it away and what to do; a model that does

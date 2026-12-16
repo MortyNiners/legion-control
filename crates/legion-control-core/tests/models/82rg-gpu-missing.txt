@@ -1,6 +1,6 @@
 # The reference laptop while its NVIDIA GPU is not on the PCI bus: the firmware or another tool
 # removed it. (Our own iGPU-only mode keeps it on the bus.)
-# Real: everything else of the reference laptop (docs/ARCHITECTURE.md).
+# Real: everything else of the reference laptop.
 # Made up: that it is gone.
 
 include 82rg

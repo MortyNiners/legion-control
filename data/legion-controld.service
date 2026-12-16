@@ -57,7 +57,7 @@
 #   /dev; only the NVIDIA control and GPU nodes are bound into it and allowed in the device
 #   cgroup (not /dev/nvidia-uvm: that is CUDA's unified memory, which NVML does not use).
 #   The '-' prefix tolerates a missing node (driver not loaded, iGPU-only mode).
-# * State (docs/DESIGN.md 4): StateDirectory= keeps the user's explicit choices
+# * State: StateDirectory= keeps the user's explicit choices
 #   across reboots (/var/lib/legion-controld), among them the GPU mode for the next start-ups that
 #   legion-control-gpu-boot.service reads before udev; RuntimeDirectory= with
 #   RuntimeDirectoryPreserve=yes keeps facts valid until the next boot, such as a pending GPU MUX
@@ -72,7 +72,7 @@
 #   `systemctl set-environment` from even reaching it.
 # * Environment=LEGION_CONTROL_BOOT_ID=%b: this boot's ID, so that the charging mode chosen in the
 #   app can be set back after a start in which something changed it while the laptop was off
-#   (docs/ARCHITECTURE.md, rule 15). ProcSubset=pid hides /proc/sys/kernel/random/boot_id, so
+#   ProcSubset=pid hides /proc/sys/kernel/random/boot_id, so
 #   systemd hands it over (the specifier %b, filled in when the unit is loaded at boot).
 # * PrivateUsers= is not used: in a user namespace root is mapped away and can no longer write
 #   root-owned sysfs files.
@@ -130,7 +130,7 @@ ReadWritePaths=-/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging
 ReadWritePaths=-/sys/class/leds/platform::kbd_backlight/brightness
 ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/win_key_lock
 ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/touchpad_lock
-# Firmware settings of our kernel module, all on its WMI device (kernel/README.md).
+# Firmware settings of our kernel module, all on its WMI device.
 ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/panel_overdrive
 ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_fullspeed
 ReadWritePaths=-/sys/bus/wmi/devices/92549549-4BDE-4F06-AC04-CE8BF898DBAA/fan_curve

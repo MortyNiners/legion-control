@@ -1,4 +1,4 @@
-//! The charging mode after a start (docs/ARCHITECTURE.md, rule 15; docs/DESIGN.md 4.5).
+//! The charging mode after a start.
 //!
 //! The mode lives in the EC, so the firmware, BIOS setup or another system can change it while
 //! Linux is not running: on the 82RG it was Conservation before a restart and Rapid charge right

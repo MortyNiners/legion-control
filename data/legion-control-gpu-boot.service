@@ -4,7 +4,7 @@
 #             systemctl enable legion-control-gpu-boot.service (sysinit.target.wants)
 # Binary:     /usr/libexec/legion-controld (the daemon's binary, run with --gpu-boot)
 #
-# What it does (docs/DESIGN.md 4.2, crates/legion-controld/src/gpu/boot.rs)
+# What it does (crates/legion-controld/src/gpu/boot.rs)
 # ----------------------------------------------------------------------------
 # Once per boot, before systemd-udevd and systemd-modules-load, it reads the GPU mode chosen in
 # the app (/var/lib/legion-controld/gpu-boot.json). For "iGPU only", and only if the hardware

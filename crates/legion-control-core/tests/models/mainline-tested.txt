@@ -1,7 +1,6 @@
 # The tree of 83f5-linux-7.2 under a machine type no Lenovo has. Only the support list of test
 # builds names it (legion_control_core::fake::MAINLINE_TESTED), and only on a fake tree: there it
-# is a model its owner tested with the mainline drivers. Shipped programs see an untested Lenovo
-# (docs/ARCHITECTURE.md, rule 6).
+# is a model its owner tested with the mainline drivers. Shipped programs see an untested Lenovo.
 # Real: what 83f5-linux-7.2 says is real.
 # Made up: the machine type.
 

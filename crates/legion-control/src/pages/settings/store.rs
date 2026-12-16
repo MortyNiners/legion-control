@@ -33,21 +33,41 @@ pub const SENSOR_REFRESH_SECONDS: [u64; 3] = [1, 2, 5];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
     pub start_at_login: bool,
+    /// At login, only the tray icon (`--background`) rather than the window; only while the icon is
+    /// shown. On by default, as before there was a choice.
+    pub start_hidden: bool,
     /// Tray icon in the top bar; while it is shown, closing the window hides it there.
     pub show_tray_icon: bool,
     pub notify_mode_change: bool,
+    /// A notification when the NVIDIA GPU stays awake on battery in plain Hybrid (`tray::gpu_awake`).
+    pub notify_gpu_awake: bool,
+    /// A notification when the service set the charging mode back after a start (`tray::charging`);
+    /// one that it could not is always given.
+    pub notify_charging_restore: bool,
     /// How often the sensors are read, one of [`SENSOR_REFRESH_SECONDS`].
     pub sensor_refresh_seconds: u64,
     /// The tag of a language ([`i18n::LANGUAGES`]) or [`i18n::SYSTEM`].
     pub language: String,
 }
 
+impl AppSettings {
+    /// The start at login is with the tray icon only (`--background`): the icon is shown and "Start
+    /// hidden in the top bar" is on. Without the icon there would be nothing to see, so the window
+    /// opens.
+    pub fn background(&self) -> bool {
+        self.show_tray_icon && self.start_hidden
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             start_at_login: false,
+            start_hidden: true,
             show_tray_icon: true,
             notify_mode_change: true,
+            notify_gpu_awake: true,
+            notify_charging_restore: true,
             sensor_refresh_seconds: SENSOR_REFRESH_SECONDS[0],
             language: i18n::SYSTEM.to_owned(),
         }
@@ -102,8 +122,11 @@ pub fn load_from(path: &Path) -> AppSettings {
     let flag = |key: &str, default: bool| map.get(key).and_then(Value::as_bool).unwrap_or(default);
     AppSettings {
         start_at_login: flag("start_at_login", defaults.start_at_login),
+        start_hidden: flag("start_hidden", defaults.start_hidden),
         show_tray_icon: flag("show_tray_icon", defaults.show_tray_icon),
         notify_mode_change: flag("notify_mode_change", defaults.notify_mode_change),
+        notify_gpu_awake: flag("notify_gpu_awake", defaults.notify_gpu_awake),
+        notify_charging_restore: flag("notify_charging_restore", defaults.notify_charging_restore),
         sensor_refresh_seconds: map
             .get("sensor_refresh_seconds")
             .and_then(Value::as_u64)
@@ -124,10 +147,16 @@ pub fn save_to(path: &Path, settings: &AppSettings) -> io::Result<()> {
     let mut map = read_object(path);
     map.insert("version".into(), VERSION.into());
     map.insert("start_at_login".into(), settings.start_at_login.into());
+    map.insert("start_hidden".into(), settings.start_hidden.into());
     map.insert("show_tray_icon".into(), settings.show_tray_icon.into());
     map.insert(
         "notify_mode_change".into(),
         settings.notify_mode_change.into(),
+    );
+    map.insert("notify_gpu_awake".into(), settings.notify_gpu_awake.into());
+    map.insert(
+        "notify_charging_restore".into(),
+        settings.notify_charging_restore.into(),
     );
     map.insert(
         "sensor_refresh_seconds".into(),
@@ -211,6 +240,34 @@ fn set_restore_told_in(path: &Path, at_unix_s: u64) -> io::Result<()> {
     write_object(path, map)
 }
 
+/// The tray explained once that the NVIDIA GPU's power management is off (`tray::gpu_awake`).
+const SLEEP_OFF_TOLD: &str = "gpu_sleep_off_told";
+
+/// Whether that was explained before. Blocks on the filesystem.
+pub fn sleep_off_told() -> bool {
+    sleep_off_told_in(&path())
+}
+
+fn sleep_off_told_in(path: &Path) -> bool {
+    read_object(path)
+        .get(SLEEP_OFF_TOLD)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Remembers that it was explained, keeping everything else in the file. Blocks on the filesystem.
+pub fn set_sleep_off_told() -> io::Result<()> {
+    // One write at a time with the Settings page's saves.
+    let _written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    set_sleep_off_told_in(&path())
+}
+
+fn set_sleep_off_told_in(path: &Path) -> io::Result<()> {
+    let mut map = read_object(path);
+    map.insert(SLEEP_OFF_TOLD.into(), true.into());
+    write_object(path, map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,13 +292,21 @@ mod tests {
 
         let s = AppSettings {
             start_at_login: true,
+            start_hidden: false,
             show_tray_icon: false,
             notify_mode_change: false,
+            notify_gpu_awake: false,
+            notify_charging_restore: false,
             sensor_refresh_seconds: 5,
             language: "pt_BR".into(),
         };
         save_to(&file, &s).unwrap();
         assert_eq!(load_from(&file), s);
+        // Each switch on its own key.
+        for key in ["start_hidden", "notify_charging_restore"] {
+            let raw: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            assert_eq!(raw[key], false, "{key}");
+        }
         let raw: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(raw["future_key"], 7);
         assert_eq!(raw["version"], 2);
@@ -250,6 +315,23 @@ mod tests {
         assert_eq!(load_from(&file).language, i18n::SYSTEM, "nobody chose it");
         fs::write(&file, r#"{"version": 1, "language": "ro"}"#).unwrap();
         assert_eq!(load_from(&file).language, "ro", "a newer version's choice");
+
+        // A file of an older version: started hidden with the icon, and told the charging mode.
+        fs::write(&file, r#"{"start_at_login": true, "show_tray_icon": true}"#).unwrap();
+        let older = load_from(&file);
+        assert!(older.start_at_login && older.start_hidden && older.notify_charging_restore);
+        assert!(older.background());
+        // The window opens at login when it is asked for, or when there is no icon to start with.
+        let window = AppSettings {
+            start_hidden: false,
+            ..older.clone()
+        };
+        assert!(!window.background());
+        let no_icon = AppSettings {
+            show_tray_icon: false,
+            ..older
+        };
+        assert!(!no_icon.background());
 
         fs::write(&file, "not json").unwrap();
         assert_eq!(load_from(&file), AppSettings::default());
@@ -304,6 +386,33 @@ mod tests {
         );
         fs::write(&file, r#"{"charging_restore_told": "yes"}"#).unwrap();
         assert_eq!(restore_told_in(&file), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembers_the_sleep_off_explanation_and_keeps_the_settings() {
+        let dir = std::env::temp_dir().join(format!("lc-sleep-off-test-{}", std::process::id()));
+        let file = dir.join("settings.json");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!sleep_off_told_in(&file));
+        // On by default; a file of an older version has no such key.
+        assert!(load_from(&file).notify_gpu_awake);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&file, r#"{"notify_mode_change": false}"#).unwrap();
+        assert!(load_from(&file).notify_gpu_awake);
+        let s = AppSettings {
+            notify_gpu_awake: false,
+            ..AppSettings::default()
+        };
+        save_to(&file, &s).unwrap();
+        set_sleep_off_told_in(&file).unwrap();
+        assert!(sleep_off_told_in(&file));
+        assert_eq!(load_from(&file), s);
+        save_to(&file, &AppSettings::default()).unwrap();
+        assert!(sleep_off_told_in(&file), "kept by a save");
+        assert!(load_from(&file).notify_gpu_awake);
+        fs::write(&file, r#"{"gpu_sleep_off_told": "yes"}"#).unwrap();
+        assert!(!sleep_off_told_in(&file));
         let _ = fs::remove_dir_all(&dir);
     }
 }

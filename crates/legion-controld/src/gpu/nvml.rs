@@ -1,4 +1,4 @@
-//! The NVIDIA management library (NVML), for the GPU clock offsets (docs/DESIGN.md 4.2): the
+//! The NVIDIA management library (NVML), for the GPU clock offsets: the
 //! firmware only reports the allowed ranges, the offsets themselves go through the NVIDIA
 //! driver.
 //!

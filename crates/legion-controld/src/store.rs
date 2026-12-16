@@ -1,4 +1,4 @@
-//! Small JSON files the daemon keeps between runs (docs/DESIGN.md, "Persistence").
+//! Small JSON files the daemon keeps between runs.
 //!
 //! Two places, both managed by systemd for the real service:
 //! * [`Store::state`]: `StateDirectory=legion-controld` (`/var/lib/legion-controld`), kept across

@@ -1,5 +1,4 @@
-//! Macros, adapted to the 82RG (numpad macros only, no M keys or Y key, at most 20 actions;
-//! docs/DESIGN.md, section 6).
+//! Macros, adapted to the 82RG (numpad macros only, no M keys or Y key, at most 20 actions).
 //!
 //! The recording/playback engine runs in the user session (`crate::macros`), never in the root
 //! daemon; this page only edits the macros through

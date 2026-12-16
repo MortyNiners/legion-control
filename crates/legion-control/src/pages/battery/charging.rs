@@ -3,9 +3,14 @@
 //! (the battery's `charge_types`); conservation and rapid charge exclude each other, which the
 //! card that would switch the other one off says in warning colour. A caption under the cards says
 //! that the service sets the choice back after a start in which something else changed it while
-//! the laptop was off (docs/ARCHITECTURE.md, rule 15), where it does.
+//! the laptop was off, where it does.
+//!
+//! While GNOME's “Preserve Battery Health” is on, UPower sets Conservation at its next start, which
+//! the service then takes as the choice: Normal or Rapid charge picked here would not last. A note
+//! says so, with a button that turns GNOME's switch off ([`LimitNotice`]); nothing changes it
+//! without that click.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gtk::prelude::*;
 use legion_control_core::{BatteryMode, Feature};
@@ -16,7 +21,8 @@ use crate::{
     strings as app,
     style::tokens,
     widgets::{
-        common::{Type, hbox, pointer, vbox, wrapping},
+        common::{Type, button, hbox, pointer, vbox, wrapping},
+        flex::{CrossAlign, FlexWrap},
         grid::AutoGrid,
         icon::Icon,
     },
@@ -39,8 +45,78 @@ pub struct ChargingPanel {
     options: Vec<ModeOption>,
     reason: gtk::Box,
     reason_text: gtk::Label,
+    limit: LimitNotice,
     /// "… sets your choice back at the next start."
     kept: gtk::Label,
+}
+
+/// GNOME's “Preserve Battery Health” takes the mode shown back at the next start: what it does,
+/// and a button that turns it off (then the mode is set again). Without the service, the text alone.
+struct LimitNotice {
+    root: FlexWrap,
+    text: gtk::Label,
+    off: gtk::Button,
+    /// The mode the button keeps.
+    keep: Rc<Cell<Option<BatteryMode>>>,
+}
+
+impl LimitNotice {
+    fn new(ctrl: &Controller) -> Self {
+        let root = FlexWrap::new(tokens::SPACE_3).align(CrossAlign::Center);
+        root.add_css_class("banner");
+        root.add_css_class("warn");
+        root.set_accessible_role(gtk::AccessibleRole::Note);
+        root.set_visible(false);
+        let icon = Icon::new("warning", 20);
+        root.push(&icon);
+        let text = wrapping("", Type::Label);
+        text.set_hexpand(true);
+        root.push_flex(&text, Some(240), 1.0);
+        let off = button(s::CHARGE_LIMIT_OFF(), &[]);
+        // Read with the text before it, which says what “it” is.
+        off.update_relation(&[gtk::accessible::Relation::DescribedBy(&[text.upcast_ref()])]);
+        root.push(&off);
+        let keep: Rc<Cell<Option<BatteryMode>>> = Rc::default();
+        let (c, kept) = (ctrl.clone(), keep.clone());
+        off.connect_clicked(move |_| {
+            if let Some(mode) = kept.get() {
+                c.turn_off_charge_limit(mode);
+            }
+        });
+        Self {
+            root,
+            text,
+            off,
+            keep,
+        }
+    }
+
+    fn update(&self, m: &UiModel, mode: Option<BatteryMode>) {
+        let taken_back = m.charge_limit_takes_back(mode);
+        self.root.set_visible(taken_back.is_some());
+        self.keep.set(taken_back);
+        if let Some(mode) = taken_back {
+            self.text.set_text(&s::charge_limit_takes_back(mode));
+        }
+        self.off.set_visible(m.can_change());
+        self.off.set_sensitive(m.charge_limit_pending.is_none());
+    }
+}
+
+/// Whether the card of `mode` can be picked, and its tooltip: only a mode the kernel lists (no Rapid
+/// charge through lenovo-wmi-other, for one), while the service runs.
+fn offered(m: &UiModel, mode: BatteryMode) -> (bool, Option<&'static str>) {
+    let editable = m.can_change();
+    let supported = m.caps.battery_modes.contains(&mode);
+    let blocked = m.unavailable(Feature::BatteryMode, None).is_some();
+    let tip = if !editable {
+        Some(app::SETTINGS_READ_ONLY())
+    } else if !supported {
+        Some(app::NOT_SUPPORTED_HERE())
+    } else {
+        None
+    };
+    (editable && supported && !blocked, tip)
 }
 
 /// The mode that `mode` switches off when chosen, if they exclude each other.
@@ -141,6 +217,9 @@ impl ChargingPanel {
             })
             .collect();
 
+        let limit = LimitNotice::new(ctrl);
+        root.append(&limit.root);
+
         let kept = wrapping(s::CHARGING_MODE_KEPT(), Type::Caption);
         kept.set_visible(false);
         root.append(&kept);
@@ -150,12 +229,12 @@ impl ChargingPanel {
             options,
             reason,
             reason_text,
+            limit,
             kept,
         }
     }
 
     pub fn update(&self, m: &UiModel, mode: Option<BatteryMode>) {
-        let editable = m.can_change();
         let feature_reason = m.unavailable(Feature::BatteryMode, None);
         let unreadable = mode.is_none() && !m.caps.battery_modes.is_empty();
 
@@ -173,16 +252,8 @@ impl ChargingPanel {
                     gtk::AccessibleTristate::False
                 })]);
 
-            let supported = m.caps.battery_modes.contains(&opt.mode);
-            opt.button
-                .set_sensitive(editable && supported && feature_reason.is_none());
-            let tip = if !editable {
-                Some(app::SETTINGS_READ_ONLY())
-            } else if !supported {
-                Some(app::NOT_SUPPORTED_HERE())
-            } else {
-                None
-            };
+            let (sensitive, tip) = offered(m, opt.mode);
+            opt.button.set_sensitive(sensitive);
             opt.button.set_tooltip_text(tip);
 
             let excluded = mode.filter(|&sel| excludes(opt.mode) == Some(sel));
@@ -191,6 +262,7 @@ impl ChargingPanel {
             opt.note.set_text(warning.unwrap_or_default());
         }
 
+        self.limit.update(m, mode);
         self.kept
             .set_visible(m.caps.battery_mode_restore && !m.caps.battery_modes.is_empty());
 
@@ -201,5 +273,42 @@ impl ChargingPanel {
         if let Some(reason) = reason {
             self.reason_text.set_text(&app::unavailable(&reason));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use legion_control_core::fake::FakeLaptop;
+
+    use super::*;
+    use crate::data::ServiceStatus;
+
+    fn model(laptop: &str) -> UiModel {
+        let mut m = UiModel::of_sysfs(FakeLaptop::new(laptop).sysfs());
+        m.service = ServiceStatus::Running { version: None };
+        m
+    }
+
+    /// Linux 7.2's lenovo-wmi-other, where ideapad has no battery methods: Normal and Conservation
+    /// can be picked, Rapid charge cannot (the kernel has no Fast there), as on any laptop whose
+    /// kernel lacks a mode.
+    #[test]
+    fn lenovo_wmi_other_offers_normal_and_conservation_alone() {
+        use BatteryMode::{Conservation, Normal, Rapid};
+        let m = model("wmi-other-battery-7.2");
+        assert_eq!(m.battery_mode(), Some(Normal));
+        assert_eq!(offered(&m, Normal), (true, None));
+        assert_eq!(offered(&m, Conservation), (true, None));
+        assert_eq!(offered(&m, Rapid), (false, Some(app::NOT_SUPPORTED_HERE())));
+        // The tested laptop has all three; without the service none can be picked.
+        let mut m = model("82rg");
+        for mode in BatteryMode::ALL {
+            assert_eq!(offered(&m, mode), (true, None), "{mode:?}");
+        }
+        m.service = ServiceStatus::Connecting;
+        assert_eq!(
+            offered(&m, Normal),
+            (false, Some(app::SETTINGS_READ_ONLY()))
+        );
     }
 }

@@ -1,0 +1,130 @@
+# Legion 5 15IAX10 (83N2), BIOS S2CN26WW, Linux 7.3 with LenovoLegionLinux 0.1.11 bound: a machine
+# type whose sensors through that module the project confirmed (support::LLL_CONFIRMED), so the app
+# reads them (WMI, every 5 s) and the rest is untested.
+# Real:
+# - the model, the BIOS, the kernel 7.3.5 of CachyOS and that the module's legion_hwmon shows the CPU
+#   temperature and the fan speeds there, read through WMI; temp2_input (GPU) has a value only for
+#   about 20 s after something asked the GPU, else it fails with ENODATA; both platform-profile
+#   handlers list the same five names; fan1_level_rpm_table reads these ten speeds,
+#   https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/docs/FEATURES_AND_TESTING.md?plain=1#L541-L564
+# - its configuration model_s2cn reads them through WMI, has the unit level, Custom and Extreme, and
+#   leaves GameZone's WMI device to the kernel (leave_gamezone_wmi_unbound),
+#   https://github.com/johnfanv2/LenovoLegionLinux/blob/v0.1.11/kernel_module/legion-laptop.c#L2940-L2970
+# - from Linux 7.0 on the module binds a platform device of its own, `legion` (L12804-L12842), its
+#   hwmon device is legion_hwmon with the sensors temp1 to temp3 and fan1 to fan4 (L11240-L11253),
+#   fancurve_speed_unit is there from 0.0.32 on, its WMI driver legion_wmi also lists the fan
+#   event's GUID D320289E-8FEA-41E0-86F9-611D83151B5F (L10845, L10856-L10866), and its parameters are
+#   mode 0440 (L95-L120)
+# - from Linux 6.19 on the kernel's GameZone driver calls Extreme max-power,
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v7.3
+# Made up: the release's suffix, the hwmon numbers, the graphics cards, every reading and value, the
+# labels, and every other file. The files of the module that this app must never read hold values
+# that appear nowhere else, so a test can tell that none of them was read.
+# A tree is not a kernel: the legacy profile is the same file as GameZone's, the module's handler
+# has a file of its own.
+
+/proc/sys/kernel/osrelease = 7.3.5-2-cachyos
+/proc/sys/kernel/random/boot_id = 2b7e4c19-8d3a-4f60-b5e2-7c1a9d0e3f48
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 83N2
+/sys/class/dmi/id/product_version = Legion 5 15IAX10
+/sys/class/dmi/id/product_family = Legion 5 15IAX10
+/sys/class/dmi/id/bios_version = S2CN26WW
+
+/sys/firmware/acpi/platform_profile = balanced
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+/sys/class/platform-profile/platform-profile-1/name = lenovo-legion
+/sys/class/platform-profile/platform-profile-1/choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-1/profile = balanced
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 81
+/sys/class/power_supply/BAT0/status = Charging
+/sys/class/power_supply/BAT0/energy_now = 48600000
+/sys/class/power_supply/BAT0/energy_full = 60000000
+/sys/class/power_supply/BAT0/power_now = 31000000
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 1
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+# Hybrid: the Intel iGPU is the boot display, the NVIDIA GPU sleeps.
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0x7d67
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2d59
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+
+/sys/class/hwmon/hwmon3/name = coretemp
+/sys/class/hwmon/hwmon3/temp1_input = 52000
+/sys/class/hwmon/hwmon3/temp1_label = Package id 0
+
+/sys/module/legion_laptop/refcnt = 0
+/sys/module/legion_laptop/parameters/force = N
+/sys/module/legion_laptop/parameters/ec_readonly = N
+/sys/module/legion_laptop/parameters/enable_platformprofile = Y
+/sys/module/legion_laptop/parameters/allow_unvalidated_fancurve = N
+/sys/module/legion_laptop/parameters/allow_rlcn20_mux_write = N
+chmod 0440 /sys/module/legion_laptop/parameters/force
+chmod 0440 /sys/module/legion_laptop/parameters/ec_readonly
+chmod 0440 /sys/module/legion_laptop/parameters/enable_platformprofile
+chmod 0440 /sys/module/legion_laptop/parameters/allow_unvalidated_fancurve
+chmod 0440 /sys/module/legion_laptop/parameters/allow_rlcn20_mux_write
+
+/sys/bus/platform/drivers/legion/bind =
+/sys/bus/platform/drivers/legion/uevent =
+/sys/bus/platform/drivers/legion/unbind =
+/sys/bus/platform/drivers/legion/module -> ../../../../module/legion_laptop
+/sys/bus/platform/drivers/legion/legion -> ../../../../devices/platform/legion
+/sys/devices/platform/legion/driver -> ../../../bus/platform/drivers/legion
+/sys/devices/platform/legion/fancurve_speed_unit = level
+/sys/devices/platform/legion/fan1_level_rpm_table = 1800 2000 2100 2300 2500 3000 3300 3500 4000 4600
+# Never read by this app.
+/sys/devices/platform/legion/powermode = 80001
+/sys/devices/platform/legion/thermalmode = 80002
+/sys/devices/platform/legion/igpumode = 80003
+/sys/devices/platform/legion/gsync = 80004
+/sys/devices/platform/legion/fan_fullspeed = 80005
+/sys/devices/platform/legion/winkey = 80006
+/sys/devices/platform/legion/instant_boot_ac = 80007
+
+/sys/devices/platform/legion/hwmon/hwmon7/name = legion_hwmon
+/sys/devices/platform/legion/hwmon/hwmon7/temp1_input = 57000
+/sys/devices/platform/legion/hwmon/hwmon7/temp1_label = CPU
+/sys/devices/platform/legion/hwmon/hwmon7/temp2_label = GPU
+/sys/devices/platform/legion/hwmon/hwmon7/fan1_input = 2210
+/sys/devices/platform/legion/hwmon/hwmon7/fan1_label = Fan 1
+/sys/devices/platform/legion/hwmon/hwmon7/fan2_input = 2240
+/sys/devices/platform/legion/hwmon/hwmon7/fan2_label = Fan 2
+# ENODATA while nothing has asked the GPU: a reading fails.
+/sys/devices/platform/legion/hwmon/hwmon7/temp2_input/
+# Never read by this app.
+/sys/devices/platform/legion/hwmon/hwmon7/fan1_max = 80101
+/sys/devices/platform/legion/hwmon/hwmon7/fan2_max = 80102
+/sys/devices/platform/legion/hwmon/hwmon7/pwm1_auto_point1_pwm = 80103
+/sys/devices/platform/legion/hwmon/hwmon7/pwm1_auto_point10_pwm = 80104
+/sys/devices/platform/legion/hwmon/hwmon7/auto_points_size = 80105
+/sys/devices/platform/legion/hwmon/hwmon7/minifancurve = 80106
+/sys/class/hwmon/hwmon7 -> ../../devices/platform/legion/hwmon/hwmon7
+
+# GameZone's WMI device stays the kernel's; legion_wmi holds the fan event's device.
+/sys/bus/wmi/drivers/lenovo_wmi_gamezone/887B54E3-DDDC-4B2C-8B88-68A26A8835D0 -> ../../devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0
+/sys/bus/wmi/devices/887B54E3-DDDC-4B2C-8B88-68A26A8835D0/driver -> ../../drivers/lenovo_wmi_gamezone
+/sys/bus/wmi/drivers/legion_wmi/bind =
+/sys/bus/wmi/drivers/legion_wmi/uevent =
+/sys/bus/wmi/drivers/legion_wmi/unbind =
+/sys/bus/wmi/drivers/legion_wmi/module -> ../../../../module/legion_laptop
+/sys/bus/wmi/drivers/legion_wmi/D320289E-8FEA-41E0-86F9-611D83151B5F -> ../../devices/D320289E-8FEA-41E0-86F9-611D83151B5F
+/sys/bus/wmi/devices/D320289E-8FEA-41E0-86F9-611D83151B5F/driver -> ../../drivers/legion_wmi

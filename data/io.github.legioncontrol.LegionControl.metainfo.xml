@@ -105,8 +105,6 @@
   <url type="homepage">https://github.com/MortyNiners/legion-control</url>
   <url type="bugtracker">https://github.com/MortyNiners/legion-control/issues</url>
   <url type="vcs-browser">https://github.com/MortyNiners/legion-control</url>
-  <url type="translate">https://github.com/MortyNiners/legion-control/blob/main/po/README.md</url>
-  <url type="contribute">https://github.com/MortyNiners/legion-control/blob/main/CONTRIBUTING.md</url>
   <screenshots>
     <screenshot type="default">
       <caption>How your laptop is doing right now</caption>
@@ -188,6 +186,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0~beta2" type="development" date="2026-12-16">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.2</url>
+      <description>
+        <p>The second beta, tested on the Legion 5 Pro 16ARH7H (82RG): CPU power on the Dashboard, the charging power and the time on battery, a warning when the NVIDIA GPU stays awake on battery, “Start from” and Undo in Custom mode, keyboard shortcuts and more notification settings. Read-only fan speeds and sensors on 22 more models, not tested with Legion Control yet. The LenovoLegionLinux kernel module turns functions off only while it is in use.</p>
+      </description>
+    </release>
     <release version="0.2.0~beta1" type="development" date="2026-12-13">
       <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.1</url>
       <description>

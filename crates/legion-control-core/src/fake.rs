@@ -1,8 +1,7 @@
 //! Fake laptops: one text file per model in `tests/models/`, built into a tree of plain files
 //! that stands in for `/sys` (and the few other kernel files the code reads), so that every
 //! crate's tests, and the service and the app run against a fake laptop, read and write the same
-//! laptops. Only with the `fake-laptops` feature, which no shipped binary has. The format is in
-//! `tests/models/README.md`.
+//! laptops. Only with the `fake-laptops` feature, which no shipped binary has.
 //!
 //! A tree is not a kernel: a file keeps what was written to it. Where the real kernel keeps two
 //! files in step (the legacy `platform_profile` and the profile of its only handler), the model
@@ -328,7 +327,7 @@ impl FakeLaptop {
     }
 
     /// Plants the files our kernel module shows on the 82RG, as if it had been bound here with
-    /// `force=1` (kernel/README.md): the attributes of its WMI device and its hwmon device, which
+    /// `force=1`: the attributes of its WMI device and its hwmon device, which
     /// gets the number 90.
     pub fn bind_our_module(&self) {
         let reference = Model::named("82rg").expect("model 82rg");
@@ -360,12 +359,42 @@ impl FakeLaptop {
         }
     }
 
+    /// Loads the LenovoLegionLinux module and binds its platform driver to its own device, as
+    /// 0.0.21 and newer do from Linux 7.0 on ([`bind_lll`]).
+    pub fn bind_lll(&self) {
+        bind_lll(&self.sysfs);
+    }
+
     /// Makes a file impossible to read, also for root: a directory takes its place.
     pub fn unreadable(&self, absolute: &str) {
         let path = self.sysfs.path(absolute);
         let _ = fs::remove_file(&path);
         fs::create_dir_all(path).unwrap();
     }
+}
+
+/// Loads the LenovoLegionLinux module in a fake tree and binds its platform driver `legion` to its
+/// own device `legion`, with the links the kernel makes ([`crate::lll::Lll::bound`]); nothing else of
+/// it. For the tests of every crate, also those that hold only a [`Sysfs`].
+pub fn bind_lll(sysfs: &Sysfs) {
+    let module = sysfs
+        .path(crate::paths::SYS_MODULE)
+        .join(crate::lll::MODULE);
+    let driver = sysfs.path(crate::paths::LLL_PLATFORM_DRIVER);
+    let device = sysfs.path("/sys/devices/platform/legion");
+    for dir in [&module, &driver, &device] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(module.join("refcnt"), "0\n").unwrap();
+    let link = |target: &str, link: PathBuf| {
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(target, link).unwrap();
+    };
+    link("../../../../module/legion_laptop", driver.join("module"));
+    link(
+        "../../../../devices/platform/legion",
+        driver.join(crate::paths::LLL_DEVICE_VIRTUAL),
+    );
 }
 
 impl Drop for FakeLaptop {
@@ -415,7 +444,10 @@ mod tests {
             let text =
                 fs::read_to_string(Path::new(MODELS_DIR).join(format!("{name}.txt"))).unwrap();
             assert!(
-                text.starts_with('#') && (text.contains("https://") || text.contains("docs/")),
+                text.starts_with('#')
+                    && (text.contains("https://")
+                        || text.contains("read on that laptop")
+                        || text.contains("\ninclude ")),
                 "{name}: the header says where the real facts come from"
             );
             assert!(

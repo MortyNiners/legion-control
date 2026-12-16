@@ -3,11 +3,14 @@
 //! Live mode: local metrics are sampled on worker threads ([`metrics`]); capabilities and
 //! settings come from the daemon ([`daemon`]) when it runs, and from sysfs (read-only) when it
 //! does not. The GTK main loop only applies finished results.
-//! What the desktop does about the charger (adaptive refresh rate, power-profile sync) comes from the
-//! session, with or without the daemon ([`desktop`]).
+//! What the desktop does about the charger and the battery (adaptive refresh rate, power-profile
+//! sync, GNOME's “Preserve Battery Health”) comes from the session, with or without the daemon
+//! ([`desktop`]).
 //! What an open tile of "System status" shows in addition is read only while it is on screen
 //! ([`details`]), and so are the fan speeds of the firmware on a model whose owner tested them
 //! ([`firmware_fans`]).
+//! A risky change the service applied (a raised Custom limit, a fan curve, the GPU overclock set to
+//! Always) can be set back for 10 seconds from its toast ([`undo`]).
 //! Demo mode: fixed sample values from [`demo`], no I/O at all.
 
 pub mod daemon;
@@ -15,7 +18,10 @@ pub mod demo;
 pub mod desktop;
 pub mod details;
 pub mod firmware_fans;
+pub mod gpu_awake;
+pub mod lll_sensors;
 pub mod metrics;
+pub mod undo;
 
 use std::{
     cell::{Cell, RefCell},
@@ -36,12 +42,13 @@ use legion_control_core::{
     BatteryInfo, BatteryMode, BatteryModeRestore, Capabilities, CustomLimit, DgpuPower,
     FAN_CURVE_POINTS, FanCurve, Feature, GpuAutoStatus, GpuMode, GpuOverclock, LimitValue,
     PowerSource, PowerSourceModes, State, ThermalMode, ThermalWarning, WatchdogAction,
-    profile::HardwareProfile, support::Support,
+    profile::HardwareProfile,
+    support::{LllSensors, Support},
 };
 
 pub use daemon::Command;
 use daemon::{DaemonEvent, DaemonHandle};
-use desktop::{AdaptiveRefresh, DesktopEvent, ProfileSync};
+use desktop::{AdaptiveRefresh, ChargeLimit, DesktopEvent, ProfileSync};
 use details::{Detail, FanControl, FansDetail, Tile};
 use firmware_fans::{FanView, FanViews, FirmwareFan};
 use metrics::MetricsEvent;
@@ -57,6 +64,10 @@ const DUE_SLACK: Duration = Duration::from_millis(250);
 const SLOW_SETTER: Duration = Duration::from_secs(3);
 /// Retry delays after the bus connection was lost.
 const BUS_RETRY: [u64; 4] = [5, 10, 30, 60];
+/// How often the service is asked for its state while the Dashboard can be seen, for the CPU
+/// package power: StateChanged does not announce readings. As often as the service reads it while a
+/// client is connected (`legion-controld`'s `POLL_INTERVAL`).
+const CPU_POWER_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
@@ -68,6 +79,9 @@ pub struct DeviceInfo {
     /// The laptop has a discrete GPU: one is on the PCI bus, or the model is known to have one.
     /// Without it the GPU tile and the GPU mode row are hidden. App-only, not on D-Bus.
     pub has_dgpu: bool,
+    /// That discrete GPU is an NVIDIA one (PCI vendor `0x10de`), whose staying awake on battery the
+    /// app can tell (`gpu_awake`): the Settings switch of that warning. App-only.
+    pub nvidia_dgpu: bool,
     /// DMI machine type, such as “82RG”.
     pub machine_type: Option<String>,
     /// The laptop is a Lenovo: “Send my model’s data” is offered.
@@ -88,6 +102,7 @@ impl Default for DeviceInfo {
             gpu_name: None,
             gpu_mode: None,
             has_dgpu: true,
+            nvidia_dgpu: true,
             machine_type: None,
             lenovo: false,
             support: None,
@@ -109,6 +124,9 @@ pub struct GpuMetrics {
     pub temp_c: Option<f64>,
     /// Clock in MHz, load in % and power in W; only the demo has it.
     pub reading: Option<(u32, u32, u32)>,
+    /// How long the NVIDIA GPU has been awake on battery, while it is ([`gpu_awake`]). The
+    /// Graphics page's `awake_now` tells what it means.
+    pub awake: Option<gpu_awake::DgpuAwake>,
 }
 
 impl GpuMetrics {
@@ -171,6 +189,12 @@ pub struct PowerInfo {
     /// Minutes to full (charging) or to empty (discharging) at the power that flows now. To show:
     /// [`UiModel::battery_minutes`].
     pub minutes: Option<u32>,
+    /// When the app saw the charger go (`CLOCK_BOOTTIME`, so a sleep counts): the first sample on
+    /// battery after one on a charger. `None` on a charger, and when the app started on battery. To
+    /// show: [`UiModel::on_battery_minutes`].
+    pub unplugged_at: Option<Duration>,
+    /// When the last sample was taken, on the same clock.
+    pub sampled_at: Option<Duration>,
 }
 
 /// Values of the hardware settings. Read them through the pending-aware accessors of
@@ -221,6 +245,9 @@ pub struct Settings {
     /// The charging mode was set back, or could not be, when the service started in this boot
     /// (daemon only; told once, `tray::charging`).
     pub battery_mode_restore: Option<BatteryModeRestore>,
+    /// What the CPU package draws, in whole watts: the service's mean over 2 s or more (daemon
+    /// only, with `Capabilities::cpu_power`). Read it through [`UiModel::cpu_power_watts`].
+    pub cpu_power_watts: Option<u32>,
 }
 
 /// A thermal mode turned on outside the app, which the app does not offer ([`UiModel::outside_mode`]).
@@ -358,6 +385,21 @@ pub struct Toast {
     pub title: String,
     /// Shown behind a "Details" button.
     pub detail: Option<String>,
+    /// An "Undo" button for 10 seconds instead of 5: the offer's ID for [`Controller::undo`]. A
+    /// toast with the ID of one already shown takes its place.
+    pub undo: Option<u64>,
+}
+
+impl Toast {
+    /// The toast of an offer to undo.
+    fn undo(shown: undo::Shown) -> Self {
+        Self {
+            tone: ToastTone::Positive,
+            title: strings::undo_title(shown.kind, shown.count),
+            detail: None,
+            undo: Some(shown.id),
+        }
+    }
 }
 
 /// Fixed situations that `--demo --state` can show.
@@ -366,6 +408,18 @@ pub enum DemoScene {
     WaitingForAuth,
     ToastFailed,
     ToastApplied,
+    /// A raised Custom limit, with "Undo".
+    ToastUndo,
+}
+
+/// Where the fan speeds of the Dashboard and the Performance page come from when not from our
+/// kernel module ([`UiModel::other_fans`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherFans {
+    /// `lenovo-wmi-other`, every 5 s.
+    Firmware,
+    /// The LenovoLegionLinux module, as its confirmation says.
+    Lll(&'static LllSensors),
 }
 
 /// Rows of the Quick settings panel, in display order.
@@ -408,6 +462,11 @@ pub struct UiModel {
     /// ([`Self::firmware_fans_offered`]), while the Dashboard or the Performance page can be seen;
     /// empty without the kernel's device.
     pub firmware_fans: Option<Vec<FirmwareFan>>,
+    /// The LenovoLegionLinux module was loaded again after the service gave the load whose sensors
+    /// may be read (`metrics::Sample::lll_reloaded`): the Dashboard and the Performance page read
+    /// none of them until the service's next start gives a load they may read (not one loaded
+    /// with `force=1`); System › Sensors reads every load.
+    pub lll_reloaded: bool,
     pub power: PowerInfo,
     pub settings: Settings,
     pub caps: Capabilities,
@@ -417,6 +476,11 @@ pub struct UiModel {
     /// The position its switch was just put in, until that is done.
     pub adaptive_pending: Option<bool>,
     pub profile_sync: Option<ProfileSync>,
+    /// GNOME's “Preserve Battery Health” (UPower's), `None` before the first look at the desktop
+    /// and where UPower does not tell it. Independent of the service.
+    pub charge_limit: Option<ChargeLimit>,
+    /// It is being turned off at the user's request; then this charging mode is set again.
+    pub charge_limit_pending: Option<BatteryMode>,
     pub service: ServiceStatus,
     /// Setter calls in flight; their values are shown until the daemon answers.
     pub pending: Vec<Command>,
@@ -454,12 +518,15 @@ impl UiModel {
             disks: Vec::new(),
             fans: None,
             firmware_fans: None,
+            lll_reloaded: false,
             power: PowerInfo::default(),
             settings: Settings::default(),
             caps: Capabilities::default(),
             adaptive: None,
             adaptive_pending: None,
             profile_sync: None,
+            charge_limit: None,
+            charge_limit_pending: None,
             service: ServiceStatus::Connecting,
             pending: Vec::new(),
             auth: None,
@@ -502,6 +569,23 @@ impl UiModel {
             _ => None,
         })
         .or(self.settings.battery_mode)
+    }
+
+    /// The charging mode `mode` (the one shown) when GNOME's “Preserve Battery Health” takes it back
+    /// at the next start: UPower limits this battery, the switch is on, and the mode is Normal or
+    /// Rapid charge, which the app could have set. UPower then sets Conservation at its start, and
+    /// the service takes that as the choice.
+    pub fn charge_limit_takes_back(&self, mode: Option<BatteryMode>) -> Option<BatteryMode> {
+        let limit = self.charge_limit.as_ref()?;
+        let applies = limit.supported && limit.enabled && !self.caps.battery_modes.is_empty();
+        mode.filter(|&mode| applies && mode != BatteryMode::Conservation)
+    }
+
+    /// What the CPU package draws, where the service reports it.
+    pub fn cpu_power_watts(&self) -> Option<u32> {
+        self.settings
+            .cpu_power_watts
+            .filter(|_| self.caps.cpu_power)
     }
 
     pub fn fn_lock(&self) -> Option<bool> {
@@ -577,13 +661,16 @@ impl UiModel {
             Command::SetCustomLimit(l, v) if *l == limit => Some(*v),
             _ => None,
         })
-        .or_else(|| {
-            self.settings
-                .custom_limits
-                .iter()
-                .find(|v| v.limit == limit)
-                .map(|v| v.value)
-        })
+        .or_else(|| self.custom_limit_applied(limit))
+    }
+
+    /// The value of one custom limit as the service last confirmed it, without one being written.
+    pub fn custom_limit_applied(&self, limit: CustomLimit) -> Option<u32> {
+        self.settings
+            .custom_limits
+            .iter()
+            .find(|v| v.limit == limit)
+            .map(|v| v.value)
     }
 
     /// The firmware's own value of one custom limit for Custom mode, where it reports one
@@ -661,6 +748,15 @@ impl UiModel {
             _ => None,
         })
         .or(self.settings.power_source_modes)
+    }
+
+    /// How long the laptop has been on battery, in whole minutes, with the time it slept: since the
+    /// app saw the charger go. `None` on a charger, and when the app started on battery.
+    pub fn on_battery_minutes(&self) -> Option<u32> {
+        let p = &self.power;
+        let since = p.unplugged_at.filter(|_| p.ac_online == Some(false))?;
+        let on_battery = p.sampled_at?.checked_sub(since)?;
+        u32::try_from(on_battery.as_secs() / 60).ok()
     }
 
     /// What the laptop is plugged into, `None` when not even that can be told.
@@ -770,14 +866,104 @@ impl UiModel {
             .map(|u| strings::unavailable_reason(&u.code, &u.reason))
     }
 
-    /// The Dashboard and the Performance page show the fans of `lenovo-wmi-other`
-    /// ([`Self::firmware_fans`]) in place of our kernel module's: the owner of this machine type
-    /// tested them.
+    /// The Dashboard and the Performance page show the fans of `lenovo-wmi-other` or of the
+    /// LenovoLegionLinux module ([`Self::firmware_fans`], [`Self::other_fans`]) in place of our
+    /// kernel module's.
     pub fn firmware_fans_offered(&self) -> bool {
-        self.device
-            .support
-            .as_ref()
-            .is_some_and(Support::firmware_fans)
+        self.other_fans().is_some()
+    }
+
+    /// Where the fan speeds of the Dashboard and the Performance page come from when not from our
+    /// kernel module: `lenovo-wmi-other`, whose fans the owner of this machine type tested or
+    /// another project or person confirmed (`Support::firmware_fans`), else the LenovoLegionLinux
+    /// module, whose sensors that project confirmed ([`Self::lll_sensors`]).
+    pub fn other_fans(&self) -> Option<OtherFans> {
+        let support = self.device.support.as_ref()?;
+        if support.firmware_fans() {
+            return Some(OtherFans::Firmware);
+        }
+        self.lll_sensors().map(OtherFans::Lll)
+    }
+
+    /// "Sensors through LenovoLegionLinux": the service says that they may be read
+    /// (`Capabilities::lll_sensors`, which alone can read that module's `force`), with the
+    /// confirmation of this machine type: how often they are read, and who said so.
+    pub fn lll_sensors(&self) -> Option<&'static LllSensors> {
+        if !self.caps.lll_sensors {
+            return None;
+        }
+        // Only for the load of the module whose `force` the service read.
+        self.caps.lll_instance?;
+        self.device.support.as_ref()?.lll_confirmed()
+    }
+
+    /// The load of the LenovoLegionLinux module whose sensors may be read
+    /// (`Capabilities::lll_instance`), where [`Self::lll_sensors`] allows them: the metrics thread
+    /// reads no other one.
+    pub fn lll_load(&self) -> Option<u64> {
+        self.lll_sensors().and(self.caps.lll_instance)
+    }
+
+    /// The tooltip of those fan speeds, and the note under them: where they come from and how
+    /// often they are read.
+    pub fn other_fans_note(&self) -> String {
+        match self.other_fans() {
+            Some(OtherFans::Lll(entry)) => strings::lll_read_every(entry.access.every()),
+            _ => strings::firmware_read_every(firmware_fans::EVERY),
+        }
+    }
+
+    /// How many of those fans can be shown: the first two, or fewer where the confirmation of the
+    /// sensors through LenovoLegionLinux says so (the 83S0's second fan reads the first one's
+    /// speed): also the number of places kept for them before the first reading and where there is
+    /// none.
+    pub fn other_fans_shown(&self) -> usize {
+        match self.other_fans() {
+            Some(OtherFans::Lll(entry)) => entry.fans.min(firmware_fans::SHOWN),
+            _ => firmware_fans::SHOWN,
+        }
+    }
+
+    /// The GPU's temperature comes from LenovoLegionLinux's `legion_hwmon` (`ec_gpu_temp` of the
+    /// sample is that module's where our kernel module is not used): where it comes from and how
+    /// often it is read, for the tooltip of the GPU's temperature on the Dashboard and the
+    /// Performance page.
+    pub fn gpu_temp_tip(&self) -> Option<String> {
+        match self.other_fans() {
+            Some(OtherFans::Lll(entry)) if self.gpu.temp_c.is_some() => {
+                Some(strings::lll_read_every(entry.access.every()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The second line of the Dashboard's GPU tile ([`GpuMetrics::detail`]): a temperature read
+    /// through LenovoLegionLinux is not said to come from the EC (that module reads it through WMI
+    /// methods on most of its models).
+    pub fn gpu_detail(&self) -> String {
+        if self.gpu.reading.is_none()
+            && self.gpu.power == DgpuPower::Active
+            && self.gpu_temp_tip().is_some()
+        {
+            return strings::GPU_ACTIVE_LLL().to_owned();
+        }
+        self.gpu.detail()
+    }
+
+    /// The tooltip where those fan speeds are missing.
+    pub fn other_fans_missing_tip(&self) -> &'static str {
+        match self.other_fans() {
+            Some(OtherFans::Lll(_)) if self.lll_reloaded => strings::LLL_RELOADED_TIP(),
+            Some(OtherFans::Lll(_)) => strings::LLL_FANS_MISSING_TIP(),
+            _ => strings::FIRMWARE_FANS_MISSING_TIP(),
+        }
+    }
+
+    /// The sensors through LenovoLegionLinux are read now ([`Self::lll_sensors`]), not kept from
+    /// it by a load of the module that came after the one the service gave: what the System page
+    /// says.
+    pub fn lll_sensors_read(&self) -> Option<&'static LllSensors> {
+        self.lll_sensors().filter(|_| !self.lll_reloaded)
     }
 
     /// The fan speeds stay off because the app was not tested on this model.
@@ -863,6 +1049,7 @@ impl UiModel {
         self.settings.power_source = state.power_source;
         self.settings.power_source_modes = state.power_source_modes;
         self.settings.battery_mode_restore = state.battery_mode_restore;
+        self.settings.cpu_power_watts = state.cpu_power_watts;
         if self.fans.is_none() && self.caps.fan_sensors && state.fans.len() >= 2 {
             self.fans = Some([state.fans[0].rpm, state.fans[1].rpm]);
         }
@@ -883,6 +1070,7 @@ impl UiModel {
         }
         let active = self.gpu.power == DgpuPower::Active;
         self.gpu.temp_c = if active { s.ec_gpu_temp } else { None };
+        self.gpu.awake = s.dgpu_awake.filter(|_| active);
         if !active {
             // The trace restarts when the GPU wakes instead of showing stale readings.
             self.history.gpu.values.clear();
@@ -890,9 +1078,17 @@ impl UiModel {
         self.memory = s.memory;
         self.fans = s.fans;
         self.firmware_fans = s.firmware_fans;
+        self.lll_reloaded = s.lll_reloaded;
         self.power.minutes = s.minutes;
         self.power.battery = s.battery;
+        // Only an unplugging the app saw has a time: one before it started is not known.
+        match (self.power.ac_online, s.ac_online) {
+            (_, Some(true)) => self.power.unplugged_at = None,
+            (Some(true), Some(false)) => self.power.unplugged_at = s.boottime,
+            _ => {}
+        }
         self.power.ac_online = s.ac_online;
+        self.power.sampled_at = s.boottime;
         // A local reading may race with the daemon's first answer: the daemon wins.
         if !self.can_change() {
             if let Some(caps) = s.local_caps {
@@ -984,6 +1180,8 @@ impl UiModel {
 
 type Listener = Rc<dyn Fn(&UiModel)>;
 type ToastSink = Rc<dyn Fn(Toast)>;
+/// Takes back the toast of an offer to undo that has nothing left to set back.
+type WithdrawSink = Rc<dyn Fn(u64)>;
 /// A callback for the service's first answer; empty once it ran.
 type Waiter = Rc<Cell<Option<Box<dyn FnOnce()>>>>;
 /// The fan curve that the user drew and did not apply yet.
@@ -998,12 +1196,15 @@ struct Inner {
     /// What stays when that is made again.
     followers: RefCell<Vec<Listener>>,
     toast_sink: RefCell<Option<ToastSink>>,
+    withdraw_sink: RefCell<Option<WithdrawSink>>,
     metrics: Option<metrics::Handle>,
     daemon: Option<DaemonHandle>,
     desktop: Option<desktop::Handle>,
     details: Option<details::Handle>,
     /// The Dashboard is on screen ([`Controller::show_details`]).
     details_shown: Cell<bool>,
+    /// When the service was last asked for its state for the CPU package power.
+    cpu_power_asked: Cell<Option<Instant>>,
     /// Shared with the metrics thread: which pages that show the fans of the firmware can be seen
     /// ([`Controller::show_fans`]).
     fan_views: FanViews,
@@ -1017,6 +1218,10 @@ struct Inner {
     /// Callbacks waiting for the first service answer (see [`Controller::on_service_known`]).
     waiters: RefCell<Vec<Waiter>>,
     curve_draft: CurveDraft,
+    /// What the toasts offer to undo ([`undo`]).
+    undo: RefCell<undo::Book>,
+    /// [`Controller::undo`] is sending: nothing it sets back is offered again.
+    undoing: Cell<bool>,
 }
 
 /// Owns the [`UiModel`] and fans changes out to the pages.
@@ -1039,11 +1244,13 @@ impl Controller {
             listeners: RefCell::default(),
             followers: RefCell::default(),
             toast_sink: RefCell::default(),
+            withdraw_sink: RefCell::default(),
             metrics,
             daemon,
             desktop,
             details,
             details_shown: Cell::default(),
+            cpu_power_asked: Cell::default(),
             fan_views,
             daemon_running,
             abandoned: RefCell::default(),
@@ -1051,6 +1258,8 @@ impl Controller {
             bus_retries: Cell::default(),
             waiters: RefCell::default(),
             curve_draft: CurveDraft::default(),
+            undo: RefCell::default(),
+            undoing: Cell::default(),
         }))
     }
 
@@ -1143,6 +1352,7 @@ impl Controller {
         // Dropped without a borrow: a page may use the controller on its way out.
         let views = self.0.listeners.take();
         self.0.toast_sink.replace(None);
+        self.0.withdraw_sink.replace(None);
         drop(views);
         self.0.model.borrow_mut().translate();
     }
@@ -1152,12 +1362,19 @@ impl Controller {
         self.0.toast_sink.replace(Some(Rc::new(f)));
     }
 
+    /// Where the toast of an offer to undo is taken back, by its ID, once a later change left it
+    /// nothing to set back (the window's toast area).
+    pub fn set_withdraw_sink(&self, f: impl Fn(u64) + 'static) {
+        self.0.withdraw_sink.replace(Some(Rc::new(f)));
+    }
+
     /// Drops every listener and callback, which hold the widgets; the window calls this when it
     /// is destroyed so the model, the pages and the worker threads are released.
     pub fn shutdown(&self) {
         self.0.listeners.borrow_mut().clear();
         self.0.followers.borrow_mut().clear();
         self.0.toast_sink.replace(None);
+        self.0.withdraw_sink.replace(None);
         self.0.waiters.borrow_mut().clear();
     }
 
@@ -1212,6 +1429,10 @@ impl Controller {
     }
 
     pub fn notify(&self) {
+        // The metrics thread reads the sensors of the LenovoLegionLinux module only while the
+        // capabilities allow them, and only of the load they were given for.
+        let load = self.with_model(UiModel::lll_load);
+        self.0.fan_views.allow_lll(load);
         if self.0.frozen.get() {
             return;
         }
@@ -1239,8 +1460,20 @@ impl Controller {
         }
     }
 
-    /// Puts the demo into one of the fixed situations.
+    fn withdraw_toast(&self, id: u64) {
+        let sink = self.0.withdraw_sink.borrow().clone();
+        if let Some(sink) = sink {
+            sink(id);
+        }
+    }
+
+    /// Puts the demo into one of the fixed situations. Nothing outside the demo: its values were
+    /// never applied, and "Undo" of its toast would send one to the service.
     pub fn demo_scene(&self, scene: DemoScene) {
+        if !self.with_model(|m| m.demo) {
+            tracing::warn!("--state is for --demo; ignored");
+            return;
+        }
         match scene {
             DemoScene::WaitingForAuth => self.update_demo(|m| {
                 m.pending.push(Command::SetThermalMode(ThermalMode::Quiet));
@@ -1251,12 +1484,18 @@ impl Controller {
                 title: strings::could_not_change(Command::SetThermalMode(ThermalMode::Quiet))
                     .into(),
                 detail: Some(strings::TOAST_NOT_AUTHORIZED().into()),
+                undo: None,
             }),
             DemoScene::ToastApplied => self.toast(Toast {
                 tone: ToastTone::Positive,
                 title: strings::SERVICE_STARTED().into(),
                 detail: None,
+                undo: None,
             }),
+            DemoScene::ToastUndo => {
+                let undo = undo::Step::Send(Command::SetCustomLimit(CustomLimit::CpuLongTerm, 85));
+                self.expect_undo(None, undo);
+            }
         }
     }
 
@@ -1274,11 +1513,27 @@ impl Controller {
             tracing::warn!("this service has no thermal mode per power source; not asked for");
             return;
         }
+        // A risky change can be undone once it is applied; not what Undo sets back.
+        let undo = match self.0.undoing.get() {
+            false => self.with_model(|m| undo::risky(m, command)),
+            true => None,
+        };
         let Some(daemon) = &self.0.daemon else {
             // Demo: apply locally.
             self.update_demo(|m| demo::apply(m, command));
+            if let Some(step) = undo {
+                self.0.undo.borrow_mut().expect(command, step);
+            }
+            self.applied(command);
             return;
         };
+        if command == Command::ReadState {
+            if !daemon.send(command) {
+                self.worker_gone();
+                self.notify();
+            }
+            return;
+        }
         if command == Command::Reconnect {
             {
                 let mut m = self.0.model.borrow_mut();
@@ -1295,6 +1550,7 @@ impl Controller {
         }
 
         if !self.with_model(UiModel::can_change) {
+            self.0.undo.borrow_mut().forget(command);
             return;
         }
         self.0.model.borrow_mut().pending.push(command);
@@ -1302,6 +1558,9 @@ impl Controller {
             self.0.model.borrow_mut().pending.pop();
             self.worker_gone();
         } else {
+            if let Some(step) = undo {
+                self.0.undo.borrow_mut().expect(command, step);
+            }
             let weak = self.downgrade();
             glib::timeout_add_local_once(SLOW_SETTER, move || {
                 let Some(ctrl) = Controller::upgrade(&weak) else {
@@ -1402,12 +1661,29 @@ impl Controller {
 
     fn on_desktop(&self, event: DesktopEvent) {
         let mut toast = None;
+        let mut set_again = None;
         {
             let mut m = self.0.model.borrow_mut();
             match event {
                 DesktopEvent::Seen(seen) => {
                     m.adaptive = Some(seen.refresh);
                     m.profile_sync = Some(seen.sync);
+                    m.charge_limit = seen.charge_limit;
+                }
+                DesktopEvent::ChargeLimitOff(result) => {
+                    let keep = m.charge_limit_pending.take();
+                    match result {
+                        Ok(()) => set_again = keep,
+                        Err(e) => {
+                            tracing::warn!("GNOME's battery health setting: {e}");
+                            toast = Some(Toast {
+                                tone: ToastTone::Negative,
+                                title: crate::pages::battery::CHARGE_LIMIT_OFF_FAILED().into(),
+                                detail: Some(strings::failure(&e)),
+                                undo: None,
+                            });
+                        }
+                    }
                 }
                 DesktopEvent::Status(status) => {
                     if let Some(adaptive) = &mut m.adaptive {
@@ -1422,6 +1698,7 @@ impl Controller {
                             tone: ToastTone::Negative,
                             title: strings::REFRESH_FAILED().into(),
                             detail: Some(strings::failure(&e)),
+                            undo: None,
                         });
                     }
                 }
@@ -1429,6 +1706,23 @@ impl Controller {
         }
         if let Some(toast) = toast {
             self.toast(toast);
+        }
+        // UPower wrote Standard as its switch went off: the mode shown is set again, as a choice
+        // made through the service. If that stopped meanwhile, the user is told that the mode was
+        // not set, as for a refusal.
+        if let Some(mode) = set_again {
+            let command = Command::SetBatteryMode(mode);
+            if self.with_model(UiModel::can_change) {
+                self.send(command);
+            } else {
+                tracing::warn!("{command:?} after GNOME's battery health setting: no service");
+                self.toast(Toast {
+                    tone: ToastTone::Negative,
+                    title: strings::could_not_change(command).into(),
+                    detail: Some(strings::SERVICE_UNREACHABLE().into()),
+                    undo: None,
+                });
+            }
         }
         self.notify();
     }
@@ -1446,6 +1740,7 @@ impl Controller {
     }
 
     fn worker_gone(&self) {
+        self.0.undo.borrow_mut().forget_all();
         let mut m = self.0.model.borrow_mut();
         m.service = ServiceStatus::NotRunning {
             reason: verbatim!("D-Bus worker stopped").into(),
@@ -1455,6 +1750,7 @@ impl Controller {
 
     fn on_metrics(&self, event: MetricsEvent) {
         let interval = matches!(event, MetricsEvent::Refresh(_));
+        let sample = matches!(event, MetricsEvent::Sample(_));
         {
             let mut m = self.0.model.borrow_mut();
             match event {
@@ -1467,11 +1763,58 @@ impl Controller {
         if interval {
             self.request_details();
         }
+        if sample {
+            self.ask_cpu_power();
+        }
+        self.notify();
+    }
+
+    /// With the sensors' samples, while the Dashboard can be seen and the service reports the CPU
+    /// package power: asks it for its state again, at most every [`CPU_POWER_EVERY`] (or as seldom
+    /// as the sensors are read). StateChanged does not announce readings.
+    fn ask_cpu_power(&self) {
+        let wanted = self.0.details_shown.get()
+            && self.with_model(|m| m.can_change() && m.caps.cpu_power)
+            && due(self.0.cpu_power_asked.get(), CPU_POWER_EVERY);
+        if wanted {
+            self.0.cpu_power_asked.set(Some(Instant::now()));
+            self.send(Command::ReadState);
+        }
+    }
+
+    /// Turns GNOME's “Preserve Battery Health” off, as the user asked (the button under the
+    /// charging modes), through UPower's own method; then sets the charging mode shown again,
+    /// since UPower writes one of its own (Standard) when the switch goes off. Never without the
+    /// user's request.
+    pub fn turn_off_charge_limit(&self, keep: BatteryMode) {
+        let Some(desktop) = &self.0.desktop else {
+            self.update_demo(|m| {
+                if let Some(limit) = &mut m.charge_limit {
+                    limit.enabled = false;
+                }
+            });
+            return;
+        };
+        if self.with_model(|m| m.charge_limit_pending.is_some()) {
+            return;
+        }
+        if desktop.send(desktop::Request::ChargeLimitOff).is_ok() {
+            self.0.model.borrow_mut().charge_limit_pending = Some(keep);
+        } else {
+            tracing::warn!("GNOME's battery health setting: the desktop's worker stopped");
+            self.toast(Toast {
+                tone: ToastTone::Negative,
+                title: crate::pages::battery::CHARGE_LIMIT_OFF_FAILED().into(),
+                detail: None,
+                undo: None,
+            });
+        }
         self.notify();
     }
 
     fn on_event(&self, event: DaemonEvent) {
         let mut toast = None;
+        let mut applied = None;
         let bus_lost = matches!(event, DaemonEvent::BusLost(_));
         {
             let mut m = self.0.model.borrow_mut();
@@ -1491,6 +1834,7 @@ impl Controller {
                             tone: ToastTone::Positive,
                             title: strings::SERVICE_STARTED().into(),
                             detail: None,
+                            undo: None,
                         });
                     }
                     self.0.user_reconnect.set(false);
@@ -1507,6 +1851,7 @@ impl Controller {
                             tone: ToastTone::Negative,
                             title: strings::SERVICE_START_FAILED().into(),
                             detail: Some(reason.clone()),
+                            undo: None,
                         });
                         self.0.user_reconnect.set(false);
                     }
@@ -1517,6 +1862,7 @@ impl Controller {
                     m.service = ServiceStatus::NotRunning { reason };
                     m.pending.clear();
                     m.auth = None;
+                    self.0.undo.borrow_mut().forget_all();
                 }
                 DaemonEvent::AuthPrompt(command) => {
                     if m.pending.contains(&command) {
@@ -1540,13 +1886,17 @@ impl Controller {
                     };
                     if let Err(e) = result {
                         tracing::warn!("{command:?} failed: {e}");
+                        self.0.undo.borrow_mut().forget(command);
                         if !was_abandoned {
                             toast = Some(Toast {
                                 tone: ToastTone::Negative,
                                 title: strings::could_not_change(command).into(),
                                 detail: Some(strings::failure(&e)),
+                                undo: None,
                             });
                         }
+                    } else {
+                        applied = Some(command);
                     }
                 }
             }
@@ -1563,7 +1913,82 @@ impl Controller {
         if let Some(toast) = toast {
             self.toast(toast);
         }
+        if let Some(command) = applied {
+            self.applied(command);
+        }
         self.notify();
+    }
+
+    /// `command` was applied: offers to undo it if it was a risky change; otherwise an offer that
+    /// set back the same limit or the curve no longer does (its toast updated, or gone).
+    fn applied(&self, command: Command) {
+        let update = self.0.undo.borrow_mut().applied(command, Instant::now());
+        match update {
+            Some(undo::Update::Show(shown)) => self.toast(Toast::undo(shown)),
+            Some(undo::Update::Gone(id)) => self.withdraw_toast(id),
+            None => {}
+        }
+    }
+
+    /// For a risky change that [`undo::risky`] does not see (the GPU overclock set to Always):
+    /// `undo` sets it back. Offered once `command` is applied, which the caller sends right after
+    /// this; at once without one (only the app's part changed). Not while Undo itself sends.
+    pub fn expect_undo(&self, command: Option<Command>, undo: undo::Step) {
+        if self.0.undoing.get() {
+            return;
+        }
+        match command {
+            Some(command) => self.0.undo.borrow_mut().expect(command, undo),
+            None => {
+                let shown = self.0.undo.borrow_mut().offer(undo, Instant::now());
+                self.toast(Toast::undo(shown));
+            }
+        }
+    }
+
+    /// "Undo" of the toast `id`: sets back what it offered, through the same setters as the pages,
+    /// while the offer lasts. Nothing it sends is offered again, and it never raises a limit: one
+    /// that is lower now than the value it would set back stays (a later change took it out of the
+    /// offer already, [`undo::Book::applied`]; this is the last check).
+    pub fn undo(&self, id: u64) {
+        let steps = self.0.undo.borrow_mut().take(id, Instant::now());
+        let Some(steps) = steps else {
+            return;
+        };
+        self.0.undoing.set(true);
+        for step in steps {
+            match step {
+                undo::Step::Send(command @ Command::SetCustomLimit(limit, value)) => {
+                    let now = self.with_model(|m| m.custom_limit_applied(limit));
+                    if now.is_some_and(|now| value <= now) {
+                        self.send(command);
+                    } else {
+                        tracing::info!("{limit:?} not set back to {value}: it is {now:?} now");
+                    }
+                }
+                undo::Step::Send(command) => self.send(command),
+                undo::Step::Overclock(choice) => crate::games::undo_overclock(choice),
+            }
+        }
+        self.0.undoing.set(false);
+    }
+
+    /// Ctrl+Z: "Undo" of the newest offer that still lasts. False without one, so that the key goes
+    /// on to whatever else uses it.
+    pub fn undo_newest(&self) -> bool {
+        let newest = self.0.undo.borrow().newest(Instant::now());
+        let Some(id) = newest else {
+            return false;
+        };
+        self.undo(id);
+        self.withdraw_toast(id);
+        true
+    }
+
+    /// The toast `id` has the pointer or the keyboard focus, or no longer has: its offer lasts while
+    /// it has, and has its full time again afterwards, as the toast does.
+    pub fn hold_undo(&self, id: u64, held: bool) {
+        self.0.undo.borrow_mut().hold(id, held, Instant::now());
     }
 
     /// Reopens a lost bus connection after a growing delay, without touching the banner.
@@ -1623,6 +2048,99 @@ mod tests {
         );
     }
 
+    /// How long the laptop has been on battery counts from the unplugging the app saw, on the clock
+    /// of the samples (`CLOCK_BOOTTIME`, so a sleep in between counts too).
+    #[test]
+    fn on_battery_since_the_unplugging_the_app_saw() {
+        let mut m = UiModel::empty(false);
+        let sample = |ac_online, at_s: u64| metrics::Sample {
+            ac_online,
+            boottime: Some(Duration::from_secs(at_s)),
+            ..metrics::Sample::default()
+        };
+        // Started on battery: since when is not known.
+        m.apply_sample(sample(Some(false), 1000));
+        m.apply_sample(sample(Some(false), 5000));
+        assert_eq!(m.on_battery_minutes(), None);
+        // Plugged in, then unplugged: from that sample on.
+        m.apply_sample(sample(Some(true), 6000));
+        assert_eq!(m.on_battery_minutes(), None);
+        m.apply_sample(sample(Some(false), 6010));
+        assert_eq!(m.on_battery_minutes(), Some(0));
+        m.apply_sample(sample(Some(false), 6010 + 59));
+        assert_eq!(m.on_battery_minutes(), Some(0));
+        // An hour asleep in between: the clock went on.
+        m.apply_sample(sample(Some(false), 6010 + 3600 + 600));
+        assert_eq!(m.on_battery_minutes(), Some(70));
+        // A sample that can't tell the power source keeps the time.
+        m.apply_sample(sample(None, 6010 + 4260));
+        assert_eq!(
+            m.on_battery_minutes(),
+            None,
+            "not on battery as far as known"
+        );
+        m.apply_sample(sample(Some(false), 6010 + 4320));
+        assert_eq!(m.on_battery_minutes(), Some(72));
+        // The charger again: gone, and a new unplugging starts over.
+        m.apply_sample(sample(Some(true), 20_000));
+        assert_eq!(m.power.unplugged_at, None);
+        m.apply_sample(sample(Some(false), 20_100));
+        m.apply_sample(sample(Some(false), 20_100 + 120));
+        assert_eq!(m.on_battery_minutes(), Some(2));
+        // A clock that can't be read gives no time.
+        m.apply_sample(metrics::Sample {
+            ac_online: Some(false),
+            ..metrics::Sample::default()
+        });
+        assert_eq!(m.on_battery_minutes(), None);
+        assert!(metrics::boottime().is_some(), "this system's clock");
+    }
+
+    /// Held for the whole of every test that makes a [`Controller`] (five tests, and the helper that
+    /// runs inside [`controller_flows`] under its lock): the controller schedules GLib timeouts on
+    /// the default main context, which only one thread at a time may own, and `controller_flows`
+    /// owns it while it waits in `iteration(true)`. Without the lock the tests running beside it
+    /// fail now and then with "default main context already acquired by another thread". It is a
+    /// plain `Mutex`, which one thread cannot take twice: a helper that a test holding it calls
+    /// must not take it again. Taken twice on one thread, it panics rather than wait for itself.
+    fn main_context() -> MainContext {
+        static MAIN_CONTEXT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        assert!(
+            !MAIN_CONTEXT_HELD.get(),
+            "main_context() taken twice on one thread: it would wait for itself"
+        );
+        let lock = MAIN_CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        MAIN_CONTEXT_HELD.set(true);
+        MainContext { _lock: lock }
+    }
+
+    thread_local! {
+        /// This thread holds [`main_context`].
+        static MAIN_CONTEXT_HELD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The lock of [`main_context`], until it is dropped.
+    struct MainContext {
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for MainContext {
+        fn drop(&mut self) {
+            MAIN_CONTEXT_HELD.set(false);
+        }
+    }
+
+    /// A second [`main_context`] on the thread that holds it fails at once instead of waiting for
+    /// itself (which hung the whole test run once).
+    #[test]
+    #[should_panic(expected = "taken twice on one thread")]
+    fn main_context_cannot_be_taken_twice_on_one_thread() {
+        let _context = main_context();
+        let _again = main_context();
+    }
+
     fn controller() -> (
         Controller,
         UnboundedReceiver<Command>,
@@ -1656,6 +2174,255 @@ mod tests {
 
     fn service(ctrl: &Controller) -> ServiceStatus {
         ctrl.with_model(|m| m.service.clone())
+    }
+
+    /// A risky change is offered for undo once the service applied it, several of one kind in one
+    /// toast; Undo sends the values from before through the same setters, and offers nothing for
+    /// them.
+    #[test]
+    fn undo_sets_back_what_the_service_applied() {
+        let _context = main_context();
+        let (ctrl, mut commands, toasts) = controller();
+        let limits = |long, peak| {
+            vec![
+                LimitValue {
+                    limit: CustomLimit::CpuLongTerm,
+                    value: long,
+                },
+                LimitValue {
+                    limit: CustomLimit::CpuPeak,
+                    value: peak,
+                },
+            ]
+        };
+        let curve = FanCurve {
+            mode: 2,
+            levels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 9],
+        };
+        let state = |long, peak, curve| State {
+            thermal_mode: Some(ThermalMode::Custom),
+            custom_limits: limits(long, peak),
+            fan_curve: Some(curve),
+            ..State::default()
+        };
+        ctrl.on_event(DaemonEvent::Connected {
+            caps: Box::default(),
+            state: Box::new(state(50, 60, curve)),
+            version: None,
+        });
+        toasts.borrow_mut().clear();
+        while commands.try_recv().is_ok() {}
+        let done = |command| {
+            ctrl.on_event(DaemonEvent::CommandDone {
+                command,
+                result: Ok(()),
+            });
+        };
+
+        let raise = Command::SetCustomLimit(CustomLimit::CpuLongTerm, 70);
+        ctrl.send(raise);
+        assert_eq!(commands.try_recv().ok(), Some(raise));
+        assert!(toasts.borrow().is_empty(), "not before it is applied");
+        done(raise);
+        let toast = toasts.borrow_mut().pop().expect("a toast with Undo");
+        let id = toast.undo.expect("its offer");
+        assert_eq!(
+            (toast.tone, toast.title.as_str()),
+            (ToastTone::Positive, "1 Custom limit raised")
+        );
+        ctrl.on_event(DaemonEvent::State(Box::new(state(70, 60, curve))));
+
+        // The same slider again and another one: the same offer, from the first values.
+        for command in [
+            Command::SetCustomLimit(CustomLimit::CpuLongTerm, 80),
+            Command::SetCustomLimit(CustomLimit::CpuPeak, 90),
+        ] {
+            ctrl.send(command);
+            done(command);
+        }
+        // Each one updates the same toast (the window shows one for an ID).
+        let shown: Vec<Toast> = toasts.borrow_mut().drain(..).collect();
+        assert!(shown.len() == 2 && shown.iter().all(|t| t.undo == Some(id)));
+        assert_eq!(shown[1].title, "2 Custom limits raised");
+        ctrl.on_event(DaemonEvent::State(Box::new(state(80, 90, curve))));
+        // Refused: nothing to undo.
+        let refused = Command::SetCustomLimit(CustomLimit::CpuPeak, 95);
+        ctrl.send(refused);
+        ctrl.on_event(DaemonEvent::CommandDone {
+            command: refused,
+            result: Err(Failure::Refused("out of range".into())),
+        });
+        assert!(toasts.borrow_mut().pop().is_some_and(|t| t.undo.is_none()));
+        assert!(toasts.borrow().is_empty());
+        // A fan curve has its own.
+        let quieter = FanCurve {
+            levels: [1, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            ..curve
+        };
+        ctrl.send(Command::SetFanCurve(quieter));
+        done(Command::SetFanCurve(quieter));
+        let fans = toasts.borrow_mut().pop().unwrap();
+        assert_eq!(fans.title, "Fan curve applied");
+        assert_ne!(fans.undo, Some(id));
+        ctrl.on_event(DaemonEvent::State(Box::new(state(80, 90, quieter))));
+        while commands.try_recv().is_ok() {}
+
+        // Undo: the values from before the first change, through the setters.
+        ctrl.undo(id);
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert_eq!(
+            sent,
+            [
+                Command::SetCustomLimit(CustomLimit::CpuLongTerm, 50),
+                Command::SetCustomLimit(CustomLimit::CpuPeak, 60),
+            ]
+        );
+        for command in sent {
+            done(command);
+        }
+        assert!(
+            toasts.borrow().is_empty(),
+            "nothing offered for what Undo set back"
+        );
+        // Once only.
+        ctrl.undo(id);
+        assert!(commands.try_recv().is_err());
+        ctrl.undo(fans.undo.unwrap());
+        assert_eq!(commands.try_recv().ok(), Some(Command::SetFanCurve(curve)));
+
+        // What needs no answer is offered at once; the service gone takes what waits for one.
+        ctrl.expect_undo(
+            None,
+            undo::Step::Overclock(crate::games::overclock::Choice::Off),
+        );
+        let oc = toasts.borrow_mut().pop().unwrap();
+        assert_eq!(oc.title, "GPU overclock on at all times");
+        let raise = Command::SetCustomLimit(CustomLimit::CpuLongTerm, 75);
+        ctrl.send(raise);
+        ctrl.on_event(DaemonEvent::Disconnected("stopped".into()));
+        done(raise);
+        assert!(toasts.borrow().is_empty());
+    }
+
+    /// Undo sets back exactly the last applied set: never a value the service refused, and nothing
+    /// for a limit that a later change lowered (the toast says one fewer, or goes). It never raises a
+    /// limit, and the demo's made-up toast is not offered outside the demo.
+    #[test]
+    fn undo_follows_what_was_applied_last() {
+        let _context = main_context();
+        let (ctrl, mut commands, toasts) = controller();
+        let withdrawn = Rc::new(RefCell::new(Vec::new()));
+        let sink = withdrawn.clone();
+        ctrl.set_withdraw_sink(move |id| sink.borrow_mut().push(id));
+        let (long, peak) = (CustomLimit::CpuLongTerm, CustomLimit::CpuPeak);
+        let state = |long_value, peak_value| {
+            Box::new(State {
+                thermal_mode: Some(ThermalMode::Custom),
+                custom_limits: vec![
+                    LimitValue {
+                        limit: long,
+                        value: long_value,
+                    },
+                    LimitValue {
+                        limit: peak,
+                        value: peak_value,
+                    },
+                ],
+                ..State::default()
+            })
+        };
+        ctrl.on_event(DaemonEvent::Connected {
+            caps: Box::default(),
+            state: state(50, 60),
+            version: None,
+        });
+        let sent = |commands: &mut UnboundedReceiver<Command>| -> Vec<Command> {
+            std::iter::from_fn(|| commands.try_recv().ok()).collect()
+        };
+        let answer = |command, result| {
+            ctrl.on_event(DaemonEvent::CommandDone { command, result });
+        };
+        let apply = |command, after: Box<State>| {
+            ctrl.send(command);
+            ctrl.on_event(DaemonEvent::State(after));
+            ctrl.on_event(DaemonEvent::CommandDone {
+                command,
+                result: Ok(()),
+            });
+        };
+        toasts.borrow_mut().clear();
+
+        // Two raises in flight; the first is refused, the second applied: back to 50, never 60.
+        let (first, second) = (
+            Command::SetCustomLimit(long, 60),
+            Command::SetCustomLimit(long, 70),
+        );
+        ctrl.send(first);
+        ctrl.send(second);
+        answer(first, Err(Failure::Refused("firmware error".into())));
+        ctrl.on_event(DaemonEvent::State(state(70, 60)));
+        answer(second, Ok(()));
+        let offer = toasts.borrow_mut().pop().expect("a toast with Undo");
+        assert_eq!(offer.title, "1 Custom limit raised");
+        sent(&mut commands);
+        ctrl.undo(offer.undo.unwrap());
+        assert_eq!(sent(&mut commands), [Command::SetCustomLimit(long, 50)]);
+        ctrl.on_event(DaemonEvent::State(state(50, 60)));
+        answer(Command::SetCustomLimit(long, 50), Ok(()));
+        toasts.borrow_mut().clear();
+
+        // Raise two, then lower one below where it was: Undo leaves that one alone.
+        apply(Command::SetCustomLimit(long, 90), state(90, 60));
+        apply(Command::SetCustomLimit(peak, 95), state(90, 95));
+        let id = toasts.borrow().last().and_then(|t| t.undo).unwrap();
+        assert_eq!(
+            toasts.borrow().last().unwrap().title,
+            "2 Custom limits raised"
+        );
+        apply(Command::SetCustomLimit(long, 40), state(40, 95));
+        let smaller = toasts.borrow_mut().pop().unwrap();
+        assert_eq!(
+            (smaller.undo, smaller.title.as_str()),
+            (Some(id), "1 Custom limit raised")
+        );
+        sent(&mut commands);
+        ctrl.undo(id);
+        assert_eq!(sent(&mut commands), [Command::SetCustomLimit(peak, 60)]);
+        ctrl.on_event(DaemonEvent::State(state(40, 60)));
+        answer(Command::SetCustomLimit(peak, 60), Ok(()));
+        toasts.borrow_mut().clear();
+
+        // Raise, then lower: nothing is left, the toast goes and Undo sends nothing.
+        apply(Command::SetCustomLimit(long, 90), state(90, 60));
+        let id = toasts.borrow_mut().pop().and_then(|t| t.undo).unwrap();
+        apply(Command::SetCustomLimit(long, 45), state(45, 60));
+        assert!(toasts.borrow().is_empty());
+        assert_eq!(*withdrawn.borrow(), [id]);
+        sent(&mut commands);
+        ctrl.undo(id);
+        assert!(sent(&mut commands).is_empty());
+
+        // Lowered by someone else meanwhile (another client): Undo does not raise it again.
+        apply(Command::SetCustomLimit(long, 90), state(90, 60));
+        let id = toasts.borrow_mut().pop().and_then(|t| t.undo).unwrap();
+        ctrl.on_event(DaemonEvent::State(state(30, 60)));
+        sent(&mut commands);
+        ctrl.undo(id);
+        assert!(sent(&mut commands).is_empty());
+        // Ctrl+Z takes the newest offer that lasts, and the key goes on without one.
+        apply(Command::SetCustomLimit(peak, 80), state(30, 80));
+        let id = toasts.borrow_mut().pop().and_then(|t| t.undo).unwrap();
+        sent(&mut commands);
+        assert!(ctrl.undo_newest());
+        assert_eq!(sent(&mut commands), [Command::SetCustomLimit(peak, 60)]);
+        assert_eq!(withdrawn.borrow().last(), Some(&id));
+        assert!(!ctrl.undo_newest());
+
+        // The demo's situations do nothing outside the demo.
+        ctrl.demo_scene(DemoScene::ToastUndo);
+        assert!(toasts.borrow().is_empty());
+        assert!(!ctrl.undo_newest());
+        assert!(sent(&mut commands).is_empty());
     }
 
     #[test]
@@ -1807,15 +2574,120 @@ mod tests {
         assert_eq!(demo.history.cpu.to_vec(), before);
     }
 
-    /// The fans of the firmware: offered only where the owner of the machine type tested them; their
-    /// lines run only while a page shows them.
+    /// Sensors through LenovoLegionLinux: where its sensors are read, where they come from and how
+    /// often they are read, as the confirmation of the machine type says; only while the
+    /// capabilities allow them.
+    #[test]
+    fn the_sensors_through_lll_say_how_often_they_are_read() {
+        use legion_control_core::{fake::FakeLaptop, paths};
+        let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        let mut m = UiModel::of_sysfs(laptop.sysfs());
+        assert!(m.caps.lll_sensors);
+        assert_eq!(
+            m.other_fans_note(),
+            "Sensors through LenovoLegionLinux · updates every 5 seconds"
+        );
+        assert_eq!(m.other_fans_missing_tip(), strings::LLL_FANS_MISSING_TIP());
+        assert_eq!(m.lll_load(), m.caps.lll_instance);
+        assert!(m.lll_load().is_some() && m.lll_sensors_read().is_some());
+        // Loaded again after the service's start: not read here until its next start gives that
+        // load, and said so.
+        m.apply_sample(metrics::Sample {
+            lll_reloaded: true,
+            ..metrics::Sample::default()
+        });
+        assert_eq!(m.other_fans_missing_tip(), strings::LLL_RELOADED_TIP());
+        assert!(m.lll_sensors().is_some() && m.lll_sensors_read().is_none());
+        // Its words name the two pages that leave them out (System › Sensors reads every load)
+        // and promise nothing for the service's next start: a load with force=1 is not given
+        // then, and these pages take our module's fans, untested.
+        for page in [strings::NAV_DASHBOARD(), strings::NAV_PERFORMANCE()] {
+            assert!(strings::LLL_RELOADED_TIP().contains(page), "{page}");
+        }
+        let forced = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        forced.remove("/sys/module/legion_laptop/parameters/force");
+        forced.put("/sys/module/legion_laptop/parameters/force", "Y\n");
+        let next_start = UiModel::of_sysfs(forced.sysfs());
+        assert!(!next_start.caps.lll_sensors && next_start.lll_load().is_none());
+        assert_eq!(next_start.other_fans(), None);
+        m.apply_sample(metrics::Sample::default());
+        assert_eq!(m.other_fans_missing_tip(), strings::LLL_FANS_MISSING_TIP());
+        // The GPU's temperature through it: credited to it, not to the EC.
+        assert_eq!(m.other_fans_shown(), 2);
+        m.gpu.power = DgpuPower::Active;
+        m.gpu.temp_c = Some(41.0);
+        assert_eq!(
+            m.gpu_temp_tip().as_deref(),
+            Some("Sensors through LenovoLegionLinux · updates every 5 seconds")
+        );
+        assert_eq!(m.gpu_detail(), strings::GPU_ACTIVE_LLL());
+        m.gpu.temp_c = None;
+        assert_eq!(m.gpu_temp_tip(), None);
+        assert_eq!(m.gpu_detail(), strings::GPU_ACTIVE_NO_SENSOR());
+        // Our module's EC on the tested laptop, as before.
+        let mut tested = UiModel::of_sysfs(FakeLaptop::new("82rg").sysfs());
+        tested.gpu.power = DgpuPower::Active;
+        tested.gpu.temp_c = Some(41.0);
+        assert_eq!(tested.gpu_temp_tip(), None);
+        assert_eq!(tested.gpu_detail(), strings::GPU_ACTIVE_EC());
+        // The 83S0's second fan reads the first one's speed: one place.
+        let s0 = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        s0.put(paths::DMI_PRODUCT_NAME, "83S0\n");
+        s0.put(paths::DMI_BIOS_VERSION, "SUCN15WW\n");
+        assert_eq!(UiModel::of_sysfs(s0.sysfs()).other_fans_shown(), 1);
+        // A service that gives no load: nothing.
+        let mut without_load = m.clone();
+        without_load.caps.lll_instance = None;
+        assert_eq!(without_load.lll_sensors(), None);
+        assert_eq!(without_load.lll_load(), None);
+        // Where the module reads them in the EC: every second.
+        laptop.put(paths::DMI_PRODUCT_NAME, "82JU\n");
+        laptop.put(paths::DMI_BIOS_VERSION, "GKCN65WW\n");
+        let ec = UiModel::of_sysfs(laptop.sysfs());
+        assert_eq!(
+            ec.other_fans_note(),
+            "Sensors through LenovoLegionLinux · updates every second"
+        );
+        // Not allowed (the module's force, an older service): our module's, untested.
+        m.caps.lll_sensors = false;
+        assert_eq!(m.other_fans(), None);
+        assert!(!m.firmware_fans_offered());
+        // The fans of lenovo-wmi-other keep their words.
+        let mainline = UiModel::of_sysfs(FakeLaptop::new("mainline-tested").sysfs());
+        assert_eq!(
+            mainline.other_fans_note(),
+            "Updates every 5 seconds: each reading asks the firmware"
+        );
+        assert_eq!(
+            mainline.other_fans_missing_tip(),
+            strings::FIRMWARE_FANS_MISSING_TIP()
+        );
+    }
+
+    /// The fans of the firmware: offered only where the owner of the machine type tested them, or
+    /// another project or person confirmed them (the 83NN, and the 83KY of 83ky-linux-6.17 and
+    /// two-handlers-6.18); their lines run only while a page shows them.
     #[test]
     fn firmware_fans_where_their_owner_tested_them() {
         use legion_control_core::fake::{FakeLaptop, Model};
         for model in Model::names() {
             let m = UiModel::of_sysfs(FakeLaptop::new(&model).sysfs());
-            let offered = model.starts_with("mainline-tested");
-            assert_eq!(m.firmware_fans_offered(), offered, "{model}");
+            let confirmed = matches!(
+                model.as_str(),
+                "83nn-linux-7.2" | "83ky-linux-6.17" | "two-handlers-6.18"
+            );
+            let offered = model.starts_with("mainline-tested") || confirmed;
+            // The 83N2's sensors through LenovoLegionLinux: in a fake tree its `force` can be read
+            // without the service, which only root can on a live system.
+            let lll = model == "lll-0.1.11-7.3-83n2";
+            assert_eq!(m.firmware_fans_offered(), offered || lll, "{model}");
+            let other = match (offered, lll) {
+                (true, _) => Some(OtherFans::Firmware),
+                (_, true) => m.lll_sensors().map(OtherFans::Lll),
+                _ => None,
+            };
+            assert_eq!(m.other_fans(), other, "{model}");
+            assert_eq!(m.lll_sensors().is_some(), lll, "{model}");
         }
         assert!(!demo::model(false).firmware_fans_offered());
         assert!(
@@ -1854,6 +2726,7 @@ mod tests {
 
     #[test]
     fn details_are_asked_for_only_while_they_show() {
+        let _context = main_context();
         let secs = Duration::from_secs;
         let (handle, requests) = std::sync::mpsc::channel();
         let model = UiModel::empty(false);
@@ -1930,10 +2803,12 @@ mod tests {
         assert_eq!(m.fan_control(&ec(None)), None);
     }
 
-    // One test: the controller schedules GLib timeouts on the default main context, which only
-    // one thread at a time may use.
+    // One test for these flows, and every other test that makes a controller holds
+    // [`main_context`]: the controller schedules GLib timeouts on the default main context, which
+    // only one thread at a time may use.
     #[test]
     fn controller_flows() {
+        let _context = main_context();
         let (ctrl, mut commands, toasts) = controller();
         let ran = Rc::new(RefCell::new(Vec::new()));
         for (name, timeout) in [
@@ -2098,6 +2973,7 @@ mod tests {
                     ..AdaptiveRefresh::default()
                 },
                 sync: ProfileSync::InSync,
+                charge_limit: None,
             })
         };
         assert!(!alone.with_model(|m| m.quick_rows().contains(&QuickRow::AdaptiveRefresh)));
@@ -2128,5 +3004,227 @@ mod tests {
         ctrl.shutdown();
         assert!(ctrl.0.listeners.borrow().is_empty());
         assert!(ctrl.0.toast_sink.borrow().is_none());
+
+        gnomes_battery_health_is_turned_off_only_when_asked();
+    }
+
+    /// The CPU package power is a reading, which StateChanged does not announce: the app asks the
+    /// service for its state again, but only while the Dashboard can be seen, the service runs and
+    /// reports it, and at most every 2 s.
+    #[test]
+    fn the_cpu_power_is_asked_for_only_while_the_dashboard_shows_it() {
+        let _context = main_context();
+        let (ctrl, mut commands, _) = controller();
+        let sample = || MetricsEvent::Sample(Box::default());
+        let asked = |commands: &mut UnboundedReceiver<Command>| {
+            let mut asked = 0;
+            while let Ok(command) = commands.try_recv() {
+                assert_eq!(command, Command::ReadState);
+                asked += 1;
+            }
+            asked
+        };
+        let with_power = |watts| DaemonEvent::Connected {
+            caps: Box::new(Capabilities {
+                cpu_power: true,
+                ..Capabilities::default()
+            }),
+            state: Box::new(State {
+                cpu_power_watts: watts,
+                ..State::default()
+            }),
+            version: None,
+        };
+        // The Dashboard is not on screen, or the service does not report it.
+        ctrl.on_event(with_power(None));
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 0);
+        ctrl.on_event(connected());
+        ctrl.show_details(true);
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 0);
+        // Both: once now, not again within 2 s.
+        ctrl.on_event(with_power(None));
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 1);
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 0);
+        ctrl.0
+            .cpu_power_asked
+            .set(Instant::now().checked_sub(CPU_POWER_EVERY));
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 1);
+        // The answer: on the tile and in the panel.
+        ctrl.on_event(DaemonEvent::State(Box::new(State {
+            cpu_power_watts: Some(38),
+            ..State::default()
+        })));
+        assert_eq!(ctrl.with_model(UiModel::cpu_power_watts), Some(38));
+        assert!(ctrl.with_model(|m| m.pending.is_empty()), "not a setter");
+        // Out of sight, or without the service: not asked.
+        ctrl.0.cpu_power_asked.set(None);
+        ctrl.show_details(false);
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 0);
+        ctrl.show_details(true);
+        ctrl.on_event(DaemonEvent::Disconnected("service stopped".into()));
+        ctrl.on_metrics(sample());
+        assert_eq!(asked(&mut commands), 0);
+        // A service that does not report it: nothing to show, whatever its state says.
+        let mut m = UiModel::empty(false);
+        m.apply_state(&State {
+            cpu_power_watts: Some(38),
+            ..State::default()
+        });
+        assert_eq!(m.cpu_power_watts(), None);
+        m.caps.cpu_power = true;
+        assert_eq!(m.cpu_power_watts(), Some(38));
+        // While the service does not run, the app's own reading has none.
+        use legion_control_core::fake::FakeLaptop;
+        let m = UiModel::of_sysfs(FakeLaptop::new("82rg").sysfs());
+        assert_eq!(
+            (m.caps.cpu_power, m.settings.cpu_power_watts),
+            (false, None)
+        );
+    }
+
+    /// GNOME's “Preserve Battery Health” sets Conservation again at UPower's next start, which the
+    /// service takes as the choice: Normal and Rapid charge picked in the app would not last.
+    #[test]
+    fn gnomes_battery_health_takes_back_normal_and_rapid_charge() {
+        use BatteryMode::{Conservation, Normal, Rapid};
+        let limit = |supported, enabled| {
+            Some(ChargeLimit {
+                supported,
+                enabled,
+                strategy: None,
+            })
+        };
+        let mut m = UiModel::empty(false);
+        m.caps.battery_modes = BatteryMode::ALL.to_vec();
+        m.charge_limit = limit(true, true);
+        assert_eq!(m.charge_limit_takes_back(Some(Normal)), Some(Normal));
+        assert_eq!(m.charge_limit_takes_back(Some(Rapid)), Some(Rapid));
+        assert_eq!(m.charge_limit_takes_back(Some(Conservation)), None);
+        assert_eq!(m.charge_limit_takes_back(None), None);
+        // Off, not this battery's, unknown, or no charging modes in the app.
+        for (charge_limit, modes) in [
+            (limit(true, false), BatteryMode::ALL.to_vec()),
+            (limit(false, true), BatteryMode::ALL.to_vec()),
+            (None, BatteryMode::ALL.to_vec()),
+            (limit(true, true), Vec::new()),
+        ] {
+            m.charge_limit = charge_limit.clone();
+            m.caps.battery_modes = modes.clone();
+            assert_eq!(
+                m.charge_limit_takes_back(Some(Normal)),
+                None,
+                "{charge_limit:?}, {modes:?}"
+            );
+        }
+    }
+
+    /// Only the user's click turns it off, through UPower (the desktop's worker); then the mode
+    /// shown is set again, as UPower writes Standard. A failure says so and sets nothing. Part of
+    /// [`controller_flows`]: a setter schedules a GLib timeout. It takes no [`main_context`] of its
+    /// own: `controller_flows` holds it while it runs this, and the lock cannot be taken twice.
+    fn gnomes_battery_health_is_turned_off_only_when_asked() {
+        let (handle, mut commands) = daemon::channel();
+        let (requests_tx, requests) = std::sync::mpsc::channel();
+        let views = FanViews::default();
+        let ctrl = Controller::new(
+            UiModel::empty(false),
+            None,
+            Some(handle),
+            Some(requests_tx),
+            None,
+            Arc::default(),
+            views,
+        );
+        let toasts = Rc::new(RefCell::new(Vec::new()));
+        let sink = toasts.clone();
+        ctrl.set_toast_sink(move |t| sink.borrow_mut().push(t));
+        ctrl.on_event(connected());
+        let seen = |enabled| {
+            DesktopEvent::Seen(desktop::Seen {
+                refresh: AdaptiveRefresh::default(),
+                sync: ProfileSync::InSync,
+                charge_limit: Some(ChargeLimit {
+                    supported: true,
+                    enabled,
+                    strategy: Some(128),
+                }),
+            })
+        };
+        ctrl.on_desktop(seen(true));
+        assert!(requests.try_recv().is_err(), "looking changes nothing");
+        assert!(commands.try_recv().is_err());
+
+        ctrl.turn_off_charge_limit(BatteryMode::Rapid);
+        assert_eq!(requests.try_recv(), Ok(desktop::Request::ChargeLimitOff));
+        assert_eq!(
+            ctrl.with_model(|m| m.charge_limit_pending),
+            Some(BatteryMode::Rapid)
+        );
+        // A second click while it runs asks nothing more.
+        ctrl.turn_off_charge_limit(BatteryMode::Rapid);
+        assert!(requests.try_recv().is_err());
+        ctrl.on_desktop(seen(false));
+        ctrl.on_desktop(DesktopEvent::ChargeLimitOff(Ok(())));
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetBatteryMode(BatteryMode::Rapid))
+        );
+        assert_eq!(ctrl.with_model(|m| m.charge_limit_pending), None);
+        assert!(toasts.borrow().is_empty());
+
+        // Refused (polkit, an older UPower): told, and the mode is not set again.
+        ctrl.on_desktop(seen(true));
+        ctrl.turn_off_charge_limit(BatteryMode::Normal);
+        assert_eq!(requests.try_recv(), Ok(desktop::Request::ChargeLimitOff));
+        ctrl.on_desktop(seen(true));
+        ctrl.on_desktop(DesktopEvent::ChargeLimitOff(Err(Failure::NotAuthorized)));
+        assert!(commands.try_recv().is_err());
+        let toast = toasts.borrow_mut().pop().expect("error toast");
+        assert_eq!(toast.title, "Couldn’t turn off “Preserve Battery Health”");
+        assert_eq!(ctrl.with_model(|m| m.charge_limit_pending), None);
+
+        // The service stopped before UPower answered: the mode can't be set again, and that is said.
+        ctrl.turn_off_charge_limit(BatteryMode::Rapid);
+        assert_eq!(requests.try_recv(), Ok(desktop::Request::ChargeLimitOff));
+        ctrl.on_event(DaemonEvent::Disconnected("stopped".into()));
+        ctrl.on_desktop(seen(false));
+        ctrl.on_desktop(DesktopEvent::ChargeLimitOff(Ok(())));
+        assert!(commands.try_recv().is_err());
+        let toast = toasts.borrow_mut().pop().expect("error toast");
+        assert_eq!(
+            (toast.tone, toast.title.as_str()),
+            (ToastTone::Negative, "Couldn’t change charging mode")
+        );
+        assert_eq!(
+            toast.detail.as_deref(),
+            Some("The system service is not available")
+        );
+        // The desktop's worker is gone: the click says so instead of doing nothing.
+        ctrl.on_event(connected());
+        ctrl.on_desktop(seen(true));
+        drop(requests);
+        ctrl.turn_off_charge_limit(BatteryMode::Normal);
+        let toast = toasts.borrow_mut().pop().expect("error toast");
+        assert_eq!(toast.title, "Couldn’t turn off “Preserve Battery Health”");
+        assert_eq!(ctrl.with_model(|m| m.charge_limit_pending), None);
+
+        // The demo plays it.
+        let demo = Controller::demo(false);
+        assert_eq!(
+            demo.with_model(|m| m.charge_limit.as_ref().map(|l| l.enabled)),
+            Some(false)
+        );
+        demo.update_demo(|m| m.charge_limit.as_mut().unwrap().enabled = true);
+        demo.turn_off_charge_limit(BatteryMode::Normal);
+        assert_eq!(
+            demo.with_model(|m| m.charge_limit.as_ref().map(|l| l.enabled)),
+            Some(false)
+        );
     }
 }
