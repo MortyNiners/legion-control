@@ -1,0 +1,69 @@
+# Legion Pro 5 16IAX10H (83LU) on Linux 7.3, with the mainline drivers only: an Intel Legion
+# whose lenovo-wmi-other has two CPU power limits and no ppt_pl3_fppt. An untested model.
+# Real:
+# - the model's name, its machine type and the BIOS Q6CN26WW, the five platform profile choices,
+#   and the ranges of ppt_pl1_spl (50-135) and ppt_pl2_sppt (60-210), as an owner read them on
+#   Linux 7.3 for LenovoLegionLinux
+# - from 6.19 on the GameZone driver calls Extreme max-power, https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v7.3
+# - lenovo-wmi-other shows a setting only where the capability data 01 marks it supported (min,
+#   max, default and step from the capability data, current_value from the firmware),
+#   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-other.c?h=v7.3
+# - coretemp's temp1 is "Package id 0", https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/hwmon/coretemp.c?h=v7.2
+# Made up: that its firmware marks no ppt_pl3_fppt, no cpu_temp and no GPU setting supported, the
+# defaults and current values of the two limits, the GPUs' PCI ids and addresses, and every other
+# file and value. Left out: lenovo-wmi-other's hwmon device with the fans.
+# A tree cannot show that a limit is refused outside Custom mode (EBUSY) or outside its range
+# (EINVAL).
+
+/proc/sys/kernel/osrelease = 7.3.4
+/sys/class/dmi/id/sys_vendor = LENOVO
+/sys/class/dmi/id/product_name = 83LU
+/sys/class/dmi/id/product_version = Legion Pro 5 16IAX10H
+/sys/class/dmi/id/bios_version = Q6CN26WW
+
+/sys/firmware/acpi/platform_profile = balanced
+/sys/firmware/acpi/platform_profile_choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/name = lenovo-wmi-gamezone
+/sys/class/platform-profile/platform-profile-0/choices = low-power balanced performance max-power custom
+/sys/class/platform-profile/platform-profile-0/profile == /sys/firmware/acpi/platform_profile
+
+/sys/class/power_supply/ADP0/type = Mains
+/sys/class/power_supply/ADP0/online = 1
+/sys/class/power_supply/BAT0/type = Battery
+/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/capacity = 72
+/sys/class/power_supply/BAT0/status = Charging
+
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/fn_lock = 0
+/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/usb_charging = 0
+/sys/class/leds/platform::kbd_backlight/brightness = 1
+/sys/class/leds/platform::kbd_backlight/max_brightness = 2
+
+/sys/bus/pci/devices/0000:00:02.0/class = 0x030000
+/sys/bus/pci/devices/0000:00:02.0/vendor = 0x8086
+/sys/bus/pci/devices/0000:00:02.0/device = 0x7d67
+/sys/bus/pci/devices/0000:00:02.0/boot_vga = 1
+/sys/bus/pci/devices/0000:00:02.0/power/runtime_status = active
+/sys/bus/pci/devices/0000:01:00.0/class = 0x030000
+/sys/bus/pci/devices/0000:01:00.0/vendor = 0x10de
+/sys/bus/pci/devices/0000:01:00.0/device = 0x2c19
+/sys/bus/pci/devices/0000:01:00.0/boot_vga = 0
+/sys/bus/pci/devices/0000:01:00.0/power/runtime_status = suspended
+
+/sys/class/hwmon/hwmon5/name = coretemp
+/sys/class/hwmon/hwmon5/temp1_label = Package id 0
+/sys/class/hwmon/hwmon5/temp1_input = 51000
+
+# name: current, default, min, max, step
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value = 80
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/default_value = 80
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/min_value = 50
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value = 135
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/scalar_increment = 1
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/type = integer
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/current_value = 120
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/default_value = 120
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/min_value = 60
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/max_value = 210
+/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl2_sppt/scalar_increment = 1

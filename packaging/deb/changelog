@@ -1,3 +1,17 @@
+legion-control (0.2.0~beta3-1) unstable; urgency=medium
+
+  * Third beta, tested on the Legion 5 Pro 16ARH7H (82RG).
+  * The 82RG's kernel module (0.1.1) builds on Linux 7.1 and newer; DKMS
+    no longer tries kernels older than 7.0, which it cannot run on.
+  * Packages for Arch Linux (packaging/arch). There the System page names the
+    right package of kernel headers.
+  * System > Sensors leaves out the kernel's yogafan readings on every Legion
+    and LOQ, where they are wrong; the Dashboard's fan panel lists every fan
+    of lenovo-wmi-other.
+  * The Keyboard page knows the per-key RGB controllers of the newer models.
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Thu, 17 Dec 2026 12:00:00 +0000
+
 legion-control (0.2.0~beta2-1) unstable; urgency=medium
 
   * Second beta, tested on the Legion 5 Pro 16ARH7H (82RG).

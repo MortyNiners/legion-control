@@ -229,8 +229,13 @@ bool wmi_has_guid(const char *guid)
 static u8 last_fan6[64];
 static size_t last_fan6_len;
 
+#ifdef LCW_FAKE_LINUX_7_1
+int wmidev_invoke_method(struct wmi_device *wdev, u8 instance, u32 method_id,
+			 const struct wmi_buffer *in, struct wmi_buffer *out, size_t min_size)
+#else
 int wmidev_invoke_method(struct wmi_device *wdev, u8 instance, u32 method_id,
 			 const struct wmi_buffer *in, struct wmi_buffer *out)
+#endif
 {
 	const u8 *d = in->data;
 	u32 v = 0, arg = 0;
@@ -238,6 +243,10 @@ int wmidev_invoke_method(struct wmi_device *wdev, u8 instance, u32 method_id,
 	size_t i;
 
 	assert(instance == 0);
+#ifdef LCW_FAKE_LINUX_7_1
+	/* No minimum: the module checks the result's size itself, as on 7.0. */
+	assert(min_size == 0);
+#endif
 	for (i = 0; i < in->length && i < 4; i++)
 		arg |= (u32)d[i] << (8 * i);
 	log_call('F', method_id, arg, in->length);

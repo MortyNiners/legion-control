@@ -14,8 +14,10 @@ KVER_VER=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/dkms.conf)
 # The package's files, units and kernel module are the package's to remove.
 if package_installed; then
   echo "Legion Control is installed as a package (legion-control), not by ./scripts/install.sh."
-  echo "Remove it with: sudo apt remove legion-control"
-  echo "(sudo apt purge legion-control also removes the service's stored settings)"
+  echo "Remove it with: $(package_remove_command)"
+  if ! pacman_package; then
+    echo "(sudo apt purge legion-control also removes the service's stored settings)"
+  fi
   exit 1
 fi
 # Removed but not purged: the units' links and the service's settings are still the package's.
@@ -79,8 +81,12 @@ systemctl --user daemon-reload 2>/dev/null || true
 sudo busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null || true
 
 sudo modprobe -r legion_control_wmi 2>/dev/null || true
-sudo dkms remove "$KVER_PKG/$KVER_VER" --all 2>/dev/null || true
-sudo rm -rf "/usr/src/$KVER_PKG-$KVER_VER"
+# This version and any older one an earlier installation left with DKMS.
+for dir in /usr/src/$KVER_PKG-*; do
+  [[ -e $dir/dkms.conf || $dir == "/usr/src/$KVER_PKG-$KVER_VER" ]] || continue
+  sudo dkms remove "$KVER_PKG/${dir#/usr/src/$KVER_PKG-}" --all 2>/dev/null || true
+  sudo rm -rf "$dir"
+done
 sudo gtk-update-icon-cache -q -t -f /usr/local/share/icons/hicolor 2>/dev/null || true
 if (( HAD_MANIFEST )); then
   echo "Legion Control removed."

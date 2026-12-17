@@ -83,7 +83,7 @@ kernel_up_to_date() {
 # uninstall.sh would remove the package's files. The package refuses a development install too.
 if package_installed; then
   echo "Legion Control is installed as a package (legion-control). Remove it first:"
-  echo "  sudo apt remove legion-control"
+  echo "  $(package_remove_command)"
   echo "then run this script again."
   exit 1
 fi
@@ -155,8 +155,13 @@ fi
 if (( WITH_KERNEL )); then
   echo "==> Kernel module $KVER_PKG $KVER_VER via DKMS"
   SRC=/usr/src/$KVER_PKG-$KVER_VER
-  sudo dkms remove "$KVER_PKG/$KVER_VER" --all >/dev/null 2>&1 || true
-  sudo rm -rf "$SRC"
+  # This version, and the older ones an earlier installation from the source code left with DKMS
+  # (the package does not install next to this script, so every copy here is this script's).
+  for dir in /usr/src/$KVER_PKG-*; do
+    [[ -e $dir/dkms.conf || $dir == "$SRC" ]] || continue
+    sudo dkms remove "$KVER_PKG/${dir#/usr/src/$KVER_PKG-}" --all >/dev/null 2>&1 || true
+    sudo rm -rf "$dir"
+  done
   sudo install -d "$SRC"
   sudo install -m 0644 kernel/legion_control_wmi.c kernel/Makefile kernel/dkms.conf "$SRC/"
   sudo dkms add "$KVER_PKG/$KVER_VER"

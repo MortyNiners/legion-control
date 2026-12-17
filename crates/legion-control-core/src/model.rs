@@ -213,7 +213,10 @@ pub enum CustomLimit {
     CpuPeak,
     /// CPU temperature limit (Tctl), °C.
     CpuTempLimit,
-    /// GPU configurable TGP, W **offset** above the base TGP.
+    /// GPU configurable TGP, W. Through our kernel module (the 82RG) an **offset** above the GPU's
+    /// base TGP. lenovo-wmi-other's `gpu_nv_ctgp` is not the same thing: there it can be the
+    /// absolute TGP (as on the 82WM), so what it means depends on the firmware; nothing reads it
+    /// ([`Self::mainline_attribute`]).
     GpuCtgp,
     /// GPU Dynamic Boost (PPAB), W.
     GpuDynamicBoost,
@@ -266,7 +269,8 @@ impl CustomLimit {
 
     /// Its setting of lenovo-wmi-other ([`crate::paths::FIRMWARE_ATTRIBUTES_CLASS`]), which uses
     /// our module's names for the CPU limits. Only the four CPU limits: what the GPU's settings
-    /// mean there nobody confirmed, and no GPU temperature can be watched without waking the GPU.
+    /// mean there nobody confirmed (its cTGP can be absolute where our module's is an offset,
+    /// [`Self::GpuCtgp`]), and no GPU temperature can be watched without waking the GPU.
     pub fn mainline_attribute(self) -> Option<&'static str> {
         match self {
             Self::CpuLongTerm | Self::CpuShortTerm | Self::CpuPeak | Self::CpuTempLimit => {

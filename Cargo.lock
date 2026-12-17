@@ -752,7 +752,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "legion-control"
-version = "0.2.0-beta.2"
+version = "0.2.0-beta.3"
 dependencies = [
  "anyhow",
  "futures-channel",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "legion-control-core"
-version = "0.2.0-beta.2"
+version = "0.2.0-beta.3"
 dependencies = [
  "rustix",
  "serde",
@@ -784,11 +784,11 @@ dependencies = [
 
 [[package]]
 name = "legion-control-l10n"
-version = "0.2.0-beta.2"
+version = "0.2.0-beta.3"
 
 [[package]]
 name = "legion-controld"
-version = "0.2.0-beta.2"
+version = "0.2.0-beta.3"
 dependencies = [
  "anyhow",
  "futures-core",

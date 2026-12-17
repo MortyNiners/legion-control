@@ -1809,6 +1809,7 @@ mod tests {
             (
                 Some(NotLoaded::NotBuilt {
                     kernel: "7.0.0-48-generic".into(),
+                    package: "linux-headers-7.0.0-48-generic".into(),
                 }),
                 "Not loaded · it isn’t built for Linux 7.0.0-48-generic: install \
                  linux-headers-7.0.0-48-generic, then restart the laptop",

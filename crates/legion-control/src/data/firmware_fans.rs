@@ -6,7 +6,10 @@
 //! at most every [`EVERY`], through one cache ([`read_shared`]) that the System page's sensors and
 //! the metrics thread share. Only `fanN_input` and `fanN_max` are read for the two pages, never
 //! `fanN_target`, `fanN_div` or `fanN_min`, and the metrics thread reads them only while one of the
-//! two pages can be seen ([`FanViews`]). The same cache serves the sensors of the
+//! two pages can be seen ([`FanViews`]). Every fan the chip has is read, not only the first two:
+//! some models have more (the 83RU has a `fan4`). The Dashboard's tile and the Performance page's
+//! cards keep room for the first [`SHOWN`]; the Dashboard's fan panel lists them all, as the
+//! System page's sensors do. The same cache serves the sensors of the
 //! LenovoLegionLinux module ([`super::lll_sensors`]), each file at most as often as that module
 //! reads it without a firmware call or with one ([`read_shared_every`]).
 
@@ -27,7 +30,8 @@ use legion_control_core::read::read_trimmed;
 pub const CHIP: &str = "lenovo_wmi_other";
 /// How often each file of the chip is read at most.
 pub const EVERY: Duration = Duration::from_secs(5);
-/// How many fans the Dashboard and the Performance page show: the first ones by number.
+/// How many fans the Dashboard's tile and the Performance page's cards show: the first ones by
+/// number. [`read_fans`] gives every one.
 pub const SHOWN: usize = 2;
 
 /// A fan as the kernel numbers it. The kernel does not say which part it cools.
@@ -106,8 +110,8 @@ pub fn read_shared_every(path: &Path, every: Duration) -> Option<String> {
     throttle.read_every(path, Instant::now(), every, read_trimmed)
 }
 
-/// The first [`SHOWN`] fans of the chip in `dir`, by number: each one that has `fanN_input`.
-/// Reads `fanN_input` and `fanN_max` through `read` and no other file.
+/// Every fan of the chip in `dir`, by number: each one that has `fanN_input`, however many there
+/// are. Reads `fanN_input` and `fanN_max` through `read` and no other file.
 pub fn read_fans(dir: &Path, mut read: impl FnMut(&Path) -> Option<String>) -> Vec<FirmwareFan> {
     let mut numbers: Vec<u32> = fs::read_dir(dir)
         .into_iter()
@@ -123,7 +127,6 @@ pub fn read_fans(dir: &Path, mut read: impl FnMut(&Path) -> Option<String>) -> V
         .collect();
     numbers.sort_unstable();
     numbers.dedup();
-    numbers.truncate(SHOWN);
     let mut value = |number: u32, file: &str| {
         let path = dir.join(format!("fan{number}_{file}"));
         read(&path)?.parse::<u32>().ok()
@@ -337,7 +340,7 @@ mod tests {
             read_fans(&dir, read_trimmed)
         };
         let fan = |number, rpm, max| FirmwareFan { number, rpm, max };
-        // Three fans: the first two.
+        // Three fans: all three.
         let three = fans(&[
             ("fan1_input", "2200"),
             ("fan1_max", "5000"),
@@ -349,7 +352,8 @@ mod tests {
             three,
             [
                 fan(1, Some(2200), Some(5000)),
-                fan(2, Some(2400), Some(5200))
+                fan(2, Some(2400), Some(5200)),
+                fan(3, Some(2600), None),
             ]
         );
         // A value that is no number, a top speed of 0 or none.
@@ -367,6 +371,91 @@ mod tests {
         assert_eq!(fan(1, Some(5600), Some(5000)).percent(), Some(100.0));
         assert_eq!(fan(1, None, Some(5000)).percent(), None);
         assert_eq!(fan(1, Some(2500), None).percent(), None);
+    }
+
+    /// A chip with four fans (the 83RU has a `fan4`): every one is read, by number, also past a
+    /// tenth one, and still only `fanN_input` and `fanN_max`, each once per [`EVERY`] through the
+    /// one cache.
+    #[test]
+    fn reads_every_fan_the_chip_has() {
+        let mut files = Vec::new();
+        for (number, rpm, max) in [
+            (1, 2400, 5000),
+            (2, 2600, 5200),
+            (3, 1900, 0),
+            (4, 3100, 6000),
+        ] {
+            files.push((format!("fan{number}_input"), rpm.to_string()));
+            files.push((format!("fan{number}_max"), max.to_string()));
+            for setting in ["target", "div", "min"] {
+                files.push((format!("fan{number}_{setting}"), "0".to_owned()));
+            }
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(f, v)| (&**f, &**v)).collect();
+        let (laptop, dir) = chip(&files);
+        let fan = |number, rpm, max| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max,
+        };
+        let four = [
+            fan(1, 2400, Some(5000)),
+            fan(2, 2600, Some(5200)),
+            fan(3, 1900, None),
+            fan(4, 3100, Some(6000)),
+        ];
+        let throttle = RefCell::new(Throttle::default());
+        let read = RefCell::new(Vec::new());
+        let start = Instant::now();
+        let shared = |at: Duration| {
+            let (throttle, read) = (&throttle, &read);
+            move |path: &Path| {
+                throttle.borrow_mut().read(path, start + at, |path| {
+                    read.borrow_mut().push(path.to_owned());
+                    read_trimmed(path)
+                })
+            }
+        };
+        assert_eq!(read_fans(&dir, shared(Duration::ZERO)), four);
+        let names: Vec<_> = read
+            .borrow()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "fan1_input",
+                "fan1_max",
+                "fan2_input",
+                "fan2_max",
+                "fan3_input",
+                "fan3_max",
+                "fan4_input",
+                "fan4_max",
+            ]
+        );
+        // Read again within EVERY: from the cache, the firmware is not asked.
+        laptop.put("/sys/class/hwmon/hwmon9/fan4_input", "3300");
+        let again = read_fans(&dir, shared(Duration::from_secs(4)));
+        assert_eq!(again, four);
+        assert_eq!(read.borrow().len(), 8);
+        // After EVERY: read anew, the fourth fan too.
+        let later = read_fans(&dir, shared(EVERY));
+        assert_eq!(later[3], fan(4, 3300, Some(6000)));
+        assert_eq!(read.borrow().len(), 16);
+
+        // By number, not by name: fan10 after fan9, and a gap kept as the kernel numbers it.
+        let (_laptop, dir) = chip(&[
+            ("fan10_input", "1000"),
+            ("fan2_input", "2000"),
+            ("fan9_input", "9000"),
+        ]);
+        let numbers: Vec<u32> = read_fans(&dir, read_trimmed)
+            .iter()
+            .map(|fan| fan.number)
+            .collect();
+        assert_eq!(numbers, [2, 9, 10]);
     }
 
     #[test]

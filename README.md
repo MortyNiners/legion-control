@@ -70,8 +70,10 @@ On the tested laptop also:
 
 - Linux 6.17 or newer (6.19 or newer recommended), GTK 4.16, libadwaita 1.6 and systemd 257.
 - Tested on Ubuntu 26.04. Ubuntu 24.04 is too old. Debian 13 needs a newer kernel from its backports
-  for the thermal and charging modes.
-- On the tested laptop also kernel headers and DKMS for its kernel module.
+  for the thermal and charging modes. The Arch Linux packages build, install and start; they are not
+  tested on a laptop yet.
+- On the tested laptop also kernel headers and DKMS for its kernel module, which needs Linux 7.0 or
+  newer.
 
 ## Installation
 
@@ -88,6 +90,11 @@ loads it only once its key is enrolled: if there is no key yet, the installation
 and at the next start the blue MOK screen asks for it again ("Enroll MOK"). The System page says what is missing, if
 anything.
 
+**Arch Linux**: the AUR packages `legion-control` and, on the tested laptop, `legion-control-dkms`
+(with the headers of your kernel, such as `linux-headers`), for example `yay -S legion-control
+legion-control-dkms`. On the tested laptop also turn on the services of the GPU modes, then restart:
+`sudo systemctl enable legion-control-gpu-boot.service legion-control-gpu-auto.service`.
+
 **Macros** need access to the keyboards, which also lets other programs you run read what you type, so
 it is off by default: `sudo legion-control-keyboard-access enable`, then log out and back in
 (`disable` removes it).
@@ -100,6 +107,8 @@ sample data, without installing it.
 ## Uninstall
 
 `sudo apt remove legion-control`; `sudo apt purge legion-control` also removes the stored settings.
+Arch Linux: `sudo pacman -R legion-control-dkms legion-control`, then `sudo rm -r
+/var/lib/legion-controld` for the stored settings.
 From the source code: `./scripts/uninstall.sh`. Set the thermal mode, charging mode and GPU mode you
 want to keep before you uninstall: the laptop keeps the last ones.
 

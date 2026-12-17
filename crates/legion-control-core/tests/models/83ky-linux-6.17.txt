@@ -4,6 +4,8 @@
 # - on 6.17 and 6.18 the GameZone driver lists balanced-performance where the firmware has
 #   Extreme; then balanced-performance is Performance and performance is Extreme,
 #   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/lenovo/wmi-gamezone.c?h=v6.17
+# - ideapad's charge_types (drivers/platform/x86/lenovo/ideapad-laptop.c) has Standard and
+#   Long_Life on 6.17 and 6.18; Fast came with 6.19
 # Made up: that this model's firmware has Extreme, and every other file and value.
 
 /proc/sys/kernel/osrelease = 6.17.13
@@ -21,7 +23,7 @@
 /sys/class/power_supply/ADP0/type = Mains
 /sys/class/power_supply/ADP0/online = 1
 /sys/class/power_supply/BAT0/type = Battery
-/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/charge_types = [Standard] Long_Life
 /sys/class/power_supply/BAT0/capacity = 80
 /sys/class/power_supply/BAT0/status = Charging
 /sys/class/power_supply/BAT0/energy_full = 99000000

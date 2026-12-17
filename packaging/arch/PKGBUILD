@@ -1,0 +1,141 @@
+# Maintainer: MortyNiners <94748118+MortyNiners@users.noreply.github.com>
+#
+# Legion Control (unofficial, not affiliated with Lenovo) for Arch Linux, built from the source
+# code of a release. Two packages:
+#   legion-control        the app and its system service, for every Lenovo Legion and LOQ laptop
+#   legion-control-dkms   the kernel module of the tested laptop (Legion 5 Pro 16ARH7H, 82RG):
+#                         fan speeds, EC temperatures, fan curve, power limits, GPU overclocking
+# They lay out the same files as the Debian package (packaging/deb/build.sh), with the commands in
+# /usr/bin as Arch Linux has them.
+
+pkgbase=legion-control
+pkgname=(legion-control legion-control-dkms)
+_tag=v0.2.0-beta.3
+pkgver=0.2.0beta3
+pkgrel=1
+pkgdesc='Unofficial control app for Lenovo Legion and LOQ laptops'
+arch=(x86_64)
+url='https://github.com/MortyNiners/legion-control'
+_depends=(bash cairo dbus gdk-pixbuf2 glib2 glibc graphene gtk4 hicolor-icon-theme libadwaita
+  libgcc pango polkit systemd)
+# Split packages: every dependency of each package is also needed to build them (namcap).
+makedepends=(cargo python dkms "${_depends[@]}")
+options=(!lto)
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
+# The AUR copy holds the checksum of the release's tarball, which this file (part of it) cannot.
+sha256sums=('SKIP')
+
+_srcdir() {
+  echo "$srcdir/$pkgbase-${_tag#v}"
+}
+
+prepare() {
+  cd "$(_srcdir)"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$(_srcdir)"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p legion-controld -p legion-control
+}
+
+check() {
+  cd "$(_srcdir)"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
+}
+
+package_legion-control() {
+  depends=("${_depends[@]}")
+  optdepends=('legion-control-dkms: fans, EC temperatures, Custom mode and GPU overclocking on the 82RG'
+    'gnome-shell-extension-appindicator: the menu in the top bar on GNOME')
+  license=(GPL-3.0-or-later ISC MIT)
+  install=legion-control.install
+
+  cd "$(_srcdir)"
+  local app=io.github.legioncontrol.LegionControl bus=io.github.legioncontrol.Daemon unit
+
+  install -Dm755 target/release/legion-control "$pkgdir/usr/bin/legion-control"
+  # The service's program, in /usr/lib/legion-control as Arch Linux keeps such programs (the
+  # units name /usr/libexec/legion-controld, as Debian and scripts/install.sh have it).
+  install -Dm755 target/release/legion-controld "$pkgdir/usr/lib/legion-control/legion-controld"
+  for unit in legion-controld legion-control-gpu-boot legion-control-gpu-auto \
+    legion-control-power-modes; do
+    install -d "$pkgdir/usr/lib/systemd/system"
+    sed 's#/usr/libexec/legion-controld#/usr/lib/legion-control/legion-controld#g' \
+      data/$unit.service >"$pkgdir/usr/lib/systemd/system/$unit.service"
+  done
+  if grep -r libexec "$pkgdir/usr/lib/systemd"; then
+    error "a unit still names /usr/libexec"
+    return 1
+  fi
+  # ExecStart= of three units and ExecStopPost= of Hybrid-Auto's lock service.
+  [[ $(cat "$pkgdir"/usr/lib/systemd/system/legion-control*.service |
+    grep -c -E '^Exec[A-Za-z]+=-?/usr/lib/legion-control/legion-controld( |$)') == 4 ]]
+  # Started at boot on every model (its conditions skip it until the app needs it), so enabled by
+  # the package itself; the GPU units are enabled by hand, on the 82RG only (legion-control.install).
+  install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
+  ln -s ../legion-control-power-modes.service \
+    "$pkgdir/usr/lib/systemd/system/graphical.target.wants/legion-control-power-modes.service"
+  # Skips nvidia-powerd in a start-up the GPU start-up helper made iGPU only (Ubuntu's
+  # gpu-manager, the other drop-in, does not exist here).
+  install -Dm644 data/nvidia-powerd.service.d/50-legion-control-igpu-only.conf \
+    "$pkgdir/usr/lib/systemd/system/nvidia-powerd.service.d/50-legion-control-igpu-only.conf"
+  # The user unit of the adaptive refresh rate runs the app, which is in /usr/bin here.
+  install -d "$pkgdir/usr/lib/systemd/user"
+  sed 's#^ExecStart=/usr/local/bin/legion-control #ExecStart=/usr/bin/legion-control #' \
+    data/legion-control-refresh-rate.service \
+    >"$pkgdir/usr/lib/systemd/user/legion-control-refresh-rate.service"
+  grep -q '^ExecStart=/usr/bin/legion-control --refresh-rate-service$' \
+    "$pkgdir/usr/lib/systemd/user/legion-control-refresh-rate.service"
+
+  install -Dm644 data/$bus.service "$pkgdir/usr/share/dbus-1/system-services/$bus.service"
+  install -Dm644 data/$bus.conf "$pkgdir/usr/share/dbus-1/system.d/$bus.conf"
+  install -Dm644 data/io.github.legioncontrol.policy \
+    "$pkgdir/usr/share/polkit-1/actions/io.github.legioncontrol.policy"
+  install -Dm644 data/$app.desktop "$pkgdir/usr/share/applications/$app.desktop"
+  install -Dm644 data/$app.metainfo.xml "$pkgdir/usr/share/metainfo/$app.metainfo.xml"
+  install -Dm644 data/icons/hicolor/scalable/apps/$app.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app.svg"
+  install -Dm644 data/icons/hicolor/symbolic/apps/$app-symbolic.svg \
+    "$pkgdir/usr/share/icons/hicolor/symbolic/apps/$app-symbolic.svg"
+
+  # Keyboard access for macros: the rule inactive, and the command that links it (opt-in). The
+  # app looks for the command as /usr/sbin/legion-control-keyboard-access, which is /usr/bin here.
+  install -Dm644 data/70-legion-control.rules "$pkgdir/usr/share/legion-control/70-legion-control.rules"
+  install -Dm644 scripts/keyboard-access.sh "$pkgdir/usr/share/legion-control/keyboard-access.sh"
+  install -Dm755 packaging/deb/legion-control-keyboard-access \
+    "$pkgdir/usr/bin/legion-control-keyboard-access"
+
+  install -Dm644 packaging/deb/legion-control.1 "$pkgdir/usr/share/man/man1/legion-control.1"
+  install -Dm644 packaging/deb/legion-control-keyboard-access.8 \
+    "$pkgdir/usr/share/man/man8/legion-control-keyboard-access.8"
+
+  # The icons' licence (ISC, parts MIT), and those of the Rust crates linked into the programs.
+  install -Dm644 crates/legion-control/resources/icons/LICENSE.lucide \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.lucide"
+  cargo tree --frozen -e normal,no-proc-macro --prefix none --format $'{p}\t{l}\t{r}' \
+    --target "$(rustc --print host-tuple)" -p legion-control -p legion-controld |
+    python3 -I packaging/deb/third-party-licenses.py "$pkgver" \
+      >"$pkgdir/usr/share/licenses/$pkgname/third-party-licenses.txt"
+}
+
+package_legion-control-dkms() {
+  pkgdesc='Legion Control kernel module for the Legion 5 Pro 16ARH7H (82RG) (DKMS)'
+  arch=(any)
+  depends=(dkms legion-control)
+  license=(GPL-2.0-only)
+  install=legion-control-dkms.install
+
+  cd "$(_srcdir)"
+  local version file
+  version=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/dkms.conf)
+  # DKMS's pacman hooks build it for every installed kernel with headers.
+  for file in legion_control_wmi.c Makefile dkms.conf; do
+    install -Dm644 kernel/$file "$pkgdir/usr/src/legion-control-wmi-$version/$file"
+  done
+}

@@ -186,6 +186,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0~beta3" type="development" date="2026-12-17">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.3</url>
+      <description>
+        <p>The third beta: the kernel module of the Legion 5 Pro 16ARH7H (82RG) builds on Linux 7.1 and newer, packages for Arch Linux, every fan of the firmware in the Dashboard’s fan panel, and the per-key RGB keyboards of the newer models on the Keyboard page. The kernel’s yogafan readings are left out on every Legion and LOQ, where they are wrong.</p>
+      </description>
+    </release>
     <release version="0.2.0~beta2" type="development" date="2026-12-16">
       <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.2</url>
       <description>

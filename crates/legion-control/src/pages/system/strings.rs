@@ -272,11 +272,11 @@ pub fn service_value(version: Option<&str>) -> String {
 pub fn module_not_loaded(why: Option<&NotLoaded>) -> String {
     match why {
         None | Some(NotLoaded::NotInstalled) => MODULE_NOT_LOADED().to_owned(),
-        Some(NotLoaded::NotBuilt { kernel }) => tr!(
+        Some(NotLoaded::NotBuilt { kernel, package }) => tr!(
             "Not loaded · it isn’t built for Linux {kernel}: install {package}, then restart the \
              laptop",
             kernel,
-            package = format!("linux-headers-{kernel}")
+            package
         ),
         // Translators: DKMS is the program that builds the kernel module.
         Some(NotLoaded::BuildFailed {

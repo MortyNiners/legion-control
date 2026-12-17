@@ -50,8 +50,8 @@ pub enum NotLoaded {
     /// the running kernel is not known.
     NotInstalled,
     /// DKMS has its source, but there is no build for the running kernel, whose headers are
-    /// missing: DKMS builds it once they are installed.
-    NotBuilt { kernel: String },
+    /// missing: DKMS builds it once they are installed. `package` is the package that has them.
+    NotBuilt { kernel: String, package: String },
     /// DKMS has its source (`version`), the running kernel has its headers, and there is no build
     /// for it all the same: DKMS failed (`log` says why), or did not try.
     BuildFailed {
@@ -86,7 +86,10 @@ impl NotLoaded {
                     kernel,
                     version,
                 },
-                Some(_) => Self::NotBuilt { kernel },
+                Some(_) => Self::NotBuilt {
+                    package: headers_package(sysfs, &kernel),
+                    kernel,
+                },
             };
         }
         if !secure_boot(sysfs) {
@@ -183,6 +186,48 @@ fn has_headers(sysfs: &Sysfs, kernel: &str) -> bool {
         .is_dir()
 }
 
+/// The package with the headers of that kernel. Arch Linux's kernels name their package in
+/// `/lib/modules/<kernel>/pkgbase` (`linux`, `linux-lts`, …), whose headers are `<pkgbase>-headers`;
+/// elsewhere (Ubuntu, Debian) the package is named after the kernel. Arch Linux removes the folder
+/// of a kernel it upgrades: until the restart, the running kernel has none, and the kernels that
+/// are installed name the package, when they all name the same one.
+fn headers_package(sysfs: &Sysfs, kernel: &str) -> String {
+    let pkgbase = if sysfs.path(&format!("/lib/modules/{kernel}")).is_dir() {
+        pkgbase(sysfs, kernel)
+    } else {
+        let mut names: Vec<String> = fs::read_dir(sysfs.path("/lib/modules"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| pkgbase(sysfs, entry.file_name().to_str()?))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        match <[String; 1]>::try_from(names) {
+            Ok([name]) => Some(name),
+            Err(_) => None,
+        }
+    };
+    match pkgbase {
+        Some(name) => format!("{name}-headers"),
+        None => format!("linux-headers-{kernel}"),
+    }
+}
+
+/// The package of that kernel, as Arch Linux writes it in `/lib/modules/<kernel>/pkgbase`; only
+/// a plain package name, nothing that could make the command odd.
+fn pkgbase(sysfs: &Sysfs, kernel: &str) -> Option<String> {
+    fs::read_to_string(sysfs.path(&format!("/lib/modules/{kernel}/pkgbase")))
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        })
+}
+
 /// The firmware runs Secure Boot: the variable's data (after its 4 bytes of attributes) is 1.
 fn secure_boot(sysfs: &Sysfs) -> bool {
     fs::read(sysfs.path(&format!("{EFIVARS}/{SECURE_BOOT}")))
@@ -263,9 +308,53 @@ mod tests {
         assert_eq!(
             NotLoaded::read(sysfs),
             NotLoaded::NotBuilt {
-                kernel: KERNEL.into()
+                kernel: KERNEL.into(),
+                package: format!("linux-headers-{KERNEL}"),
             }
         );
+        // Arch Linux's kernel names its package.
+        laptop.put(&format!("/lib/modules/{KERNEL}/pkgbase"), "linux-zen\n");
+        assert_eq!(
+            NotLoaded::read(sysfs),
+            NotLoaded::NotBuilt {
+                kernel: KERNEL.into(),
+                package: "linux-zen-headers".into(),
+            }
+        );
+        // Nothing odd goes into the command.
+        laptop.put(
+            &format!("/lib/modules/{KERNEL}/pkgbase"),
+            "linux; rm -rf /\n",
+        );
+        assert_eq!(
+            NotLoaded::read(sysfs),
+            NotLoaded::NotBuilt {
+                kernel: KERNEL.into(),
+                package: format!("linux-headers-{KERNEL}"),
+            }
+        );
+        laptop.remove(&format!("/lib/modules/{KERNEL}/pkgbase"));
+        // Arch Linux upgraded the kernel and removed the running one's folder: the installed
+        // kernel names the package, while they all name the same one.
+        let saved = laptop.get(&format!("/lib/modules/{KERNEL}/modules.dep"));
+        laptop.remove(&format!("/lib/modules/{KERNEL}"));
+        laptop.put("/lib/modules/7.1.2-arch1-1/pkgbase", "linux\n");
+        let not_built = |package: &str| NotLoaded::NotBuilt {
+            kernel: KERNEL.into(),
+            package: package.into(),
+        };
+        assert_eq!(NotLoaded::read(sysfs), not_built("linux-headers"));
+        laptop.put("/lib/modules/7.1.2-arch1-1.1/pkgbase", "linux\n");
+        assert_eq!(NotLoaded::read(sysfs), not_built("linux-headers"));
+        laptop.put("/lib/modules/6.18.9-1-lts/pkgbase", "linux-lts\n");
+        assert_eq!(
+            NotLoaded::read(sysfs),
+            not_built(&format!("linux-headers-{KERNEL}"))
+        );
+        laptop.remove("/lib/modules/7.1.2-arch1-1");
+        laptop.remove("/lib/modules/7.1.2-arch1-1.1");
+        laptop.remove("/lib/modules/6.18.9-1-lts");
+        laptop.put(&format!("/lib/modules/{KERNEL}/modules.dep"), &saved);
         // With the headers DKMS had what it needed: it failed.
         laptop.put(
             &format!("/lib/modules/{KERNEL}/build/include/linux/version.h"),

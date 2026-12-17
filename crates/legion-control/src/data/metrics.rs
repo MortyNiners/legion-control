@@ -934,7 +934,7 @@ mod tests {
         let mainline = [Quiet, Balanced, Performance];
         // (model, mode, modes offered, a discrete GPU, the GPU mode row)
         type Row<'a> = (&'a str, Option<ThermalMode>, &'a [ThermalMode], bool, bool);
-        let expected: [Row; 20] = [
+        let expected: [Row; 22] = [
             ("82rg", Some(Performance), &all, true, true),
             // Custom only on the tested configuration (core's support list).
             ("82rg-gpu-missing", Some(Performance), &mainline, true, true),
@@ -943,10 +943,12 @@ mod tests {
             // Without our module and without the desktop's display files a tree shows no GPU
             // mode and offers none: no row.
             ("82wm-linux-7.3", Some(Performance), &mainline, true, false),
+            ("82wq-linux-7.0", Some(Performance), &mainline, true, false),
             ("83f5", Some(Quiet), &mainline, true, false),
             ("83f5-linux-7.2", Some(Quiet), &mainline, true, false),
             // balanced-performance is Performance on Linux 6.17 and 6.18.
             ("83ky-linux-6.17", Some(Performance), &mainline, true, false),
+            ("83lu-linux-7.3", Some(Balanced), &mainline, true, false),
             ("83nn-linux-7.2", Some(Quiet), &mainline, true, false),
             ("linux-6.12", None, &[], true, false),
             ("lll-0.0.20-6.18", Some(Balanced), &mainline, true, false),

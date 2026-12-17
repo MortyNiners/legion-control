@@ -10,8 +10,10 @@
 //! whose readings may be a firmware call (on its WMI models): of it only the `_input` and `_label`
 //! of `temp1` to `temp3` and `fan1` to `fan4` are read ([`lll::is_sensor_file`]; never
 //! `fanN_max`, `fanN_target` or a file of its fan curve), and its GPU temperature only while the
-//! GPU is awake. `yogafan` (Linux 7.1 and later) is left out on a Legion: its entry for the whole
-//! family reads the 8-bit fan values of the 82RG as plain RPM.
+//! GPU is awake. `yogafan` (Linux 7.1 and later) is left out on every Lenovo Legion and LOQ
+//! ([`yogafan_left_out`]): its entry for the whole Legion family reads the 8-bit fan values of the
+//! 82RG as plain RPM (100 times too small), and its entries for single models ("LOQ 15IAX9",
+//! "Legion Pro 7 16AFR10H") match DMI by substring, so they may catch other models too.
 
 use std::{
     fs,
@@ -20,7 +22,7 @@ use std::{
 };
 
 use legion_control_core::{
-    DgpuPower, ids, lll,
+    DgpuPower, ids, lll, paths,
     read::{self as core_read, GpuKind, PciGpu, Sysfs},
 };
 
@@ -36,6 +38,10 @@ const HWMON: &str = "/sys/class/hwmon";
 const FIRMWARE_CHIPS: [&str; 2] = [firmware_fans::CHIP, lll::HWMON_NAME];
 /// The fan driver of Lenovo laptops whose entry for every Legion does not fit the 82RG.
 const YOGAFAN: &str = "yogafan";
+/// DMI machine types (`product_name`, e.g. `"83GS"`) of Legion and LOQ laptops on which `yogafan`
+/// is shown after all: one goes here only once a report shows its fan speeds right on that machine
+/// type (the same RPM as the firmware's, not off by a factor). None yet.
+const YOGAFAN_CHECKED: [&str; 0] = [];
 /// Channel prefixes in display order, with the divisor that turns the raw value into the unit.
 const KINDS: [(Kind, &str, f64); 6] = [
     (Kind::Temp, "temp", 1000.0),
@@ -177,7 +183,7 @@ fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>
     };
     let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     dirs.sort_by_key(|d| hwmon_index(d));
-    let legion = sysfs.legion_family();
+    let no_yogafan = yogafan_left_out(sysfs);
     // Our kernel module's device only where it was tested: elsewhere (bound with force=1) each
     // reading would be a firmware call on firmware nobody checked.
     let module = sysfs.module_in_use();
@@ -188,7 +194,7 @@ fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>
         .iter()
         .filter_map(|dir| {
             let name = core_read::read_trimmed(&dir.join("name"))?;
-            if (legion && name == YOGAFAN) || (!module && name == ids::HWMON_NAME) {
+            if (no_yogafan && name == YOGAFAN) || (!module && name == ids::HWMON_NAME) {
                 return None;
             }
             read_chip(dir, &gpus, gpu_awake, &mut *firmware)
@@ -196,6 +202,25 @@ fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>
         .collect();
     chips.sort_by_key(|c| priority(&c.name));
     chips
+}
+
+/// `yogafan` is not shown: a Lenovo Legion or LOQ (DMI family or name), whatever entry of the driver
+/// matched it, unless its machine type is one of [`YOGAFAN_CHECKED`]. Other laptops keep it.
+fn yogafan_left_out(sysfs: &Sysfs) -> bool {
+    let dmi = |path: &str| core_read::read_trimmed(&sysfs.path(path)).unwrap_or_default();
+    // The family or the name, as the laptops write them: "Legion 5 Pro 16ARH7H", "LOQ 15IAX9".
+    let lines = [verbatim!("Legion"), verbatim!("LOQ")];
+    let gaming = dmi(paths::DMI_SYS_VENDOR) == "LENOVO"
+        && [paths::DMI_PRODUCT_FAMILY, paths::DMI_PRODUCT_VERSION]
+            .iter()
+            .any(|path| {
+                let name = dmi(path);
+                lines.iter().any(|line| name.contains(line))
+            });
+    let checked = sysfs
+        .machine_type()
+        .is_some_and(|mt| YOGAFAN_CHECKED.contains(&mt.as_str()));
+    gaming && !checked
 }
 
 fn hwmon_index(dir: &Path) -> u32 {
@@ -467,13 +492,39 @@ mod tests {
         let laptop = FakeLaptop::new("82rg");
         let dir = hwmon(&laptop, "hwmon20", "yogafan", None);
         laptop.put(&format!("{dir}/fan1_input"), "42");
-        let family = legion_control_core::paths::DMI_PRODUCT_FAMILY;
+        let (family, version) = (paths::DMI_PRODUCT_FAMILY, paths::DMI_PRODUCT_VERSION);
         let read = || read_now(laptop.sysfs());
-        laptop.put(family, "Legion 5 Pro 16ARH7H");
+        // The model's DMI names it in `product_version` alone.
         assert!(chip(&read(), "yogafan").is_none());
         assert!(chip(&read(), "legion_control").is_some());
+        laptop.put(family, "Legion 5 Pro 16ARH7H");
+        assert!(chip(&read(), "yogafan").is_none());
         // Other Lenovo laptops: their own entries.
         laptop.put(family, "IdeaPad Slim 5 14IMH9");
+        laptop.put(version, "IdeaPad Slim 5 14IMH9");
+        assert!(chip(&read(), "yogafan").is_some());
+        // Not a Lenovo: whatever its DMI says, as before.
+        laptop.put(family, "Legion 5 Pro 16ARH7H");
+        laptop.put(version, "Legion 5 Pro 16ARH7H");
+        laptop.put(paths::DMI_SYS_VENDOR, "Some Vendor");
+        assert!(chip(&read(), "yogafan").is_some());
+    }
+
+    /// Its entry "LOQ 15IAX9" matches by substring, so it may catch any LOQ: left out on each.
+    #[test]
+    fn yogafan_is_left_out_on_a_loq() {
+        let laptop = FakeLaptop::new("loq-bat1");
+        hwmon(&laptop, "hwmon21", "yogafan", None);
+        let read = || read_now(laptop.sysfs());
+        // `product_version` alone ("LOQ 15IRX9"), then the family too.
+        assert!(chip(&read(), "yogafan").is_none());
+        for name in ["LOQ 15IAX9", "LOQ 15IAX9E"] {
+            laptop.put(paths::DMI_PRODUCT_FAMILY, name);
+            laptop.put(paths::DMI_PRODUCT_VERSION, name);
+            assert!(chip(&read(), "yogafan").is_none(), "{name}");
+        }
+        // The same tree on another vendor: the chip is there, so the checks above are not empty.
+        laptop.put(paths::DMI_SYS_VENDOR, "Some Vendor");
         assert!(chip(&read(), "yogafan").is_some());
     }
 

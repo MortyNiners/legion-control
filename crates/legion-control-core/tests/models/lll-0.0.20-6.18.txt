@@ -11,7 +11,8 @@
 # - before Linux 7.0 its platform driver `legion` is bound to the EC's ACPI device PNP0C09:00, which
 #   is where its handler comes from (same file, L6351-L6370)
 # Made up: that both modules run together (nobody checked), that the kernel's GameZone driver got
-# GameZone's WMI device first (both list it), and every other file and value.
+# GameZone's WMI device first (both list it), and every other file and value, except that
+# ideapad's charge_types has no Fast before Linux 6.19.
 # A tree is not a kernel: the legacy profile is the same file as GameZone's, the other
 # handler's profile is a file of its own.
 
@@ -33,7 +34,7 @@
 /sys/class/power_supply/ADP0/type = Mains
 /sys/class/power_supply/ADP0/online = 0
 /sys/class/power_supply/BAT0/type = Battery
-/sys/class/power_supply/BAT0/charge_types = Fast [Standard] Long_Life
+/sys/class/power_supply/BAT0/charge_types = [Standard] Long_Life
 /sys/class/power_supply/BAT0/capacity = 64
 /sys/class/power_supply/BAT0/status = Discharging
 /sys/class/power_supply/BAT0/energy_now = 63000000

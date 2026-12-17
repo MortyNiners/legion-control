@@ -9,10 +9,10 @@
 //!   `c973`, `c975`, `c983`, `c984`, `c985`, `c993`, `c994` and `c995` (HID usage page `0xFF89`, usage
 //!   `0xCC`).
 //! * OpenRGB (GPL-2.0-or-later) lists the same 4-zone controllers without `c983`, `c993`, `c994` and
-//!   `c995` (it names `c984` after an IdeaPad of 2023), and the older per-key ones `c935`, `c956`,
-//!   `c957`, `c968` and `c967`.
-//! * The per-key controllers of the later generations are `c977`, `c978`, `c987`, `c988`, `c997`,
-//!   `c998`, `c197` and `c195`; neither list above has them.
+//!   `c995` (it names `c984` after an IdeaPad of 2023), and the per-key ones (usage page `0xFF89`,
+//!   usage `0x07`): the older `c935`, `c956`, `c957`, `c968` and `c967`, and those of the later
+//!   generations, `c977`, `c978`, `c987`, `c988`, `c997`, `c998`, `c197` and `c195`. It writes to
+//!   the last two with a packet header of their own; here only the product id counts.
 //! * `048d:c102` and `c106` are the keyboard itself, not a lighting controller: the 82RG's only ITE
 //!   device is `c102` (bus position 1-4), next to a white backlight (`platform::kbd_backlight`, levels
 //!   0 to 2). Such a keyboard counts as white only together with that LED, never by the id alone.
@@ -33,11 +33,10 @@ const ITE: u16 = 0x048d;
 const FOUR_ZONE: [u16; 7] = [0xc955, 0xc963, 0xc965, 0xc973, 0xc975, 0xc984, 0xc985];
 /// 4-zone controllers that only L5P-Keyboard-RGB lists.
 const FOUR_ZONE_L5P: [u16; 4] = [0xc983, 0xc993, 0xc994, 0xc995];
-/// Per-key controllers that OpenRGB lists.
-const PER_KEY_OPENRGB: [u16; 5] = [0xc935, 0xc956, 0xc957, 0xc968, 0xc967];
-/// The later per-key controllers, in neither list.
-const PER_KEY: [u16; 8] = [
-    0xc977, 0xc978, 0xc987, 0xc988, 0xc997, 0xc998, 0xc197, 0xc195,
+/// Per-key controllers, all of them listed by OpenRGB: the older ones, then the later generations.
+const PER_KEY_OPENRGB: [u16; 13] = [
+    0xc935, 0xc956, 0xc957, 0xc968, 0xc967, // older
+    0xc977, 0xc978, 0xc987, 0xc988, 0xc997, 0xc998, 0xc197, 0xc195, // later
 ];
 /// The keyboard's own controller: no colours.
 const KEYBOARD: [u16; 2] = [0xc102, 0xc106];
@@ -57,7 +56,12 @@ pub enum Tools {
     Both,
     OpenRgb,
     L5pKeyboardRgb,
-    /// Neither of them.
+    /// Neither of them. Every known controller is in a list now; kept, with its hint, for one that a
+    /// later version knows before either project lists it.
+    #[expect(
+        dead_code,
+        reason = "OpenRGB lists every known per-key controller, so no id maps here for now"
+    )]
     Neither,
 }
 
@@ -96,8 +100,6 @@ pub fn known(product: u16) -> Option<Controller> {
         (Layout::FourZone, Tools::L5pKeyboardRgb)
     } else if PER_KEY_OPENRGB.contains(&product) {
         (Layout::PerKey, Tools::OpenRgb)
-    } else if PER_KEY.contains(&product) {
-        (Layout::PerKey, Tools::Neither)
     } else {
         return None;
     };
@@ -141,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_lists_are_taken_over_exactly() {
-        let all: Vec<u16> = [&FOUR_ZONE[..], &FOUR_ZONE_L5P, &PER_KEY_OPENRGB, &PER_KEY]
+        let all: Vec<u16> = [&FOUR_ZONE[..], &FOUR_ZONE_L5P, &PER_KEY_OPENRGB]
             .concat()
             .into_iter()
             .chain(KEYBOARD)
@@ -165,12 +167,17 @@ mod tests {
             .filter(|p| ![0xc983, 0xc993, 0xc994, 0xc995].contains(p))
             .collect();
         assert_eq!(openrgb, FOUR_ZONE);
-        for product in [0xc935, 0xc956, 0xc957, 0xc968, 0xc967] {
-            assert_eq!(known(product).unwrap().tools, Tools::OpenRgb);
+        // OpenRGB's per-key list, whole: the older ones and the later generations.
+        let per_key = [
+            0xc935, 0xc956, 0xc957, 0xc968, 0xc967, 0xc977, 0xc978, 0xc987, 0xc988, 0xc997, 0xc998,
+            0xc197, 0xc195,
+        ];
+        for product in per_key {
+            let c = known(product).unwrap();
+            assert_eq!(c.layout, Layout::PerKey, "{product:04x}");
+            assert_eq!(c.tools, Tools::OpenRgb, "{product:04x}");
         }
-        for product in PER_KEY {
-            assert_eq!(known(product).unwrap().tools, Tools::Neither);
-        }
+        assert_eq!(per_key, PER_KEY_OPENRGB);
         for product in KEYBOARD.into_iter().chain([0x1234, 0xc0de]) {
             assert_eq!(known(product), None, "{product:04x}");
         }
@@ -212,7 +219,14 @@ mod tests {
         // Two of them: the first by bus position.
         laptop.put("/sys/bus/usb/devices/1-2/idVendor", "048d");
         laptop.put("/sys/bus/usb/devices/1-2/idProduct", "c977");
-        assert_eq!(scan(laptop.sysfs()), Found::Rgb(known(0xc977).unwrap()));
+        assert_eq!(
+            scan(laptop.sysfs()),
+            Found::Rgb(Controller {
+                product: 0xc977,
+                layout: Layout::PerKey,
+                tools: Tools::OpenRgb,
+            })
+        );
         // Interfaces and hubs have no ids of their own; unreadable files count for nothing.
         laptop.put("/sys/bus/usb/devices/1-2:1.0/bInterfaceClass", "03");
         laptop.unreadable("/sys/bus/usb/devices/1-2/idProduct");

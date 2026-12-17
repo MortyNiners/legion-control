@@ -378,7 +378,10 @@ struct FirmwareTile {
 
 fn firmware_tile(m: &UiModel) -> FirmwareTile {
     let fans = m.firmware_fans.as_deref();
-    let columns = match fans {
+    // The tile has room for the first two, as do its lines: a third or fourth fan (the 83RU's
+    // `fan4`) is in the fan panel, and its top speed does not set the chart's.
+    let shown = fans.map(|fans| &fans[..fans.len().min(crate::data::firmware_fans::SHOWN)]);
+    let columns = match shown {
         Some(fans) if !fans.is_empty() => fans
             .iter()
             .map(|fan| {
@@ -396,7 +399,7 @@ fn firmware_tile(m: &UiModel) -> FirmwareTile {
     let peak = traces
         .flat_map(|t| t.values.iter().copied())
         .fold(0.0, f64::max);
-    let max = fans.into_iter().flatten().filter_map(|fan| fan.max).max();
+    let max = shown.into_iter().flatten().filter_map(|fan| fan.max).max();
     FirmwareTile {
         columns,
         missing: fans.is_some_and(<[_]>::is_empty),
@@ -1719,6 +1722,17 @@ mod tests {
         m.history.firmware_fans[0].values.push_back(5600.0);
         assert_eq!(firmware_tile(&m).top_rpm, 5600.0);
         m.history.firmware_fans[0].values.clear();
+        // Four fans (the 83RU has a `fan4`): the tile keeps the first two, and the top speed of
+        // the others does not set the chart's.
+        m.firmware_fans = Some(vec![
+            fan(1, Some(2200), Some(5000)),
+            fan(2, Some(2400), Some(5200)),
+            fan(3, Some(1900), None),
+            fan(4, Some(3100), Some(6000)),
+        ]);
+        let tile = firmware_tile(&m);
+        assert_eq!(tile.columns, [column(1, "2 200"), column(2, "2 400")]);
+        assert_eq!(tile.top_rpm, 5200.0);
 
         // One fan, whose reading failed and whose top speed is not known.
         m.firmware_fans = Some(vec![fan(1, None, None)]);

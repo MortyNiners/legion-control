@@ -1,0 +1,48 @@
+# pacman scriptlets of legion-control-dkms (Legion Control, unofficial, not affiliated with
+# Lenovo). DKMS's own pacman hooks build the module after the transaction, for every installed
+# kernel with headers, and remove it before a removal or an upgrade; nothing here loads it (the
+# next start does, or the command below).
+
+# The machine types the kernel module binds on (its DMI allowlist,
+# support::module_machine_types(); a test keeps them equal).
+_module_machine_types="82RG"
+_module=legion_control_wmi
+
+_module_model() {
+  [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = LENOVO ] || return 1
+  local product type
+  product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+  for type in $_module_machine_types; do
+    [ "$product" = "$type" ] && return 0
+  done
+  return 1
+}
+
+post_install() {
+  if ! _module_model; then
+    echo "The kernel module of Legion Control is only for the Legion 5 Pro 16ARH7H (82RG);"
+    echo "on this laptop it does not load. Remove it: sudo pacman -R legion-control-dkms"
+    return 0
+  fi
+  echo "DKMS builds the kernel module $_module right after this, for each kernel whose headers"
+  echo "are installed (linux-headers for linux, linux-lts-headers for linux-lts, ...)."
+  echo "It loads at the next start. To load it now instead:"
+  echo "  sudo modprobe $_module && sudo systemctl restart legion-controld"
+  echo "The app's System page says under \"Kernel module\" what keeps it away, if anything."
+}
+
+post_upgrade() {
+  if _module_model; then
+    echo "The new kernel module of Legion Control loads at the next start."
+  fi
+}
+
+pre_remove() {
+  # The service first, which holds the module's files (as the Debian package's prerm does); D-Bus
+  # starts it again on demand, without the module. DKMS's hook has already taken the module out
+  # of the kernel's index by now, so rmmod (by name) and not modprobe -r.
+  if [ -d /sys/module/$_module ]; then
+    systemctl stop legion-controld.service >/dev/null 2>&1 || true
+    rmmod $_module 2>/dev/null || true
+  fi
+}

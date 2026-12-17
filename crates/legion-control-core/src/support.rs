@@ -1185,7 +1185,7 @@ mod tests {
     use crate::read;
 
     /// Every fake laptop: its status, the kernel module's features, Custom and the GPU.
-    const TREES: [(&str, ModelStatus, bool, bool, GpuControl); 20] = [
+    const TREES: [(&str, ModelStatus, bool, bool, GpuControl); 22] = [
         ("82rg", ModelStatus::Verified, true, true, GpuControl::Full),
         (
             "82rg-gpu-missing",
@@ -1215,6 +1215,13 @@ mod tests {
             false,
             GpuControl::None,
         ),
+        (
+            "82wq-linux-7.0",
+            ModelStatus::Basic,
+            false,
+            false,
+            GpuControl::None,
+        ),
         ("83f5", ModelStatus::Basic, false, false, GpuControl::None),
         (
             "83f5-linux-7.2",
@@ -1225,6 +1232,13 @@ mod tests {
         ),
         (
             "83ky-linux-6.17",
+            ModelStatus::Basic,
+            false,
+            false,
+            GpuControl::None,
+        ),
+        (
+            "83lu-linux-7.3",
             ModelStatus::Basic,
             false,
             false,
@@ -1806,6 +1820,29 @@ mod tests {
         let mut package_list: Vec<&str> = line.split_whitespace().collect();
         package_list.sort_unstable();
         assert_eq!(package_list, gpu, "packaging/deb/postinst");
+
+        // So do the Arch Linux package's scriptlets (packaging/arch).
+        let arch_list = |file: &str, name: &str| -> Vec<String> {
+            let text = std::fs::read_to_string(format!("{repo}/packaging/arch/{file}")).unwrap();
+            let line = text
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{name}=\"")))
+                .and_then(|l| l.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("{name} in packaging/arch/{file}"));
+            let mut list: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            list.sort_unstable();
+            list
+        };
+        assert_eq!(
+            arch_list("legion-control-dkms.install", "_module_machine_types"),
+            ours,
+            "packaging/arch/legion-control-dkms.install"
+        );
+        assert_eq!(
+            arch_list("legion-control.install", "_gpu_machine_types"),
+            gpu,
+            "packaging/arch/legion-control.install"
+        );
         // The fake laptops' entries never reach them.
         for model in crate::fake::MAINLINE_TESTED {
             assert!(!gpu.contains(&model.machine_type), "{}", model.machine_type);

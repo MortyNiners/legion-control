@@ -1680,13 +1680,19 @@ mod tests {
 
     /// Every fake laptop. Custom needs our kernel module and the tested configuration
     /// ([`crate::support`]), or a machine type whose owner tested it through lenovo-wmi-other.
-    const TREES: [Tree; 20] = [
+    const TREES: [Tree; 22] = [
         ("82rg", QBPC, Some("performance"), None),
         ("82rg-gpu-missing", QBP, Some("performance"), None),
         ("82rg-other-bios", QBP, Some("performance"), None),
         ("82rg-rtx3060", QBP, Some("performance"), None),
         (
             "82wm-linux-7.3",
+            QBP,
+            Some("performance"),
+            Some("max-power"),
+        ),
+        (
+            "82wq-linux-7.0",
             QBP,
             Some("performance"),
             Some("max-power"),
@@ -1703,6 +1709,12 @@ mod tests {
             QBP,
             Some("balanced-performance"),
             Some("performance"),
+        ),
+        (
+            "83lu-linux-7.3",
+            QBP,
+            Some("performance"),
+            Some("max-power"),
         ),
         (
             "83nn-linux-7.2",
@@ -2694,7 +2706,7 @@ mod tests {
 
     /// The CPU limits of Custom through lenovo-wmi-other come from the driver's table: four on
     /// Linux 7.2, three before it, never a GPU setting although the driver has them, and nothing
-    /// on the untested twin.
+    /// on an untested model.
     #[test]
     fn mainline_limits_come_from_the_firmware_attributes() {
         use CustomLimit::{CpuLongTerm, CpuPeak, CpuShortTerm, CpuTempLimit};
@@ -2736,7 +2748,7 @@ mod tests {
         assert!(caps.mainline_custom);
         assert_eq!(caps.custom_limits, all[..3]);
 
-        // The untested twin: Custom stays off as everywhere without our module.
+        // The untested 83F5 on 7.2: Custom stays off as everywhere without our module.
         let laptop = FakeLaptop::new("83f5-linux-7.2");
         let sysfs = laptop.sysfs();
         let caps = sysfs.capabilities();
@@ -2755,7 +2767,46 @@ mod tests {
         // Before the support list's restriction it is the reason of every untested model.
         let support = sysfs.support();
         assert_eq!(support.mainline_custom_limits(), None);
-        assert!(sysfs.mainline_limit_range(CpuPeak).is_some());
+        assert!(sysfs.mainline_limit_range(CpuLongTerm).is_some());
+        // The real 83F5 has two CPU power limits and the CPU temperature, and no peak limit.
+        let ranges: Vec<_> = CustomLimit::ALL
+            .into_iter()
+            .filter_map(|limit| sysfs.mainline_limit_range(limit))
+            .collect();
+        assert_eq!(
+            ranges,
+            [
+                range(CpuLongTerm, 50, 165, 90),
+                range(CpuShortTerm, 60, 210, 125),
+                range(CpuTempLimit, 85, 100, 100),
+            ]
+        );
+        // Another Intel model on 7.3 without the peak limit, and one on 7.0 whose peak limit
+        // reads 0 in every field: left out, the others stay.
+        let laptop = FakeLaptop::new("83lu-linux-7.3");
+        let ranges: Vec<_> = CustomLimit::ALL
+            .into_iter()
+            .filter_map(|limit| laptop.sysfs().mainline_limit_range(limit))
+            .collect();
+        assert_eq!(
+            ranges,
+            [
+                range(CpuLongTerm, 50, 135, 80),
+                range(CpuShortTerm, 60, 210, 120)
+            ]
+        );
+        let laptop = FakeLaptop::new("82wq-linux-7.0");
+        let sysfs = laptop.sysfs();
+        assert!(
+            sysfs
+                .wmi_other_file(CpuPeak, "max_value")
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(sysfs.mainline_limit_range(CpuPeak), None);
+        assert!(sysfs.mainline_limit_range(CpuLongTerm).is_some());
+        assert!(sysfs.mainline_limit_range(CpuShortTerm).is_some());
+        assert!(!sysfs.capabilities().mainline_custom);
     }
 
     /// What the discovery of lenovo-wmi-other takes: one device, numbered 0 or 1; an integer
@@ -2929,6 +2980,7 @@ mod tests {
                 | "83f5-linux-7.2"
                 | "83nn-linux-7.2"
                 | "mainline-tested"
+                | "82wq-linux-7.0"
                 | "lll-0.0.20-6.18"
                 | "no-dgpu"
                 | "wmi-other-battery-7.2" => None,

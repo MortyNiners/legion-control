@@ -383,8 +383,8 @@ fn custom_is_entered_only_where_it_is_offered() {
     }
     // GameZone lists custom on every kernel, but without our kernel module it is not offered,
     // nor on the reference laptop with another BIOS or graphics card, or its GPU gone (the
-    // firmware would take it at once there), nor on the untested twin of mainline-tested, whose
-    // lenovo-wmi-other has the same limits.
+    // firmware would take it at once there), nor on an untested model such as the 83F5 on
+    // Linux 7.2.
     for model in [
         "83ky-linux-6.17",
         "82wm-linux-7.3",

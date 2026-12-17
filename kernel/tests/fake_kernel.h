@@ -221,8 +221,17 @@ struct wmi_driver {
 	bool no_singleton;
 	int (*probe)(struct wmi_device *wdev, const void *context);
 };
+/* <linux/version.h>: 7.0 unless the test is built as 7.1 (run.sh builds both). */
+#define KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))
+#ifdef LCW_FAKE_LINUX_7_1
+#define LINUX_VERSION_CODE KERNEL_VERSION(7, 1, 0)
+int wmidev_invoke_method(struct wmi_device *wdev, u8 instance, u32 method_id,
+			 const struct wmi_buffer *in, struct wmi_buffer *out, size_t min_size);
+#else
+#define LINUX_VERSION_CODE KERNEL_VERSION(7, 0, 0)
 int wmidev_invoke_method(struct wmi_device *wdev, u8 instance, u32 method_id,
 			 const struct wmi_buffer *in, struct wmi_buffer *out);
+#endif
 
 /* hwmon */
 enum hwmon_sensor_types { hwmon_chip, hwmon_temp, hwmon_fan };

@@ -9,8 +9,7 @@
   ],
   "battery_modes": [
     "normal",
-    "conservation",
-    "rapid"
+    "conservation"
   ],
   "fn_lock": true,
   "usb_charging": true,

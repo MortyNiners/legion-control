@@ -39,6 +39,7 @@
 #include <linux/types.h>
 #include <linux/unaligned.h>
 #include <linux/units.h>
+#include <linux/version.h>
 #include <linux/wmi.h>
 
 #define LCW_FAN_METHOD_GUID	"92549549-4BDE-4F06-AC04-CE8BF898DBAA"
@@ -419,6 +420,21 @@ static bool lcw_too_slow(unsigned long start)
 	return time_after(jiffies, start + msecs_to_jiffies(LCW_SLOW_MS));
 }
 
+/*
+ * Linux 7.1 added the minimum size of the result to wmidev_invoke_method();
+ * 0 keeps the behaviour of 7.0, which the callers below check themselves: no
+ * minimum, and a missing result object comes back with length 0.
+ */
+static int lcw_invoke(struct wmi_device *wdev, u32 method, const struct wmi_buffer *in,
+		      struct wmi_buffer *out)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+	return wmidev_invoke_method(wdev, 0, method, in, out, 0);
+#else
+	return wmidev_invoke_method(wdev, 0, method, in, out);
+#endif
+}
+
 static int lcw_call(struct wmi_device *wdev, const struct lcw_query *query, u32 *value)
 {
 	u8 arg[4] = { query->arg };
@@ -427,7 +443,7 @@ static int lcw_call(struct wmi_device *wdev, const struct lcw_query *query, u32 
 	unsigned long start = jiffies;
 	int ret;
 
-	ret = wmidev_invoke_method(wdev, 0, query->method, &in, &out);
+	ret = lcw_invoke(wdev, query->method, &in, &out);
 	if (ret)
 		return ret == -ENOMEM ? ret : -EIO;
 
@@ -453,7 +469,7 @@ static int __lcw_fan_set(struct wmi_device *wdev, u32 method, u8 *data, size_t l
 	unsigned long start = jiffies;
 	int ret;
 
-	ret = wmidev_invoke_method(wdev, 0, method, &in, &out);
+	ret = lcw_invoke(wdev, method, &in, &out);
 	if (ret)
 		return ret == -ENOMEM ? ret : -EIO;
 

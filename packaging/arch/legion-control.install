@@ -1,0 +1,84 @@
+# pacman scriptlets of legion-control (Legion Control, unofficial, not affiliated with Lenovo).
+# What packaging/deb/postinst, prerm and postrm do, the Arch Linux way: the package enables
+# legion-control-power-modes.service itself (a link in /usr/lib/systemd/system), the GPU units are
+# for the user to enable, and the kernel module is legion-control-dkms's. pacman's own hooks
+# reload systemd and D-Bus after the transaction; scriptlets run before those hooks.
+
+# The machine types of the GPU modes, whose GPU start-up helper and Hybrid-Auto's lock service are
+# enabled (support::gpu_unit_machine_types(); a test keeps them equal).
+_gpu_machine_types="82RG"
+_gpu_units="legion-control-gpu-boot.service legion-control-gpu-auto.service"
+_keyboard_rule=/etc/udev/rules.d/70-legion-control.rules
+
+_gpu_model() {
+  [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = LENOVO ] || return 1
+  local product type
+  product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+  for type in $_gpu_machine_types; do
+    [ "$product" = "$type" ] && return 0
+  done
+  return 1
+}
+
+# The user managers that run now (one per logged-in user).
+_user_managers() {
+  systemctl --no-legend list-units 'user@*.service' 2>/dev/null |
+    sed -n 's/.*user@\([0-9][0-9]*\)\.service.*/\1/p'
+}
+
+post_install() {
+  echo
+  echo "Legion Control is installed. Start it from the app menu, or run: legion-control"
+  echo "Macros need keyboard access, which is off; the app's Macros page explains it."
+  if _gpu_model; then
+    echo "On this laptop, turn on the services of the GPU modes (GPU start-up helper and"
+    echo "Hybrid-Auto), then restart:"
+    echo "  sudo systemctl enable $_gpu_units"
+  fi
+}
+
+post_upgrade() {
+  # The service and each user's adaptive refresh rate restart with the new program, once systemd
+  # has read the new units (its pacman hook reloads only after every scriptlet).
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl try-restart legion-controld.service >/dev/null 2>&1 || true
+  if _gpu_model; then
+    systemctl try-restart legion-control-gpu-auto.service >/dev/null 2>&1 || true
+  fi
+  local uid
+  for uid in $(_user_managers); do
+    systemctl --user --machine="$uid@" daemon-reload >/dev/null 2>&1 || true
+    systemctl --user --machine="$uid@" try-restart legion-control-refresh-rate.service \
+      >/dev/null 2>&1 || true
+  done
+}
+
+pre_remove() {
+  # The link that "legion-control-keyboard-access enable" made, removed with the same command.
+  if [ -L "$_keyboard_rule" ] && [ -x /usr/bin/legion-control-keyboard-access ]; then
+    /usr/bin/legion-control-keyboard-access disable || true
+  fi
+  # Hybrid-Auto's lock first, which unlocks the NVIDIA GPU; the GPU units' links go with them.
+  systemctl stop legion-control-gpu-auto.service >/dev/null 2>&1 || true
+  # shellcheck disable=SC2086 # a list of unit names
+  systemctl disable --now $_gpu_units >/dev/null 2>&1 || true
+  systemctl stop legion-control-power-modes.service legion-controld.service >/dev/null 2>&1 || true
+  local uid
+  for uid in $(_user_managers); do
+    systemctl --user --machine="$uid@" disable --now legion-control-refresh-rate.service \
+      >/dev/null 2>&1 || true
+  done
+}
+
+post_remove() {
+  echo "Legion Control is removed."
+  if [ -d /var/lib/legion-controld ]; then
+    echo "The service's settings stay in /var/lib/legion-controld; delete that folder to remove"
+    echo "them: sudo rm -r /var/lib/legion-controld"
+  fi
+  if [ -e /run/modprobe.d/legion-control-igpu-only.conf ]; then
+    echo "This start runs as iGPU only: the NVIDIA GPU stays off until the next start."
+  fi
+  echo "The laptop may keep the last thermal mode, charging mode, Fn lock and GPU mode; the"
+  echo "GPU mode can also be set in BIOS setup (F2 while the laptop starts)."
+}
