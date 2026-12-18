@@ -5,9 +5,12 @@
 #   - /usr is the system's, read-only, with the package's files laid over it while the package is
 #     "installed" (from unpacking on, until its removal), and no Legion Control installed from
 #     the source code (/usr/local, the service in /usr/libexec and the udev rule are hidden);
-#   - /var/lib, /var/log, /run, /etc/systemd/system, /etc/udev/rules.d, /sys/module and the EFI
-#     variables are folders of the scenario that last from step to step (so is /usr/local, should
-#     the scenario make one), and /sys/class/dmi/id is made up;
+#   - /var/lib, /var/log, /run, /etc/systemd/system, /etc/udev, /usr/lib/modules and /sys are
+#     folders of the scenario that last from step to step (so is /usr/local, should the scenario
+#     make one). /sys has only the loaded modules, the EFI variables and a made-up DMI; the only
+#     kernel with headers is the running one, unless the scenario says otherwise. None of these
+#     has to exist on the system: the test also runs in a container without udev, kernel headers
+#     or EFI;
 #   - dkms, modprobe, systemctl, deb-systemd-invoke, udevadm, busctl, dpkg-query and sudo are
 #     stubs that write each call to a log (deb-systemd-helper is the real one, logged), and DKMS's
 #     real /usr/lib/dkms/common.postinst drives the dkms stub.
@@ -97,12 +100,29 @@ stub sudo 'exit 1'
 stub dpkg-query 'echo -n "${STUB_PACKAGE_STATUS:-not-installed}"'
 
 # ---- the sandbox -----------------------------------------------------------------------------
+K=$(uname -r)
+# Laid over the system's /usr: the folders that the sandbox mounts something on, which a container
+# may not have (nothing can be made in a read-only /usr).
+mkdir -p "$WORK/points"/{lib/modules,lib/udev/rules.d,libexec,local}
+# /etc, entry by entry, for the same reason: the system's, but with the scenario's /etc/udev.
+ETC=(--tmpfs /etc)
+for entry in /etc/*; do
+  if [[ $entry == /etc/udev ]]; then
+    continue
+  elif [[ -L $entry ]]; then
+    ETC+=(--symlink "$(readlink "$entry")" "$entry")
+  else
+    ETC+=(--ro-bind "$entry" "$entry")
+  fi
+done
+
 # begin NAME MACHINE_TYPE SECURE_BOOT(0/1/-) [VAR=VALUE...]: a new scenario. The variables go to
 # every step (the stubs read them).
 begin() {
   RUN=$WORK/runs/$1
   S=$RUN/state
   mkdir -p "$RUN/dmi" "$S"/{var-lib,var-log,run/systemd/system,run/dbus,etc-systemd,etc-udev,modules,efivars}
+  kernels "$K"
   : >"$RUN/calls"
   : >"$RUN/out"
   echo LENOVO >"$RUN/dmi/sys_vendor"
@@ -130,15 +150,15 @@ step() {
     as=()
     shift
   fi
-  local usr=()
-  if ((INSTALLED)); then
-    usr=(--overlay-src /usr --overlay-src "$WORK/root/usr" --ro-overlay /usr)
-  fi
+  local usr=(--overlay-src /usr --overlay-src "$WORK/points")
+  if ((INSTALLED)); then usr+=(--overlay-src "$WORK/root/usr"); fi
+  usr+=(--ro-overlay /usr)
   # Without what an installation from the source code put in /usr/libexec and the udev rules
   # (the package has its service in /usr/libexec).
   local hidden=(--tmpfs /usr/libexec --tmpfs /usr/lib/udev/rules.d)
   local entry
   for entry in /usr/libexec/* /usr/lib/udev/rules.d/*; do
+    [[ -e $entry ]] || continue
     case $entry in
       /usr/libexec/legion-controld | /usr/lib/udev/rules.d/70-legion-control.rules) ;;
       *) hidden+=(--ro-bind "$entry" "$entry") ;;
@@ -147,10 +167,6 @@ step() {
   if ((INSTALLED)); then
     hidden+=(--ro-bind "$WORK/root/usr/libexec/legion-controld" /usr/libexec/legion-controld)
   fi
-  local headers=()
-  if [[ -n ${HIDE_HEADERS:-} ]]; then headers=(--tmpfs /usr/lib/modules); fi
-  # kernels KERNEL...: the scenario's /lib/modules has these kernels, each with headers.
-  if [[ -d $S/lib-modules ]]; then headers=(--bind "$S/lib-modules" /usr/lib/modules); fi
   local local_=(--tmpfs /usr/local)
   if [[ -d $S/usr-local ]]; then local_=(--bind "$S/usr-local" /usr/local); fi
   local command=("$@") script=()
@@ -168,7 +184,8 @@ step() {
   local status=0
   bwrap --unshare-all --die-with-parent "${as[@]}" \
     --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
-    "${usr[@]}" "${local_[@]}" "${hidden[@]}" "${headers[@]}" \
+    "${usr[@]}" "${local_[@]}" "${hidden[@]}" "${ETC[@]}" --tmpfs /sys \
+    --bind "$S/lib-modules" /usr/lib/modules \
     --bind "$S/var-lib" /var/lib --bind "$S/var-log" /var/log --bind "$S/run" /run \
     --bind "$S/etc-systemd" /etc/systemd/system --bind "$S/etc-udev" /etc/udev/rules.d \
     --bind "$S/modules" /sys/module --bind "$S/efivars" /sys/firmware/efi/efivars \
@@ -181,7 +198,7 @@ step() {
   echo "### exit $status" | tee -a "$RUN/calls" >>"$RUN/out"
 }
 unpack() { INSTALLED=1; }        # dpkg puts the files in place
-kernels() { # kernels KERNEL...: in place of the system's, with headers (the running one too)
+kernels() { # kernels KERNEL...: the scenario's /lib/modules has these too, each with headers
   local kernel
   for kernel in "$@"; do mkdir -p "$S/lib-modules/$kernel/build/include"; done
 }
@@ -220,7 +237,6 @@ step_called_like() { # step_called_like STEP PATTERN
 exists() { [[ -e $S/$1 || -L $S/$1 ]]; }
 missing() { ! exists "$1"; }
 
-K=$(uname -r)
 N=legion-control-wmi
 RULE_LINK=etc-udev/70-legion-control.rules
 
@@ -445,11 +461,10 @@ check "  which is kept" grep -q "for kernel $K " "$S/var-log/legion-control/dkms
 check "  nothing is loaded" not_called "modprobe legion_control_wmi"
 check "  the units are enabled all the same" called "deb-systemd-helper enable legion-control-power-modes.service"
 check "  postinst ends with 0" ended "postinst configure " 0
-HIDE_HEADERS=1
 begin 82rg-no-headers 82RG 0
+rm -r "$S/lib-modules/$K/build"
 unpack
 step postinst configure ''
-unset HIDE_HEADERS
 check "no headers: nothing is built" not_called "dkms build"
 check "  says which headers to install" said "sudo apt install linux-headers-$K"
 check "  and to restart the service after loading the module by hand" \
@@ -462,7 +477,7 @@ check "  postinst ends with 0" ended "postinst configure " 0
 OLD=6.17.0-5-generic
 NEW=99.0.0-1-generic
 begin 82rg-old-kernel-fails 82RG 0 "STUB_DKMS_BUILD_FAIL_KERNELS=$OLD"
-kernels "$OLD" "$K" "$NEW"
+kernels "$OLD" "$NEW"
 unpack
 step postinst configure ''
 check "old kernel fails: it was tried" called "dkms build -m $N -v $DKMS_VERSION -k $OLD"
@@ -481,7 +496,7 @@ check "  and how to try again" said "sudo dkms install $N/$DKMS_VERSION -k $OLD"
 check "  not that the running kernel is missing it" not_said "not built for the running kernel"
 check "  postinst ends with 0" ended "postinst configure " 0
 begin 82rg-running-kernel-fails 82RG 0 "STUB_DKMS_BUILD_FAIL_KERNELS=$OLD $K"
-kernels "$OLD" "$K" "$NEW"
+kernels "$OLD" "$NEW"
 unpack
 step postinst configure ''
 check "old and running kernel fail: the newer one is built all the same" \

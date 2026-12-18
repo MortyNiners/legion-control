@@ -13,6 +13,7 @@
 //! | Tested by its owner with the standard drivers (`MAINLINE_TESTED`, also Tested by users) | yes | no; lenovo-wmi-other's fan speeds per entry (app only) | per entry: Hybrid, Hybrid-Auto and iGPU only with its tested GPU, without the LenovoLegionLinux module; no dGPU only, no overclock | per entry: Custom and its CPU limits through lenovo-wmi-other with its tested GPU and BIOS, without the LenovoLegionLinux module; no GPU limits, no fan curve |
 //! | Basic, fan readings confirmed by another project or person (`FAN_READINGS_CONFIRMED`) | yes | no; lenovo-wmi-other's fan speeds (app only, read only) | no | no |
 //! | Basic, sensors confirmed by LenovoLegionLinux (`LLL_CONFIRMED`) | yes | no; that module's sensors (app only, read only, while it is bound and ours is not) | no | no |
+//! | Basic, no fan speeds from a row above, the experimental fan speeds turned on in the app (not in this list: the user's choice per machine type, kept while the app's firmware test recognises the code of every fan call, with the BIOS and code it was turned on for, and while the LenovoLegionLinux module is not bound) | yes | no; lenovo-wmi-other's fan speeds (app only, read only, experimental) | no | no |
 //!
 //! "Tested by users" changes the words only; an entry of `MAINLINE_TESTED` adds what its owner
 //! tested. A public confirmation of the fan readings by another project or person

@@ -69,7 +69,16 @@ Environment:
   LEGION_CONTROL_DEMO_DIALOG=model-report
                            With --screenshot system: draw the dialog 'Send my model's
                            data' over the page, with this laptop's report (with --demo
-                           the reference laptop's)";
+                           the reference laptop's)
+  LEGION_CONTROL_DEMO_DIALOG=firmware-test
+                           With --screenshot system: draw the dialog 'Test my laptop'
+                           over the page as it would open now (with --demo the
+                           reference laptop's result)
+  LEGION_CONTROL_DEMO_DIALOG=<DIALOG>
+                           With --demo --screenshot: draw a dialog of the new versions
+                           over the page: check-new-versions (the question), whats-new,
+                           new-version (with the notice above the page), or only the
+                           notice with new-version-banner";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Backend {

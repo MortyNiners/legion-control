@@ -35,10 +35,11 @@ use super::{
 };
 use crate::{
     data::{Command, Controller, CurveDraft, UiModel, details::FansDetail},
+    pages::system,
     strings,
     style::tokens,
     widgets::{
-        common::{BadgeTone, Type, button, card, hbox, label, vbox, wrapping},
+        common::{Badge, BadgeTone, Type, button, card, hbox, label, vbox, wrapping},
         flex::{CrossAlign, FlexWrap, Justify},
         grid::AutoGrid,
         segmented::{SegOption, Segmented},
@@ -121,7 +122,7 @@ fn firmware_cards(m: &UiModel) -> Vec<FanCard> {
         note: note.to_owned(),
         tip: tip.to_owned(),
     };
-    let numbers = 1..=m.other_fans_shown() as u32;
+    let numbers = m.other_fans_numbers().into_iter();
     match m.firmware_fans.as_deref() {
         // Before the first reading.
         None => numbers.map(|n| fan_card(n, None, "", &every)).collect(),
@@ -164,6 +165,8 @@ pub struct FansPanel {
     profile: Option<&'static HardwareProfile>,
     /// What decides about the fans right now ([`control_line`]).
     control: gtk::Label,
+    /// "Experimental", while the fan speeds are the experimental ones of `lenovo-wmi-other`.
+    experimental: Badge,
     cpu_fan: Metric,
     gpu_fan: Metric,
     cpu_temp: Metric,
@@ -180,7 +183,12 @@ impl FansPanel {
         let head = vbox(2);
         let title = wrapping(strings::FANS(), Type::Title);
         title.set_accessible_role(gtk::AccessibleRole::Heading);
-        head.append(&title);
+        let title_row = hbox(tokens::SPACE_2);
+        title_row.append(&title);
+        let experimental = Badge::new(system::ST_EXPERIMENTAL(), BadgeTone::Neutral);
+        experimental.root.set_visible(false);
+        title_row.append(&experimental.root);
+        head.append(&title_row);
         let control = wrapping("", Type::Caption);
         control.set_visible(false);
         head.append(&control);
@@ -248,6 +256,7 @@ impl FansPanel {
             root,
             profile,
             control,
+            experimental,
             cpu_fan,
             gpu_fan,
             cpu_temp,
@@ -262,6 +271,9 @@ impl FansPanel {
         let control = control_line(m, ec);
         self.control.set_visible(control.is_some());
         self.control.set_text(control.unwrap_or_default());
+        self.experimental
+            .root
+            .set_visible(m.other_fans_experimental());
 
         let fans = if m.firmware_fans_offered() {
             self.update_firmware_fans(m);
@@ -616,6 +628,17 @@ mod tests {
             .map(|c| (c.caption.as_str(), c.value.as_deref()))
             .collect();
         assert_eq!(shown, [("Fan 1", Some("2 300")), ("Fan 2", Some("2 500"))]);
+    }
+
+    /// The experimental fans 1 and 4 (the second reads the first one's speed): a card for each of
+    /// them, as the kernel numbers them, before the first reading.
+    #[test]
+    fn firmware_cards_keep_the_numbers_of_the_experimental_fans() {
+        use crate::data::firmware_fans::testing;
+        let m = testing::turned_on(&testing::laptop(), testing::first_and_fourth());
+        assert!(m.firmware_fans_offered() && m.other_fans_experimental());
+        let captions: Vec<String> = firmware_cards(&m).into_iter().map(|c| c.caption).collect();
+        assert_eq!(captions, ["Fan 1", "Fan 4"]);
     }
 
     /// The cards where the owner of the machine type tested the fans of the firmware.

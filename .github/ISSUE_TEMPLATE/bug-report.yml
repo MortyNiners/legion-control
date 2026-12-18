@@ -15,7 +15,7 @@ body:
     attributes:
       label: Version
       description: Settings › About, or `legion-control --version`.
-      placeholder: 0.2.0-beta.3
+      placeholder: 0.2.0-beta.4
     validations:
       required: true
   - type: dropdown
@@ -24,6 +24,7 @@ body:
       label: Installed from
       options:
         - The Debian package
+        - The Arch Linux packages (makepkg)
         - The source code (scripts/install.sh)
         - Something else
     validations:

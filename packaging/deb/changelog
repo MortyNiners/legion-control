@@ -1,3 +1,19 @@
+legion-control (0.2.0~beta4-1) unstable; urgency=medium
+
+  * Fourth beta, tested on the Legion 5 Pro 16ARH7H (82RG).
+  * "Test my laptop" on the System page compares the firmware of any Legion
+    or LOQ laptop with the versions Legion Control knows. It reads the
+    firmware's code, calls none of its functions and changes nothing.
+  * Experimental fan speeds on some 2023 and newer models, read only and off
+    by default: offered after the test, with Linux 7.0 or newer, where the
+    kernel's lenovo-wmi-other shows them.
+  * The app can tell about new versions: only if you allow it when it asks,
+    it looks at the list of versions on GitHub at most once a day and sends
+    nothing about the laptop (through gvfs-backends, now recommended). After
+    an update it shows what is new.
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Fri, 18 Dec 2026 12:00:00 +0000
+
 legion-control (0.2.0~beta3-1) unstable; urgency=medium
 
   * Third beta, tested on the Legion 5 Pro 16ARH7H (82RG).

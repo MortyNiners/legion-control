@@ -16,6 +16,7 @@ mod shortcuts;
 mod strings;
 mod style;
 mod tray;
+mod updates;
 mod widgets;
 mod window;
 

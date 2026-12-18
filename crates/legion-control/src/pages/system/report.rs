@@ -11,6 +11,8 @@
 //! In the app the content sits in an `adw::Dialog`. The screenshot mode has no dialog host, so
 //! [`preview`] puts the same content on a dimmed stage (`LEGION_CONTROL_DEMO_DIALOG=model-report`
 //! with `--screenshot system`).
+//!
+//! "Test my laptop" ([`super::firmware_test`]) shows its report with the same buttons, made here.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -94,11 +96,26 @@ pub fn preview(ctrl: &Controller) -> gtk::Widget {
 
 /// The address of the issue form, with the machine type and BIOS as its title.
 fn issue_url(repository: &str, report: &Report) -> String {
-    let title = glib::Uri::escape_string(&report.issue_title(), None, false);
+    issue_address(repository, ISSUE_TEMPLATE, &report.issue_title())
+}
+
+/// The address of the issue form `template` of the repository, with `title`.
+pub(super) fn issue_address(repository: &str, template: &str, title: &str) -> String {
+    let title = glib::Uri::escape_string(title, None, false);
     format!(
-        "{}/issues/new?template={ISSUE_TEMPLATE}&title={title}",
+        "{}/issues/new?template={template}&title={title}",
         repository.trim_end_matches('/')
     )
+}
+
+/// Opens `url`, an issue form, in the browser.
+pub(super) fn open_issue_form(button: &gtk::Button, url: &str) {
+    let parent = button.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(url).launch(parent.as_ref(), gio::Cancellable::NONE, |result| {
+        if let Err(e) = result {
+            tracing::warn!("could not open the issue form: {e}");
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -200,13 +217,9 @@ impl Content {
                 .borrow()
                 .as_ref()
                 .map(|r| issue_url(env!("CARGO_PKG_REPOSITORY"), r));
-            let Some(url) = url else { return };
-            let parent = b.root().and_downcast::<gtk::Window>();
-            gtk::UriLauncher::new(&url).launch(parent.as_ref(), gio::Cancellable::NONE, |result| {
-                if let Err(e) = result {
-                    tracing::warn!("could not open the issue form: {e}");
-                }
-            });
+            if let Some(url) = url {
+                open_issue_form(b, &url);
+            }
         });
     }
 
@@ -239,7 +252,7 @@ impl Content {
 
 /// Whether this is the demo, and what the report gets from the app: its version, the service's,
 /// and the capabilities' reasons, as the app holds them.
-fn context(ctrl: &Controller) -> (bool, report::Context) {
+pub(super) fn context(ctrl: &Controller) -> (bool, report::Context) {
     ctrl.with_model(|m| {
         let service_version = match &m.service {
             ServiceStatus::Running { version } => version.clone(),
@@ -257,7 +270,7 @@ fn context(ctrl: &Controller) -> (bool, report::Context) {
 
 /// The user's names and the computer's: the kernel's and the environment's
 /// ([`report::personal_names`]), and GLib's, with the real name.
-fn personal_names() -> Vec<String> {
+pub(super) fn personal_names() -> Vec<String> {
     let mut names = report::personal_names();
     for name in [glib::user_name(), glib::host_name().into()] {
         if let Some(name) = name.to_str() {
@@ -275,9 +288,21 @@ fn personal_names() -> Vec<String> {
 
 /// Asks where, and writes exactly the text that the dialog shows.
 async fn save(button: gtk::Button, report: Report) {
+    save_text(
+        button,
+        s::REPORT_SAVE_TITLE(),
+        report.file_name(),
+        report.text(),
+    )
+    .await;
+}
+
+/// Asks where, with `title` and the file name `name`, and writes `text`. The button says how it
+/// went, and its tooltip where the file went or why it failed.
+pub(super) async fn save_text(button: gtk::Button, title: &str, name: String, text: String) {
     let dialog = gtk::FileDialog::builder()
-        .title(s::REPORT_SAVE_TITLE())
-        .initial_name(report.file_name())
+        .title(title)
+        .initial_name(name)
         .modal(true)
         .build();
     let parent = button.root().and_downcast::<gtk::Window>();
@@ -286,7 +311,7 @@ async fn save(button: gtk::Button, report: Report) {
     };
     let result = file
         .replace_contents_future(
-            report.text().into_bytes(),
+            text.into_bytes(),
             None,
             false,
             gio::FileCreateFlags::REPLACE_DESTINATION,
@@ -298,7 +323,7 @@ async fn save(button: gtk::Button, report: Report) {
             flash(&button, s::EXPORTED(), s::REPORT_SAVE());
         }
         Err((_, e)) => {
-            tracing::warn!("saving the model report failed: {e}");
+            tracing::warn!("saving the report failed: {e}");
             button.set_tooltip_text(Some(&s::export_failed(e.message())));
             flash(&button, s::EXPORT_FAILED(), s::REPORT_SAVE());
         }
@@ -341,5 +366,36 @@ mod tests {
         ] {
             assert!(form.contains(&format!("id: {field}")), "{field}");
         }
+    }
+
+    /// The issue form of the firmware test (`firmware-test.yml`) has the fields the plan names,
+    /// and the format of its report.
+    #[test]
+    fn the_firmware_test_form_exists() {
+        let form = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.github/ISSUE_TEMPLATE/firmware-test.yml"
+        ))
+        .unwrap();
+        assert!(form.contains("render: json"));
+        // The format is named in the comment at the top, for whoever reads the form's source;
+        // the user sees where the report comes from.
+        assert!(form.contains(legion_control_core::firmware_report::FORMAT));
+        assert!(form.contains("Paste the text from System › Test my laptop › Send the result."));
+        assert!(form.contains("labels: [\"firmware test\"]"));
+        assert!(form.contains("full logs or ACPI dumps"));
+        for field in [
+            "report",
+            "readings-looked-right",
+            "anything-odd",
+            "nothing-private",
+        ] {
+            assert!(form.contains(&format!("id: {field}")), "{field}");
+        }
+        for option in ["\"Yes\"", "\"No\"", "Not shown", "Not tried"] {
+            assert!(form.contains(&format!("- {option}\n")), "{option}");
+        }
+        // Nothing but our own repository.
+        assert!(!form.contains("http"));
     }
 }

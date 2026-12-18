@@ -22,6 +22,7 @@ use zruntime::lock::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 use crate::charging::Charging;
 use crate::cpu_power::CpuPower;
 use crate::firmware::Firmware;
+use crate::firmware_test::FirmwareTestCache;
 use crate::gpu::{self, Gpu};
 use crate::hooks::{Cause, Change};
 use crate::monitor::{MODE_INTERVAL, POLL_INTERVAL};
@@ -183,6 +184,9 @@ pub struct Ctx {
     resumed: AtomicBool,
     /// Set by the `platform_profile` watcher; the next read asks for the thermal mode.
     profile_signal: Arc<AtomicBool>,
+    /// The answer of GetFirmwareTest, made on its first call. Apart from the hardware lock: the
+    /// test calls no firmware function and writes nothing.
+    firmware_test: FirmwareTestCache,
 }
 
 impl Ctx {
@@ -212,6 +216,7 @@ impl Ctx {
             wake: Arc::new(Event::new()),
             resumed: AtomicBool::new(false),
             profile_signal: Arc::new(AtomicBool::new(false)),
+            firmware_test: FirmwareTestCache::new(),
         }
     }
 
@@ -313,6 +318,12 @@ impl Ctx {
     /// Notified when [`Ctx::looks_before_sleep`] may have become true.
     pub fn charging_chosen(&self) -> &Event {
         self.charging.chosen()
+    }
+
+    /// The JSON of the firmware test ([`crate::firmware_test`]): made on the first call, without
+    /// the hardware lock, and the same on every later one.
+    pub async fn firmware_test(&self) -> Result<Arc<str>, serde_json::Error> {
+        self.firmware_test.get(&self.sysfs).await
     }
 
     /// Re-reads the hardware and announces a change (monitor tick, start-up, resume).
@@ -610,6 +621,17 @@ impl Daemon {
     async fn get_state(&self, #[zbus(header)] header: Header<'_>) -> Result<String, DaemonError> {
         self.ctx.note_client(header.sender());
         serde_json::to_string(&self.ctx.state().await).map_err(json_error)
+    }
+
+    /// JSON of `FirmwareTest`. No polkit: it calls no firmware function, writes nothing, and only
+    /// facts derived from the firmware's code leave. Made on the first call only.
+    async fn get_firmware_test(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<String, DaemonError> {
+        self.ctx.note_client(header.sender());
+        let json = self.ctx.firmware_test().await.map_err(json_error)?;
+        Ok(json.to_string())
     }
 
     /// "quiet" | "balanced" | "performance" ("custom" is refused with NotSupported).

@@ -1,8 +1,8 @@
 //! Dashboard: header with mode and power badges, the System status grid, Quick settings and
 //! Shortcuts. Also hosts the "service not running" banner, and on laptops the app was not tested
 //! on the notice "Basic functions on this laptop" (once per machine type, until closed) with "Send
-//! my model's data"; the waiting-for-polkit card and toasts float above the page
-//! (`widgets::notice`).
+//! my model's data" and "Test my laptop…"; the waiting-for-polkit card and toasts float above the
+//! page (`widgets::notice`).
 //!
 //! Quick settings follow what the 82RG's firmware does: the thermal mode shows when the
 //! firmware runs another mode than the selected one, Custom is offered only when the service has it
@@ -185,10 +185,14 @@ impl Header {
 // Notice on laptops the app was not tested on
 
 /// "Basic functions on this laptop": only on Basic laptops (another graphics card, or not
-/// tested), once per machine type, until it is closed. Neutral: it is no fault.
+/// tested), once per machine type, until it is closed. Neutral: it is no fault. "Test my laptop…"
+/// works only while the service runs.
 struct BasicNotice {
     root: FlexWrap,
     body: gtk::Label,
+    test: gtk::Button,
+    /// "Test my laptop", while it is open.
+    firmware_test: system::firmware_test::Opener,
     /// The machine types whose notice was closed; `None` until the settings file was read.
     closed: Rc<RefCell<Option<Vec<String>>>>,
     /// The machine type whose notice is shown.
@@ -214,13 +218,18 @@ impl BasicNotice {
         root.push_flex(&text, Some(240), 1.0);
         let buttons = FlexWrap::new(tokens::SPACE_2).align(CrossAlign::Center);
         let send = button(strings::SEND_MODEL_DATA(), &[]);
+        let test = system::firmware_test::entry_button();
         let close = button(strings::TOAST_CLOSE(), &["btn-q"]);
         buttons.push(&send);
+        buttons.push(&test);
         buttons.push(&close);
         root.push(&buttons);
 
         let c = ctrl.clone();
         send.connect_clicked(move |b| system::report::present(b, &c));
+        let firmware_test = system::firmware_test::Opener::default();
+        let (c, dialog) = (ctrl.clone(), firmware_test.clone());
+        test.connect_clicked(move |b| dialog.open(b, &c));
         let closed: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
         let shown: Rc<RefCell<Option<String>>> = Rc::default();
         let (list, which, notice) = (closed.clone(), shown.clone(), root.downgrade());
@@ -255,12 +264,16 @@ impl BasicNotice {
         Self {
             root,
             body,
+            test,
+            firmware_test,
             closed,
             shown,
         }
     }
 
     fn update(&self, m: &UiModel) {
+        system::firmware_test::follow_service(&self.test, m);
+        self.firmware_test.update(m);
         let closed = self.closed.borrow();
         let notice = closed.as_deref().and_then(|closed| basic_notice(m, closed));
         if let Some((_, body)) = &notice {
@@ -391,7 +404,9 @@ fn firmware_tile(m: &UiModel) -> FirmwareTile {
             })
             .collect(),
         // Before the first reading, and where there is none.
-        _ => (1..=m.other_fans_shown() as u32)
+        _ => m
+            .other_fans_numbers()
+            .into_iter()
             .map(|number| (strings::fan_rpm(number), strings::NO_VALUE.to_owned()))
             .collect(),
     };
@@ -446,6 +461,8 @@ struct StatusCards {
     fan_spark: Sparkline,
     fan_reason: gtk::Box,
     fan_reason_text: gtk::Label,
+    /// "Experimental", while the fan speeds are the experimental ones of `lenovo-wmi-other`.
+    fan_badge: Badge,
     pow_badge: Badge,
     pow_value: gtk::Label,
     pow_detail: gtk::Label,
@@ -534,9 +551,13 @@ impl StatusCards {
         let fan_spark = Sparkline::default();
         let (reason, fan_reason_text) = reason_line(&strings::fan_driver_not_loaded());
         let fan_reason = spark_slot(&reason);
+        let fan_badge = Badge::new(system::ST_EXPERIMENTAL(), BadgeTone::Neutral);
+        fan_badge.root.set_visible(false);
+        let head = tile_head("fan", &label(strings::FANS(), Type::Caption));
+        head.root.append(&fan_badge.root);
         push(
             Tile::Fans,
-            &tile_head("fan", &label(strings::FANS(), Type::Caption)),
+            &head,
             &[
                 fans_row.upcast_ref(),
                 fan_spark.upcast_ref(),
@@ -591,6 +612,7 @@ impl StatusCards {
             fan_spark,
             fan_reason,
             fan_reason_text,
+            fan_badge,
             pow_badge,
             pow_value,
             pow_detail,
@@ -661,6 +683,7 @@ impl StatusCards {
         self.update_disks(m);
 
         // Fans
+        self.fan_badge.root.set_visible(m.other_fans_experimental());
         if m.firmware_fans_offered() {
             self.update_firmware_fans(m);
         } else {
@@ -1688,6 +1711,17 @@ mod tests {
         assert!(tile.missing);
         let n2 = UiModel::of_sysfs(FakeLaptop::new("lll-0.1.11-7.3-83n2").sysfs());
         assert_eq!(firmware_tile(&n2).columns.len(), 2);
+    }
+
+    /// The experimental fans 1 and 4 (the second reads the first one's speed): the tile keeps a
+    /// place for each of them, as the kernel numbers them, before the first reading.
+    #[test]
+    fn the_fans_tile_keeps_the_numbers_of_the_experimental_fans() {
+        use crate::data::firmware_fans::testing;
+        let m = testing::turned_on(&testing::laptop(), testing::first_and_fourth());
+        assert!(m.firmware_fans_offered() && m.other_fans_experimental());
+        let column = |n: u32| (format!("Fan {n} · RPM"), "—".to_owned());
+        assert_eq!(firmware_tile(&m).columns, [column(1), column(4)]);
     }
 
     /// The Fans tile where the owner of the machine type tested the fans of the firmware.

@@ -19,6 +19,12 @@ pub trait Daemon {
     fn get_capabilities(&self) -> zbus::Result<String>;
     /// JSON of [`crate::model::State`].
     fn get_state(&self) -> zbus::Result<String>;
+    /// JSON of [`crate::model::FirmwareTest`]: the firmware test ([`crate::fwtest`]), which reads
+    /// the root-only DSDT and SSDTs and calls no firmware function. No polkit: only facts derived
+    /// from the firmware's code leave the service. It runs on the first call in the service's
+    /// lifetime (that call may take a while); every later call gets the same answer.
+    /// A service older than this method answers `org.freedesktop.DBus.Error.UnknownMethod`.
+    fn get_firmware_test(&self) -> zbus::Result<String>;
 
     /// kebab-case [`crate::model::ThermalMode`]: "quiet" | "balanced" | "performance" | "custom".
     #[zbus(allow_interactive_auth)]

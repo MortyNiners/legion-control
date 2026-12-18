@@ -70,7 +70,7 @@ use crate::{
     i18n::{self, verbatim},
     macros,
     pages::{self, PageId, Place, graphics},
-    shortcuts, style,
+    shortcuts, style, updates,
     window::{self, MainView},
 };
 use charging::RestoreWatch;
@@ -187,16 +187,21 @@ pub struct Background {
     withdraw: RefCell<Option<glib::SourceId>>,
     grace: RefCell<Option<glib::SourceId>>,
     quitting: Cell<bool>,
+    /// New versions and "What's new" (not in the demo).
+    updates: Option<Rc<updates::Updates>>,
 }
 
 impl Background {
     /// Takes over after the controller exists. `hidden`: start with the tray only.
     pub fn start(app: &adw::Application, ctrl: Controller, place: Place, hidden: bool) -> Rc<Self> {
-        let prefs = if ctrl.with_model(|m| m.demo) {
+        let demo = ctrl.with_model(|m| m.demo);
+        let prefs = if demo {
             TrayPrefs::fixed()
         } else {
             TrayPrefs::follow_settings()
         };
+        // Before the window: its Settings page follows the action.
+        let updates = (!demo).then(|| updates::Updates::start(app));
         let bg = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             app: app.downgrade(),
@@ -223,6 +228,7 @@ impl Background {
             withdraw: RefCell::default(),
             grace: RefCell::default(),
             quitting: Cell::default(),
+            updates,
         });
         if hidden {
             bg.hold.replace(Some(app.hold()));
@@ -367,6 +373,9 @@ impl Background {
             glib::Propagation::Proceed
         });
         self.window.replace(Some(window.clone()));
+        if let Some(updates) = &self.updates {
+            updates.attach(&window);
+        }
         // From here on the window keeps the application alive (hidden or not).
         self.hold.take();
         Some(window)

@@ -24,6 +24,9 @@ pub enum Support {
     Unknown,
     /// A firmware setting the BIOS reports as on; shown read-only (CPU overclock on 82RG).
     EnabledInBios,
+    /// Shown read-only because the user turned it on, after the firmware test recognised its
+    /// code: not tested with this app on this model. Neutral, as "Not tested".
+    Experimental,
 }
 
 impl Support {
@@ -34,6 +37,7 @@ impl Support {
             Support::Unavailable => s::ST_UNAVAILABLE(),
             Support::Unknown => s::ST_UNKNOWN(),
             Support::EnabledInBios => s::ST_BIOS_ON(),
+            Support::Experimental => s::ST_EXPERIMENTAL(),
         }
     }
 }
@@ -172,6 +176,7 @@ pub fn detected(
     firmware_fans: bool,
     confirmed: Option<&support::FanReadings>,
     lll: Option<&support::LllSensors>,
+    experimental: bool,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
 
@@ -255,12 +260,13 @@ pub fn detected(
     } else if firmware_fans {
         // Read only: our kernel module's EC sensors stay off. Where the readings are known to be
         // right, they are shown on the Dashboard and the Performance page too; not tested here.
-        let reason = if confirmed.is_some() {
-            s::R_FAN_SPEEDS_UNTESTED()
-        } else {
-            s::R_FAN_SPEEDS_FIRMWARE()
+        // Where the user turned them on as experimental, the same, and the row says so.
+        let (support, reason) = match (confirmed, experimental) {
+            (Some(_), _) => (Support::Supported, s::R_FAN_SPEEDS_UNTESTED()),
+            (None, true) => (Support::Experimental, s::R_FAN_SPEEDS_EXPERIMENTAL()),
+            (None, false) => (Support::Supported, s::R_FAN_SPEEDS_FIRMWARE()),
         };
-        rows.push(row(s::F_FAN_SPEEDS(), Support::Supported, reason));
+        rows.push(row(s::F_FAN_SPEEDS(), support, reason));
         rows.push(row(
             s::F_EC_TEMPS(),
             missing(caps, Feature::FanSensors),
@@ -510,7 +516,7 @@ mod tests {
     #[test]
     fn builds_82rg_table() {
         let caps = super::super::demo::capabilities();
-        let detected = detected(&caps, false, None, None);
+        let detected = detected(&caps, false, None, None, false);
         assert!(detected.iter().all(|r| r.support == Support::Supported));
         assert_eq!(
             detected[0].reason,
@@ -563,14 +569,14 @@ mod tests {
             }],
             ..Capabilities::default()
         };
-        let rows = detected(&caps, false, None, None);
+        let rows = detected(&caps, false, None, None, false);
         let fans = rows.iter().find(|r| r.feature == s::F_SENSORS()).unwrap();
         assert_eq!(fans.support, Support::Unavailable);
         assert_eq!(fans.reason, "Kernel driver not loaded");
         // Not tested here: no fault.
         let mut untested = caps.clone();
         untested.unavailable[0].code = support::CODE_NOT_TESTED.into();
-        let rows = detected(&untested, false, None, None);
+        let rows = detected(&untested, false, None, None, false);
         let fans = rows.iter().find(|r| r.feature == s::F_SENSORS()).unwrap();
         assert_eq!(fans.support, Support::Unknown);
         assert_eq!(fans.reason, "Not tested on this model");
@@ -592,7 +598,7 @@ mod tests {
         let caps = sysfs.capabilities();
         let has_dgpu = crate::data::metrics::device_info(sysfs).has_dgpu;
         (
-            detected(&caps, false, None, None),
+            detected(&caps, false, None, None, false),
             model(&caps, sysfs.support().profile, has_dgpu),
         )
     }
@@ -748,7 +754,7 @@ mod tests {
     fn firmware_fans_are_not_called_untested() {
         let laptop = legion_control_core::fake::FakeLaptop::new("82wm-linux-7.3");
         let caps = laptop.sysfs().capabilities();
-        let rows = detected(&caps, true, None, None);
+        let rows = detected(&caps, true, None, None, false);
         assert_eq!(find(&rows, s::F_SENSORS()), None);
         assert_eq!(
             find(&rows, s::F_FAN_SPEEDS()),
@@ -759,7 +765,7 @@ mod tests {
             Some((Support::Unknown, "Not tested on this model".to_owned()))
         );
         // Our module's sensors go first.
-        let rows = detected(&super::super::demo::capabilities(), true, None, None);
+        let rows = detected(&super::super::demo::capabilities(), true, None, None, false);
         assert_eq!(
             find(&rows, s::F_SENSORS()).map(|r| r.0),
             Some(Support::Supported)
@@ -787,28 +793,28 @@ mod tests {
         let support = laptop.sysfs().support();
         let lll = support.lll_sensors();
         assert!(lll.is_some());
-        let rows = detected(&caps, false, None, lll);
+        let rows = detected(&caps, false, None, lll, false);
         assert_eq!(
             find(&rows, shared::lll_sensors()),
             Some((Support::Supported, LLL_UNTESTED.to_owned()))
         );
         assert_eq!(find(&rows, s::F_SENSORS()), None);
         // Without them: our module's sensors, not tested here.
-        let rows = detected(&caps, false, None, None);
+        let rows = detected(&caps, false, None, None, false);
         assert_eq!(find(&rows, shared::lll_sensors()), None);
         assert_eq!(
             find(&rows, s::F_SENSORS()),
             Some((Support::Unknown, "Not tested on this model".to_owned()))
         );
         let demo = super::super::demo::capabilities();
-        let rows = detected(&demo, false, None, lll);
+        let rows = detected(&demo, false, None, lll, false);
         assert_eq!(find(&rows, shared::lll_sensors()), None);
         // Whatever the source of the data, the same text.
         let laptop = FakeLaptop::new("lll-0.1.11-7.3-83n2");
         laptop.put(legion_control_core::paths::DMI_PRODUCT_NAME, "83Q7\n");
         laptop.put(legion_control_core::paths::DMI_BIOS_VERSION, "T2CN33WW\n");
         let support = laptop.sysfs().support();
-        let rows = detected(&caps, false, None, support.lll_sensors());
+        let rows = detected(&caps, false, None, support.lll_sensors(), false);
         let (_, reason) = find(&rows, shared::lll_sensors()).unwrap();
         assert_eq!(reason, LLL_UNTESTED);
         for (machine_type, bios) in [("83M0", "RGCN34WW"), ("83F3", "Q6CN79WW")] {
@@ -816,7 +822,7 @@ mod tests {
             laptop.put(legion_control_core::paths::DMI_PRODUCT_NAME, machine_type);
             laptop.put(legion_control_core::paths::DMI_BIOS_VERSION, bios);
             let support = laptop.sysfs().support();
-            let rows = detected(&caps, false, None, support.lll_sensors());
+            let rows = detected(&caps, false, None, support.lll_sensors(), false);
             let (_, reason) = find(&rows, shared::lll_sensors()).unwrap();
             assert_eq!(reason, LLL_UNTESTED);
         }
@@ -833,7 +839,7 @@ mod tests {
         let support = laptop.sysfs().support();
         let confirmed = support.fan_readings_confirmed();
         assert!(confirmed.is_some());
-        let rows = detected(&caps, true, confirmed, None);
+        let rows = detected(&caps, true, confirmed, None, false);
         assert_eq!(
             find(&rows, s::F_FAN_SPEEDS()),
             Some((Support::Supported, FANS_UNTESTED.to_owned()))
@@ -847,15 +853,21 @@ mod tests {
         let ky = FakeLaptop::new("83nn-linux-7.2");
         ky.put(paths::DMI_PRODUCT_NAME, "83KY");
         let support_ky = ky.sysfs().support();
-        let rows_ky = detected(&caps, true, support_ky.fan_readings_confirmed(), None);
+        let rows_ky = detected(
+            &caps,
+            true,
+            support_ky.fan_readings_confirmed(),
+            None,
+            false,
+        );
         assert_eq!(
             find(&rows_ky, s::F_FAN_SPEEDS()),
             Some((Support::Supported, FANS_UNTESTED.to_owned()))
         );
         // Before the Sensors card has found the kernel's fans, and without them: as elsewhere.
         assert_eq!(
-            detected(&caps, false, confirmed, None),
-            detected(&caps, false, None, None)
+            detected(&caps, false, confirmed, None, false),
+            detected(&caps, false, None, None, false)
         );
         // Every other row as on the untested twin, the model's rows too.
         let twin = FakeLaptop::new("83f5-linux-7.2");
@@ -865,10 +877,55 @@ mod tests {
                 .filter(|r| r.feature != s::F_FAN_SPEEDS())
                 .collect()
         };
-        assert_eq!(others(rows), others(detected(&twin_caps, true, None, None)));
+        assert_eq!(
+            others(rows),
+            others(detected(&twin_caps, true, None, None, false))
+        );
         assert_eq!(
             model(&caps, support.profile, true),
             model(&twin_caps, twin.sysfs().support().profile, true)
+        );
+    }
+
+    /// Where the user turned on the experimental fan speeds, the row of the fan speeds says
+    /// "Experimental", read-only; where the readings are confirmed, the row keeps its words; every
+    /// other row is as without them.
+    #[test]
+    fn experimental_fan_speeds_have_their_own_words() {
+        use legion_control_core::fake::FakeLaptop;
+        let laptop = FakeLaptop::new("83f5-linux-7.2");
+        let caps = laptop.sysfs().capabilities();
+        let on = detected(&caps, true, None, None, true);
+        let off = detected(&caps, true, None, None, false);
+        assert_eq!(
+            find(&on, s::F_FAN_SPEEDS()),
+            Some((
+                Support::Experimental,
+                s::R_FAN_SPEEDS_EXPERIMENTAL().to_owned()
+            ))
+        );
+        assert_eq!(Support::Experimental.status(), s::ST_EXPERIMENTAL());
+        let others = |rows: Vec<Row>| -> Vec<Row> {
+            rows.into_iter()
+                .filter(|r| r.feature != s::F_FAN_SPEEDS())
+                .collect()
+        };
+        assert_eq!(others(on), others(off));
+        // Before the Sensors card has found the kernel's fans: as without.
+        assert_eq!(
+            detected(&caps, false, None, None, true),
+            detected(&caps, false, None, None, false)
+        );
+        // Confirmed readings keep their words.
+        let nn = FakeLaptop::new("83nn-linux-7.2");
+        let caps = nn.sysfs().capabilities();
+        let confirmed = nn.sysfs().support().fan_readings_confirmed();
+        assert!(confirmed.is_some());
+        let rows = detected(&caps, true, confirmed, None, true);
+        assert_eq!(rows, detected(&caps, true, confirmed, None, false));
+        assert_eq!(
+            find(&rows, s::F_FAN_SPEEDS()),
+            Some((Support::Supported, FANS_UNTESTED.to_owned()))
         );
     }
 }

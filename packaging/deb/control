@@ -4,7 +4,7 @@ Architecture: amd64
 Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
 Depends: libadwaita-1-0 (>= 1.6), libc6 (>= 2.39), libcairo2 (>= 1.2.4), libgcc-s1 (>= 4.2), libgdk-pixbuf-2.0-0 (>= 2.31.1), libglib2.0-0t64 (>= 2.54.0), libgraphene-1.0-0 (>= 1.5.4), libgtk-4-1 (>= 4.16), libpango-1.0-0 (>= 1.37.2), default-dbus-system-bus | dbus-system-bus, dkms, init-system-helpers, polkitd, systemd (>= 257), udev
-Recommends: linux-headers-generic | linux-headers-generic-hwe-26.04 | linux-headers-amd64
+Recommends: linux-headers-generic | linux-headers-generic-hwe-26.04 | linux-headers-amd64, gvfs-backends
 Suggests: gnome-shell-extension-appindicator
 Section: admin
 Priority: optional

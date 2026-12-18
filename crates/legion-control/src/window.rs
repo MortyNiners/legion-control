@@ -21,7 +21,7 @@ use legion_control_core::{ThermalMode, ids};
 use crate::{
     data::{Controller, OutsideMode, UiModel},
     pages::{PageId, Place, game_tools, settings},
-    strings,
+    strings, updates,
     widgets::{
         common::{Badge, Type, app_logo, hbox, label, may_be_cut, pointer, set_mode_class, vbox},
         icon::Icon,
@@ -144,11 +144,19 @@ impl MainView {
         for bar in [&mbar, &wbar] {
             content.append(&gtk::WindowHandle::builder().child(bar).build());
         }
+        // The notice of a new version, above the page, with its sides.
+        let news = updates::banner();
+        news.set_margin_start(32);
+        news.set_margin_end(32);
+        news.set_margin_top(if chrome { 0 } else { 24 });
+        news.set_margin_bottom(8);
+        content.append(&news);
         content.append(&stack);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&content));
         let notices = Notices::new(ctrl);
         overlay.add_overlay(&notices.root);
+        updates::show_preview(&overlay, ctrl);
         root.add_controller(crate::shortcuts::undo_controller(ctrl));
         split.set_content(Some(&overlay));
         root.set_child(Some(&split));
@@ -162,6 +170,9 @@ impl MainView {
         breakpoint.add_setter(&mbar, "visible", Some(&true.to_value()));
         if chrome {
             breakpoint.add_setter(&wbar, "visible", Some(&false.to_value()));
+        }
+        for prop in ["margin-start", "margin-end"] {
+            breakpoint.add_setter(&news, prop, Some(&16.to_value()));
         }
         // `.pg` padding drops to 16 px. The pinned top bar above the page provides 12 + 36 + 8, so
         // the header still starts 24 px below the bar's buttons.

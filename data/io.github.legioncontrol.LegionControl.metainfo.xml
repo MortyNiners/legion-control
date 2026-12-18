@@ -186,6 +186,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0~beta4" type="development" date="2026-12-18">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.4</url>
+      <description>
+        <p>The fourth beta, tested on the Legion 5 Pro 16ARH7H (82RG). “Test my laptop” on the System page compares the firmware of any Legion or LOQ laptop with the versions the app knows; it changes nothing, and you can send the result to help support more models. On some 2023 and newer models it can offer experimental fan speeds, off by default, with Linux 7.0 or newer. The app can tell about new versions: only if you allow it when it asks, it looks at the list of versions on GitHub at most once a day and sends nothing about the laptop. After an update it shows what is new.</p>
+      </description>
+    </release>
     <release version="0.2.0~beta3" type="development" date="2026-12-17">
       <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.3</url>
       <description>

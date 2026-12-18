@@ -5,7 +5,10 @@
 //! (2 900 / 3 100 rpm).
 
 use legion_control_core::{
-    Capabilities,
+    Capabilities, FirmwareFunction, FirmwareTest, FunctionResult, Generation, HandlerFact,
+    InterfaceFacts, KeyResult, MapSource, TableFacts, UnparsedBytes, Verdict,
+    firmware_report::{self, FirmwareReport},
+    fwtest::{catalogue, known},
     report::{self, Report as ModelReport},
 };
 
@@ -455,4 +458,89 @@ pub fn model_report(ctx: report::Context) -> ModelReport {
             unavailable: Vec::new(),
         },
     }
+}
+
+/// The firmware test of the reference laptop for `--demo`: the verdict of every function as the
+/// test gives it on the 82RG, and its keys that the known table lists, with the known table's
+/// hashes and ids. No other value of its tables: the facts of the keys stay empty.
+pub fn firmware_test() -> FirmwareTest {
+    use FirmwareFunction as F;
+    use Verdict as V;
+    let function = |function, verdict, generation, implementation: Option<&str>| FunctionResult {
+        function,
+        verdict,
+        generation,
+        implementation: implementation.map(str::to_owned),
+    };
+    let (g0, g1) = (Some(Generation::G0), Some(Generation::G1));
+    let functions = vec![
+        function(F::FanRpm, V::Recognised, g1, Some("g1-fan-a")),
+        function(F::EcTemp, V::Recognised, g1, Some("g1-temp-a")),
+        function(F::ModeReadout, V::Different, g0, None),
+        function(F::AdapterReadout, V::Similar, g0, None),
+        function(F::FanCurve, V::Different, g1, None),
+        function(F::FanMax, V::Similar, g1, None),
+        function(F::Overdrive, V::KnownAvoid, g0, Some("io-write-c")),
+        function(F::SuperKeyLock, V::Similar, g0, None),
+        function(F::TouchpadLock, V::Similar, g0, None),
+        function(F::CustomLimits, V::Different, g1, None),
+        function(F::GpuLimits, V::Different, g1, None),
+        function(F::Mux, V::Different, g0, None),
+        function(F::OcTable, V::Similar, g0, None),
+        function(F::IgpuOnly, V::NotApplicable, None, None),
+        function(F::HybridAuto, V::NotApplicable, None, None),
+    ];
+    let known = [
+        ("FAN.7.0", "g1-fan-a", V::Recognised),
+        ("FAN.7.1", "g1-fan-a", V::Recognised),
+        ("FAN.8.3", "g1-temp-a", V::Recognised),
+        ("FAN.8.4", "g1-temp-a", V::Recognised),
+        ("GZ.42", "gz-mux-set-d", V::KnownAvoid),
+        ("GZ.50", "io-write-c", V::KnownAvoid),
+        ("GZ.64", "never-called-d", V::KnownAvoid),
+    ];
+    let keys = known
+        .into_iter()
+        .filter_map(|(key, implementation, verdict)| {
+            let row = known::KNOWN
+                .iter()
+                .find(|row| row.key.to_string() == key && row.implementation == implementation)?;
+            Some(KeyResult {
+                key: key.to_owned(),
+                verdict,
+                path: Some(row.path.to_owned()),
+                implementation: Some(implementation.to_owned()),
+                ..KeyResult::default()
+            })
+        })
+        .collect();
+    let interface = |guid: &str| InterfaceFacts {
+        guid: guid.to_owned(),
+        source: MapSource::Live,
+        handler: HandlerFact::Found,
+        ..InterfaceFacts::default()
+    };
+    FirmwareTest {
+        engine: known::ENGINE,
+        tables: TableFacts {
+            count: 27,
+            dynamic: 0,
+            unreadable: 0,
+            unparsed_bytes: UnparsedBytes::None,
+        },
+        interfaces: vec![
+            interface(catalogue::GZ.guid),
+            interface(catalogue::FAN.guid),
+        ],
+        functions,
+        keys,
+        mirrored_fans: false,
+    }
+}
+
+/// The firmware-test report of the reference laptop for `--demo`: its model report with
+/// [`firmware_test`].
+pub fn firmware_report(ctx: firmware_report::Context) -> FirmwareReport {
+    let model = model_report(ctx.model.clone());
+    firmware_report::with_model(model, &ctx)
 }

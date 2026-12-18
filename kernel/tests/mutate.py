@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Mutation test: each entry breaks one safety check; the test must catch every one.
 # Usage: kernel/tests/mutate.py [module.c]   (default: the module next to this directory)
-import os, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
-mut = os.path.join(tempfile.gettempdir(), 'legion-control-mut.c')
 src = open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, '..', 'legion_control_wmi.c')).read()
 muts = [
  ("drop custom check in fan_curve", "\tret = lcw_custom_active();\n\tif (ret)\n\t\treturn ret;\n\n\tret = lcw_fullspeed_write(priv, false);", "\tret = lcw_fullspeed_write(priv, false);"),
@@ -30,8 +29,39 @@ muts = [
  ("dmfs range", "dmfs >= LCW_DMFS_MIN && ", ""),
  ("layout len check", "obj->buffer.length == len", "obj->buffer.length >= len"),
 ]
-for name, a, b in muts:
-    assert src.count(a) >= 1, name
-    open(mut, 'w').write(src.replace(a, b, 1))
-    r = subprocess.run([os.path.join(here, 'run.sh'), mut], capture_output=True, text=True).stdout.strip().splitlines()
-    print(f"{name:34s} -> {r[-1] if r else 'no output'}")
+# The last line run.sh prints, and how many checks failed in it (None: no such line).
+def run(path):
+    p = subprocess.run([os.path.join(here, 'run.sh'), path], capture_output=True, text=True)
+    lines = p.stdout.strip().splitlines()
+    last = lines[-1] if lines else 'no output'
+    m = re.fullmatch(r'\d+ checks, (\d+) failures', last)
+    return p.returncode, last, int(m.group(1)) if m else None
+
+# A mutant is caught only when the test runs and fails checks on it. It survives when the test
+# passes (run.sh exits 0), and it is broken when the test does not run to its result line (a
+# compile error, a crash); either one fails this script.
+survived, broken = [], []
+with tempfile.TemporaryDirectory(prefix='legion-control-mut.') as tmp:
+    mut = os.path.join(tmp, 'legion_control_wmi.c')
+    open(mut, 'w').write(src)
+    code, last, failures = run(mut)
+    print(f"{'unchanged module':34s} -> {last}")
+    if code != 0 or failures != 0:
+        sys.exit("the test fails on the unchanged module; nothing to compare")
+    for name, a, b in muts:
+        assert src.count(a) >= 1, name
+        open(mut, 'w').write(src.replace(a, b, 1))
+        code, last, failures = run(mut)
+        print(f"{name:34s} -> {last}")
+        if code == 0:
+            survived.append(name)
+        elif not failures:
+            broken.append(name)
+caught = len(muts) - len(survived) - len(broken)
+print(f"{caught} of {len(muts)} mutants caught")
+if survived:
+    print("survived: " + ", ".join(survived))
+if broken:
+    print("broken (no result line with failures): " + ", ".join(broken))
+if survived or broken:
+    sys.exit(1)

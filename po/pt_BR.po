@@ -459,6 +459,11 @@ msgstr "As velocidades das ventoinhas vêm do módulo do kernel {module}, que n�
 msgid "Fan speeds come from the kernel’s lenovo-wmi-other driver (Linux 7.0 and newer), which reports none on this laptop"
 msgstr "As velocidades das ventoinhas vêm do driver do kernel lenovo-wmi-other (Linux 7.0 ou mais recente), que não informa nenhuma neste notebook"
 
+#. Fan speeds from the firmware. Tooltip of fan speeds that the user turned on as experimental (in the dialog “Test my laptop”), and the note under them in the Dashboard's Fans panel; how often they are read follows on its own line. Legion Control is the name of this app.
+#: crates/legion-control/src/strings.rs
+msgid "Experimental: recognised in this laptop’s firmware, not tested with Legion Control on this model."
+msgstr "Experimental: reconhecido no firmware deste notebook, não testado com o Legion Control neste modelo."
+
 #. Fan speeds from the firmware. A fan by the number the kernel gives it, which does not say what it cools: above its speed, before it in the Dashboard's Fans panel, and on the System page for a fan sensor without a name. At most about 24 letters with the number.
 #: crates/legion-control/src/strings.rs
 #, python-brace-format
@@ -1021,6 +1026,11 @@ msgstr "Enviar os dados do meu modelo"
 #: crates/legion-control/src/strings.rs
 msgid "Send my model’s data…"
 msgstr "Enviar os dados do meu modelo…"
+
+#. How far this laptop was tested. Button: opens a dialog that checks the laptop's firmware against the versions the app knows, without changing anything. The dots say that a dialog opens.
+#: crates/legion-control/src/strings.rs
+msgid "Test my laptop…"
+msgstr "Testar meu notebook…"
 
 #. How far this laptop was tested. Badge: the laptop runs the firmware's Extreme thermal mode, turned on by another program.
 #. Performance & cooling page: Fans at full speed. Switch: a thermal mode of other laptops, with higher limits.
@@ -3779,15 +3789,19 @@ msgstr "Para gravar e reproduzir macros, o Legion Control lê seus teclados e di
 
 #. Macros page: Keyboard access. Button next to the command: copies it.
 #. System page: Firmware updates. Button next to a command.
+#. New versions of the app: A new version. Button: copies the command above.
 #: crates/legion-control/src/pages/macros/strings.rs
 #: crates/legion-control/src/pages/system/strings.rs
+#: crates/legion-control/src/updates/strings.rs
 msgid "Copy"
 msgstr "Copiar"
 
 #. Macros page: Keyboard access. On the button for a moment after a click.
 #. System page: This laptop. On the button for a moment after a click.
+#. New versions of the app: A new version. On that button for a moment after a click.
 #: crates/legion-control/src/pages/macros/strings.rs
 #: crates/legion-control/src/pages/system/strings.rs
+#: crates/legion-control/src/updates/strings.rs
 msgid "Copied"
 msgstr "Copiado"
 
@@ -5771,6 +5785,131 @@ msgstr "Salvar o relatório do modelo"
 msgid "This helps us check what works on your model. It does not turn on new functions. {app} only read what is shown below and changed nothing. Nothing is sent until you post it yourself."
 msgstr "Isto nos ajuda a verificar o que funciona no seu modelo. Não ativa novas funções. O {app} apenas leu o que é mostrado abaixo e não alterou nada. Nada é enviado até que você mesmo o publique."
 
+#. System page: The firmware test. Title of the dialog.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Test my laptop"
+msgstr "Testar meu notebook"
+
+#. System page: The firmware test. The first text of the dialog. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Legion Control reads this laptop’s firmware tables and compares the parts it would use with versions it knows. No firmware function is called, nothing is written to the firmware and nothing is sent."
+msgstr "O Legion Control lê as tabelas de firmware deste notebook e compara as partes que usaria com as versões que conhece. Nenhuma função do firmware é chamada, nada é gravado no firmware e nada é enviado."
+
+#. System page: The firmware test. Under the first text. “Send my model’s data” is the other dialog of this page; its model data is the same. Fingerprints: short codes computed from the firmware's code. Fields: the places where the firmware keeps its values.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "The result holds the same model data as “Send my model’s data”, fingerprints of firmware code that are the same on every laptop with this BIOS, and the names of the firmware fields that code uses. You decide whether to post it."
+msgstr "O resultado contém os mesmos dados do modelo que “Enviar os dados do meu modelo”, impressões digitais do código do firmware, iguais em todo notebook com este BIOS, e os nomes dos campos do firmware que esse código usa. Você decide se vai publicá-lo."
+
+#. System page: The firmware test. Button: starts the test.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Run the test"
+msgstr "Executar o teste"
+
+#. System page: The firmware test. While the test runs.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Reading the firmware tables…"
+msgstr "Lendo as tabelas de firmware…"
+
+#. System page: The firmware test. In the dialog, and the tooltip of the button “Test my laptop…”, while the system service does not run. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Needs the Legion Control service."
+msgstr "Requer o serviço do Legion Control."
+
+#. System page: The firmware test. In the dialog: the system service is older than this test. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Update the Legion Control service to run this test."
+msgstr "Atualize o serviço do Legion Control para executar este teste."
+
+#. System page: The firmware test. In the dialog: the system service gave no result. The test can be run again.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "The test could not finish. Try again later."
+msgstr "O teste não pôde terminar. Tente novamente mais tarde."
+
+#. System page: The firmware test. Under a function of the firmware. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Matches a version Legion Control knows"
+msgstr "Corresponde a uma versão que o Legion Control conhece"
+
+#. System page: The firmware test. Under a function of the firmware: its code is known, and known to be unsafe to call. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "A known version Legion Control never calls"
+msgstr "Uma versão conhecida que o Legion Control nunca chama"
+
+#. System page: The firmware test. Under a function of the firmware. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Differs from the versions Legion Control knows"
+msgstr "Difere das versões que o Legion Control conhece"
+
+#. System page: The firmware test. Under a function: this laptop's firmware does not have it.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not in this firmware"
+msgstr "Não está neste firmware"
+
+#. System page: The firmware test. Under a function of the firmware: the test could not read or follow its code.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Could not be checked"
+msgstr "Não foi possível verificar"
+
+#. System page: The firmware test. Under a function that the app does without the firmware (a GPU mode).
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not a firmware function"
+msgstr "Não é uma função do firmware"
+
+#. System page: The firmware test. A function of the firmware: it tells which thermal mode runs.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Thermal mode readout"
+msgstr "Leitura do modo térmico"
+
+#. System page: The firmware test. A function of the firmware: it tells which power adapter is plugged in.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Power adapter readout"
+msgstr "Leitura do carregador"
+
+#. System page: The firmware test. A function of the firmware: the power limits of the dedicated GPU.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "GPU power limits"
+msgstr "Limites de potência da GPU"
+
+#. System page: The firmware test. Under the results.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "These results turn nothing on. Functions that change settings come in later versions, after tests on this model."
+msgstr "Estes resultados não ativam nada. Funções que alteram configurações virão em versões futuras, após testes neste modelo."
+
+#. System page: The firmware test. Above the results, on a laptop model the project tested, so that rows such as “Different version” do not alarm its owner. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Legion Control already supports this laptop with its tested settings. These results only compare its firmware with the versions it knows."
+msgstr "O Legion Control já é compatível com este notebook, com as configurações testadas. Estes resultados apenas comparam o firmware com as versões que ele conhece."
+
+#. System page: The firmware test. Button: shows the result as text, to copy or save and post on GitHub. The dots say that more follows.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Send the result…"
+msgstr "Enviar o resultado…"
+
+#. System page: The firmware test. A switch under the results: shows the fan speeds of a standard Linux driver on the Dashboard and the Performance & cooling page, where the test recognised the firmware's code for them. Experimental: not tested with this app on this model.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Show experimental fan speeds"
+msgstr "Mostrar velocidades experimentais das ventoinhas"
+
+#. System page: The firmware test. Under that switch. lenovo-wmi-other is the name of a driver of Linux; keep it. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Read-only, from the standard lenovo-wmi-other driver. Not tested with Legion Control on this model."
+msgstr "Somente leitura, do driver padrão lenovo-wmi-other. Não testado com o Legion Control neste modelo."
+
+#. System page: The firmware test. Under that switch, which can't be turned on: the test did not recognise the firmware's code for the fan speeds.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not offered: the firmware does not match a known version."
+msgstr "Não oferecido: o firmware não corresponde a nenhuma versão conhecida."
+
+#. System page: The firmware test. Under that switch, which can't be turned on. lenovo-wmi-other is the name of a driver of Linux; keep it.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not offered: the lenovo-wmi-other driver shows no fan speeds here (it needs Linux 7.0 or later)."
+msgstr "Não oferecido: o driver lenovo-wmi-other não mostra velocidades das ventoinhas aqui (ele precisa do Linux 7.0 ou mais recente)."
+
+#. System page: The firmware test. In the dialog, and under that switch: it was on, and went off by itself after a BIOS update. Run the test: the button “Run the test” of this dialog.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Experimental fan speeds were turned off because the BIOS changed. Run the test again to turn them back on."
+msgstr "As velocidades experimentais das ventoinhas foram desativadas porque o BIOS mudou. Execute o teste novamente para ativá-las de novo."
+
 #. System page: Compatibility. Heading above a list of features.
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Compatibility"
@@ -5830,6 +5969,12 @@ msgstr "Não testado"
 msgctxt "feature"
 msgid "Enabled in BIOS"
 msgstr "Ativado no BIOS"
+
+#. System page: Compatibility. Right of a feature: it was recognised in this laptop's firmware, but not tested with this app on this model. Also a badge next to fan speeds shown that way, on the Dashboard and the Performance & cooling page. At most about 20 letters.
+#: crates/legion-control/src/pages/system/strings.rs
+msgctxt "feature"
+msgid "Experimental"
+msgstr "Experimental"
 
 #. System page: Compatibility. A feature.
 #: crates/legion-control/src/pages/system/strings.rs
@@ -5915,6 +6060,11 @@ msgstr "Somente leitura, pelo módulo do kernel legion_control_wmi"
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors"
 msgstr "Somente leitura, pelo driver lenovo-wmi-other do kernel: veja Sensores"
+
+#. System page: Compatibility. Under “Fan speeds”, where the user turned on the experimental fan speeds: the test “Test my laptop” recognised the firmware's code for them, but they were not tested with this app on this model.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Read-only · experimental · recognised in this laptop’s firmware"
+msgstr "Somente leitura · experimental · reconhecido no firmware deste notebook"
 
 #. System page: Compatibility. Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page of the app; Legion Control is the name of this app.
 #: crates/legion-control/src/pages/system/strings.rs
@@ -6199,6 +6349,125 @@ msgstr "Não foi possível restaurar o modo de carga para “{mode}”"
 msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
 msgstr "Ele foi alterado para “{found}” enquanto o notebook estava desligado. Escolha um modo na página Bateria e energia."
 
+#. New versions of the app: The question. Title of a small dialog shown once, at a start.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Check for new versions?"
+msgstr "Procurar novas versões?"
+
+#. New versions of the app: The question. Button of that dialog: yes.
+#: crates/legion-control/src/updates/strings.rs
+msgctxt "new versions"
+msgid "Check"
+msgstr "Procurar"
+
+#. New versions of the app: The question. Button of that dialog: no.
+#: crates/legion-control/src/updates/strings.rs
+msgctxt "new versions"
+msgid "Don’t check"
+msgstr "Não procurar"
+
+#. New versions of the app: The question. The text of that dialog. GitHub is the site where the app is published; {app} is the name of this app. “Settings” is a page of the app.
+#: crates/legion-control/src/updates/strings.rs
+#, python-brace-format
+msgid "{app} can ask GitHub at most once a day for the list of its versions. Nothing about your laptop is sent, and you can change this in Settings."
+msgstr "O {app} pode consultar no GitHub a lista das versões dele no máximo uma vez por dia. Nada sobre o seu notebook é enviado, e você pode mudar isso nas Configurações."
+
+#. New versions of the app: Settings. Switch on the Settings page.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Check for new versions"
+msgstr "Procurar novas versões"
+
+#. New versions of the app: Settings. Under that switch. GitHub is the site where the app is published.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Asks GitHub for the list of versions at most once a day. Nothing about your laptop is sent"
+msgstr "Consulta no GitHub a lista de versões no máximo uma vez por dia. Nada sobre o seu notebook é enviado"
+
+#. New versions of the app: A new version. Above the pages, in the title of its dialog and of a desktop notification. {app} is the name of this app, {version} a version such as “0.2.0-beta.4”.
+#: crates/legion-control/src/updates/strings.rs
+#, python-brace-format
+msgid "{app} {version} is available"
+msgstr "O {app} {version} está disponível"
+
+#. New versions of the app: A new version. Body of the desktop notification. {app} is the name of this app.
+#: crates/legion-control/src/updates/strings.rs
+#, python-brace-format
+msgid "Open {app} to see what is new and how to update."
+msgstr "Abra o {app} para ver as novidades e como atualizar."
+
+#. New versions of the app: A new version. Button next to the notice of a new version: opens its dialog.
+#: crates/legion-control/src/updates/strings.rs
+msgctxt "new version"
+msgid "Details"
+msgstr "Detalhes"
+
+#. New versions of the app: A new version. Tooltip of the button that hides the notice of a new version until the next start.
+#: crates/legion-control/src/updates/strings.rs
+msgctxt "new version"
+msgid "Hide"
+msgstr "Ocultar"
+
+#. New versions of the app: A new version. Heading in the dialog of a new version, above what its publisher wrote about it.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Release notes"
+msgstr "Notas da versão"
+
+#. New versions of the app: A new version. In place of the release notes, where there are none.
+#: crates/legion-control/src/updates/strings.rs
+msgid "This version has no release notes."
+msgstr "Esta versão não tem notas."
+
+#. New versions of the app: A new version. Heading in the dialog of a new version.
+#: crates/legion-control/src/updates/strings.rs
+msgid "How to update"
+msgstr "Como atualizar"
+
+#. New versions of the app: A new version. Installed from the app’s package source for Ubuntu (a PPA), which the system’s updates include. A command follows; it is not run by the app.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Install it with your system’s updates, or in a terminal:"
+msgstr "Instale-a com as atualizações do sistema ou em um terminal:"
+
+#. New versions of the app: A new version. Installed from a .deb file (the package format of Debian and Ubuntu). “Open the release page” is a button.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Download the new .deb file from the release page and install it as you did the first time."
+msgstr "Baixe o novo arquivo .deb na página da versão e instale-o como na primeira vez."
+
+#. New versions of the app: A new version. Installed another way, for example on Arch Linux or from the source code. “Open the release page” is a button.
+#: crates/legion-control/src/updates/strings.rs
+msgid "See the release page for how to update."
+msgstr "Veja na página da versão como atualizar."
+
+#. New versions of the app: A new version. Button: opens the page of the new version on GitHub in the browser.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Open the release page"
+msgstr "Abrir a página da versão"
+
+#. New versions of the app: A new version. Under how to update, for every way of installing: the app keeps running with the old version. {app} is the name of this app.
+#: crates/legion-control/src/updates/strings.rs
+#, python-brace-format
+msgid "Then quit {app} with Ctrl+Q and start it again: the old version runs until you do."
+msgstr "Depois, encerre o {app} com Ctrl+Q e inicie-o de novo: até lá, a versão antiga continua rodando."
+
+#. New versions of the app: What's new. Title of a dialog shown once after an update. {app} is the name of this app, {version} a version such as “0.2.0-beta.4”.
+#: crates/legion-control/src/updates/strings.rs
+#, python-brace-format
+msgid "What’s new in {app} {version}"
+msgstr "Novidades do {app} {version}"
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.4. “Test my laptop” is a button of the System page; the firmware is the laptop’s own software, under the system.
+#: crates/legion-control/src/updates/strings.rs
+msgid "“Test my laptop” on the System page checks other Legion and LOQ models: it reads the firmware’s code and changes nothing. Its result can be sent to help support more models."
+msgstr "“Testar meu notebook”, na página Sistema, verifica outros modelos Legion e LOQ: lê o código do firmware e não muda nada. O resultado pode ser enviado para ajudar a oferecer suporte a mais modelos."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.4.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Experimental fan speeds on some 2023 and newer models, shown only if you turn them on after the test."
+msgstr "Velocidades experimentais das ventoinhas em alguns modelos de 2023 em diante, mostradas só se você ativá-las depois do teste."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.4.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Notices of new versions, only if you allow them."
+msgstr "Avisos de novas versões, só se você permitir."
+
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop
 msgid "Laptop Control Center"
@@ -6255,3 +6524,6 @@ msgstr "Macros no teclado numérico e ações quando um jogo inicia"
 #: data/io.github.legioncontrol.LegionControl.metainfo.xml
 msgid "This is a beta, tested on one laptop: the Legion 5 Pro 16ARH7H (82RG). There it also shows the fan speeds and controls a Custom mode with power limits and a fan curve, the GPU modes and GPU overclocking. Other models get what the standard Linux drivers offer, as far as their kernel supports it, and are not tested until somebody reports them."
 msgstr "Esta é uma versão beta, testada em um só notebook: o Legion 5 Pro 16ARH7H (82RG). Nele, também mostra as velocidades das ventoinhas e controla o modo Personalizado com limites de potência e curva das ventoinhas, os modos da GPU e o overclock da GPU. Outros modelos recebem o que os drivers padrão do Linux oferecem, na medida em que o kernel deles permite, e não são considerados testados até que alguém os relate."
+
+#~ msgid "Update it with your AUR helper, for example in a terminal:"
+#~ msgstr "Atualize-a com o seu auxiliar do AUR, por exemplo em um terminal:"

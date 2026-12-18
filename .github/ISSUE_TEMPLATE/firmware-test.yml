@@ -1,0 +1,44 @@
+# The form that "Open GitHub" in the app's dialog "Test my laptop" opens, for its report (format
+# legion-control-firmware-test/1, crates/legion-control-core/src/firmware_report.rs). The app sends
+# nothing itself.
+name: Firmware test
+description: How the firmware of your laptop compares with versions Legion Control knows.
+labels: ["firmware test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A firmware test helps us see which firmware versions other models have. It does not turn on new functions, and it does not promise support for a model or a date.
+        This issue is public and shows your GitHub name.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Paste the text from System › Test my laptop › Send the result.
+      render: json
+    validations:
+      required: true
+  - type: dropdown
+    id: readings-looked-right
+    attributes:
+      label: Did the readings look right?
+      description: The experimental fan speeds, if the app offered them and you turned them on. Do they rise under load and fall at rest?
+      options:
+        - "Yes"
+        - "No"
+        - Not shown
+        - Not tried
+    validations:
+      required: true
+  - type: textarea
+    id: anything-odd
+    attributes:
+      label: Anything odd?
+      description: Noise, stutter or freezes while the readings were shown, or anything else. Please don’t post full logs or ACPI dumps.
+  - type: checkboxes
+    id: nothing-private
+    attributes:
+      label: Privacy
+      options:
+        - label: I read the report and it contains nothing private.
+          required: true

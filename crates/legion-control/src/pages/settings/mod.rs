@@ -12,6 +12,8 @@
 //!   could not be set back is always told), all on by default. GNOME's own settings can still mute the whole app. Last, how
 //!   often the sensors are read
 //!   ([`sensor_refresh`] at start-up, `Controller::set_sensor_refresh` when it is changed here).
+//!   And "Check for new versions", which shows and changes the answer to the question the app asks
+//!   once (`app.check-new-versions`, see `crate::updates`); in the demo it changes nothing.
 //! * **System service**: whether `legion-controld` runs, with "Start service".
 //! * **About**: version, licence, source code, the unofficial / trademark notice, and "Keyboard
 //!   shortcuts ›", which opens their list (`app.shortcuts`, Ctrl+?).
@@ -46,6 +48,7 @@ use crate::{
     strings as shared,
     style::{self, ColorPreference, tokens},
     tray::LANGUAGE_ACTION,
+    updates,
     widgets::{
         common::{Badge, BadgeTone, Type, app_logo, button, hbox, label, pointer, vbox, wrapping},
         flex::{CrossAlign, FlexWrap},
@@ -173,6 +176,8 @@ struct SettingsPage {
     charging_caption: gtk::Label,
     refresh: Segmented,
     refresh_caption: gtk::Label,
+    /// "Check for new versions": it follows `app.check-new-versions`.
+    versions: Toggle,
     service_badge: Badge,
     service_start: gtk::Button,
 }
@@ -234,6 +239,9 @@ impl SettingsPage {
             refresh.widget().upcast_ref(),
         );
         list.append(&row);
+        let (row, versions, _) =
+            toggle_row(updates::strings::SWITCH(), updates::strings::SWITCH_SUB());
+        list.append(&row);
         page.append(&startup);
 
         // ---- System service ----
@@ -280,6 +288,7 @@ impl SettingsPage {
             charging_caption,
             refresh,
             refresh_caption,
+            versions,
             service_badge,
             service_start,
         });
@@ -350,6 +359,7 @@ impl SettingsPage {
                 v.persist(&v.charging_caption, s::NOTIFY_CHARGING_SUB());
             }
         });
+        view.follow_versions_action();
         let weak = Rc::downgrade(&view);
         let ctrl = ctrl.clone();
         view.refresh.connect_changed(move |i| {
@@ -361,6 +371,28 @@ impl SettingsPage {
             }
         });
         view
+    }
+
+    /// "Check for new versions" shows the action's state, the stored answer (off while there is
+    /// none), and moving it is the answer. Without the action (the demo, screenshots) it is only a
+    /// picture.
+    fn follow_versions_action(&self) {
+        let Some(action) =
+            gio::Application::default().and_then(|app| app.lookup_action(updates::ACTION))
+        else {
+            return;
+        };
+        let on = |action: &gio::Action| updates::answer_of(action) == Some(true);
+        self.versions.set_active(on(&action));
+        let toggle = self.versions.downgrade();
+        action.connect_notify_local(Some("state"), move |action, _| {
+            if let Some(toggle) = toggle.upgrade() {
+                toggle.set_active(on(action));
+            }
+        });
+        self.versions.connect_user_toggled(move |_, on| {
+            action.activate(Some(&on.to_variant()));
+        });
     }
 
     /// Demo: the defaults right away. Live: switches wait for the saved values, read off the

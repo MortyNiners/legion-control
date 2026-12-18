@@ -19,6 +19,7 @@
 mod charging;
 mod cpu_power;
 mod firmware;
+mod firmware_test;
 mod gpu;
 mod hooks;
 mod monitor;

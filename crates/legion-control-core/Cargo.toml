@@ -21,6 +21,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 zbus.workspace = true
 tracing.workspace = true
-# The kernel's event socket (src/uevents.rs) and uname() (the kernel version, src/read.rs);
-# already in the tree through zbus.
-rustix = { version = "1.1", default-features = false, features = ["std", "net", "system"] }
+# The kernel's event socket (src/uevents.rs), uname() (the kernel version, src/read.rs) and
+# O_NOFOLLOW for the firmware test's tables (src/fwtest/sources.rs); already in the tree through
+# zbus.
+rustix = { version = "1.1", default-features = false, features = ["std", "net", "system", "fs"] }

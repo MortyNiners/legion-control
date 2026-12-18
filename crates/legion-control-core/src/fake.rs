@@ -66,6 +66,9 @@ const MAX_INCLUDE_DEPTH: u32 = 8;
 enum Entry {
     /// A file holding the value and a newline (an empty value: an empty file).
     File(String),
+    /// A file holding exactly these bytes (binary files, such as ACPI tables). Only from code
+    /// ([`Model::put_bytes`]): a model file has no way to write one.
+    Bytes(Vec<u8>),
     /// The same file as another path (a hard link).
     Same(String),
     /// A symbolic link to this target.
@@ -138,6 +141,14 @@ impl Model {
         })
     }
 
+    /// Adds a file holding exactly `bytes`, replacing an entry of the same path.
+    pub fn put_bytes(&mut self, absolute: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = checked(absolute)?;
+        self.entries.retain(|(p, _)| *p != path);
+        self.entries.push((path, Entry::Bytes(bytes.to_vec())));
+        Ok(())
+    }
+
     /// Writes the tree below `root`, which must not exist yet or be empty.
     pub fn build(&self, root: &Path) -> io::Result<Sysfs> {
         fs::create_dir_all(root)?;
@@ -161,6 +172,10 @@ impl Model {
                         format!("{value}\n")
                     };
                     fs::write(&target, text)?;
+                }
+                Entry::Bytes(bytes) => {
+                    parent(&target)?;
+                    fs::write(&target, bytes)?;
                 }
                 Entry::Symlink(to) => {
                     parent(&target)?;
@@ -310,6 +325,14 @@ impl FakeLaptop {
         fs::write(path, contents).unwrap();
     }
 
+    /// Writes a file of the tree that holds exactly `bytes` (an ACPI table, say), making its
+    /// directories. The text of a model has no binary files; tests add them with this.
+    pub fn put_bytes(&self, absolute: &str, bytes: &[u8]) {
+        let path = self.sysfs.path(absolute);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
     /// Reads a file of the tree.
     pub fn get(&self, absolute: &str) -> String {
         fs::read_to_string(self.sysfs.path(absolute))
@@ -401,6 +424,598 @@ impl Drop for FakeLaptop {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+// A synthetic firmware for the firmware test ([`crate::fwtest`]): tables written by the test
+// assembler from made-up names (no firmware's bytes), and the kernel's WMI devices that point to
+// them. Every name, GUID record and number here is made up, apart from the catalogue's GUIDs.
+
+/// The families of firmware the firmware test knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// GameZone only: fan speeds and temperatures as GameZone methods 8, 9, 18 and 19.
+    G0,
+    /// The fan methods: `FAN.7.<sub>` speeds and `FAN.8.<sub>` temperatures.
+    G1,
+    /// "Other": method 17 with a 32-bit feature id, and its data blocks.
+    G2,
+}
+
+/// A synthetic firmware: the shape, what differs from one machine to another with the same
+/// BIOS, and the variants the tests of the firmware test need.
+#[derive(Clone, Debug)]
+pub struct SyntheticFirmware {
+    pub shape: Shape,
+    /// The address of the firmware's RAM area (a SystemMemory region).
+    pub gnvs: u64,
+    pub oem_id: [u8; 6],
+    pub oem_table_id: &'static str,
+    pub oem_revision: u32,
+    /// The value of a `Name` that a getter returns.
+    pub name_value: u64,
+    /// The number of the first SSDT (`SSDT<n>`, `SSDT<n+1>` …).
+    pub first_ssdt: u32,
+    /// Unrelated `Name`s declared first, which move every object to another place.
+    pub padding: usize,
+    /// The handlers live in an SSDT that adds them to the DSDT's device.
+    pub handlers_in_ssdt: bool,
+    /// `_WDG` is a method rather than a buffer.
+    pub method_wdg: bool,
+    /// GameZone moves to a second WMI device, and both devices use object id `AA`.
+    pub shared_object_id: bool,
+    /// The kernel lists the first GUID twice (`<GUID>-1`).
+    pub duplicate_guid: bool,
+    /// The kernel names every WMI device `<GUID>-N` (without its legacy names).
+    pub numbered_names: bool,
+    /// The `_WDG` flags of the first method GUID other than GameZone (the fan methods, "Other"),
+    /// instead of 0x2; the handler stays as it is.
+    pub main_flags: Option<u8>,
+    /// The data blocks are expensive (flag 0x1), with a `WC<object>` method.
+    pub expensive_blocks: bool,
+    /// `_WDG` is `Buffer (size) { bytes }` with a size below its bytes, and five bytes more than
+    /// its records (the kernel reads as many records as fit).
+    pub odd_wdg: bool,
+    /// The WMI devices say `PNP0C14` with `_CID`, not `_HID`.
+    pub cid_only: bool,
+    /// The WMI devices define `_HID` twice.
+    pub hid_twice: bool,
+    /// The kernel's WMI devices are written (else only the tables).
+    pub live_map: bool,
+    /// The second fan's getter reads the first fan's field (one fan shown twice).
+    pub mirrored_fans: bool,
+    /// The second fan's getter reads the first fan's field shifted right by 4 (another half of
+    /// it: the same field, other code).
+    pub shifted_fans: bool,
+}
+
+/// A GUID of a synthetic device: an event, so that records of every kind are there.
+const SYNTHETIC_EVENT: &str = "4C435445-5645-4E54-8000-000000000001";
+
+/// One GUID of a synthetic WMI device.
+struct Declared {
+    guid: &'static str,
+    object: &'static str,
+    /// 0x2 method, 0x8 event, 0 data block.
+    flags: u8,
+    /// The flags `_WDG` declares, when they are not `flags`.
+    declared_flags: Option<u8>,
+    /// The handler's body (`WM<object>` or `WQ<object>`); none for an event.
+    handler: Option<Vec<crate::aml::asm::Aml>>,
+}
+
+impl SyntheticFirmware {
+    pub fn new(shape: Shape) -> Self {
+        Self {
+            shape,
+            gnvs: 0x9A00_1018,
+            oem_id: *b"LCTEST",
+            oem_table_id: "LCSYNTH",
+            oem_revision: 1,
+            name_value: 1,
+            first_ssdt: 1,
+            padding: 0,
+            handlers_in_ssdt: false,
+            method_wdg: false,
+            shared_object_id: false,
+            duplicate_guid: false,
+            numbered_names: false,
+            main_flags: None,
+            expensive_blocks: false,
+            odd_wdg: false,
+            cid_only: false,
+            hid_twice: false,
+            live_map: true,
+            mirrored_fans: false,
+            shifted_fans: false,
+        }
+    }
+
+    /// The field the second fan's getter reads ([`fan_read`]).
+    fn second_fan(&self) -> &'static str {
+        match (self.mirrored_fans, self.shifted_fans) {
+            (_, true) => "FAN1>>4",
+            (true, false) => "FAN1",
+            (false, false) => "FAN2",
+        }
+    }
+
+    /// The WMI devices (`WMI1`, `WMI2`) and the GUIDs each declares.
+    fn devices(&self) -> Vec<(&'static str, Vec<Declared>)> {
+        use crate::ids;
+        let shared = |object: &'static str| if self.shared_object_id { "AA" } else { object };
+        let gamezone = Declared {
+            guid: ids::WMI_GAMEZONE,
+            object: shared("G1"),
+            flags: 0x2,
+            declared_flags: None,
+            handler: Some(gamezone_handler(self.shape, self.second_fan())),
+        };
+        let event = Declared {
+            guid: SYNTHETIC_EVENT,
+            object: "D0",
+            flags: 0x8,
+            declared_flags: None,
+            handler: None,
+        };
+        let block = |guid: &'static str, object: &'static str| Declared {
+            guid,
+            object,
+            flags: 0,
+            declared_flags: self.expensive_blocks.then_some(0x1),
+            handler: Some(block_handler()),
+        };
+        let mut first = match self.shape {
+            Shape::G0 => vec![],
+            Shape::G1 => vec![
+                Declared {
+                    guid: ids::WMI_FAN,
+                    object: shared("F1"),
+                    flags: 0x2,
+                    declared_flags: self.main_flags,
+                    handler: Some(fan_handler(self.second_fan())),
+                },
+                block(ids::WMI_FAN_TABLE, "FT"),
+            ],
+            Shape::G2 => vec![
+                Declared {
+                    guid: ids::WMI_OTHER,
+                    object: shared("O1"),
+                    flags: 0x2,
+                    declared_flags: self.main_flags,
+                    handler: Some(other_handler(self.second_fan())),
+                },
+                block(ids::WMI_CD00, "C0"),
+                block(ids::WMI_FAN_TEST_DATA, "T0"),
+            ],
+        };
+        if self.shared_object_id {
+            first.push(event);
+            vec![("WMI1", first), ("WMI2", vec![gamezone])]
+        } else {
+            first.insert(0, gamezone);
+            first.push(event);
+            vec![("WMI1", first)]
+        }
+    }
+
+    /// The tables, by name in `/sys/firmware/acpi/tables`, in load order.
+    pub fn tables(&self) -> Vec<(String, Vec<u8>)> {
+        use crate::aml::asm::{self, Fld};
+        let header = |signature: &str| asm::Header {
+            oem_id: self.oem_id,
+            oem_revision: self.oem_revision,
+            ..asm::Header::new(signature, 2, self.oem_table_id)
+        };
+        let mut ssdt_handlers = Vec::new();
+        let mut wmi_devices = Vec::new();
+        for (name, declared) in self.devices() {
+            let mut records = Vec::new();
+            let mut handlers = Vec::new();
+            for d in &declared {
+                records.extend(crate::fwtest::wmi_map::guid_bytes(d.guid).expect("a GUID"));
+                records.extend(d.object.as_bytes());
+                records.extend([1, d.declared_flags.unwrap_or(d.flags)]);
+                if let Some(body) = &d.handler {
+                    let prefix = if d.flags & 0x2 != 0 { "WM" } else { "WQ" };
+                    let argc = if d.flags & 0x2 != 0 { 3 } else { 1 };
+                    let method_name = format!("{prefix}{}", d.object);
+                    handlers.push(asm::method(&method_name, argc, true, 0, body));
+                    if d.declared_flags.is_some_and(|flags| flags & 0x1 != 0) {
+                        // Enables the block: writes the EC.
+                        let enable = format!("WC{}", d.object);
+                        let body = [asm::store(asm::arg(0), asm::path(&ec("FSMD")))];
+                        handlers.push(asm::method(&enable, 1, true, 0, &body));
+                    }
+                }
+            }
+            let wdg = if self.method_wdg {
+                asm::method("_WDG", 0, false, 0, &[asm::ret(asm::buffer(&records))])
+            } else if self.odd_wdg {
+                let mut bytes = records.clone();
+                bytes.extend([0xEE; 5]);
+                let size = asm::int(records.len() as u64 - 3);
+                asm::name("_WDG", asm::buffer_sized(size, &bytes))
+            } else {
+                asm::name("_WDG", asm::buffer(&records))
+            };
+            let id = || asm::dword(asm::eisa_id("PNP0C14"));
+            let mut body = vec![asm::name(if self.cid_only { "_CID" } else { "_HID" }, id())];
+            if self.hid_twice {
+                body.push(asm::name("_HID", id()));
+            }
+            body.extend([asm::name("_UID", asm::string(name)), wdg]);
+            if self.handlers_in_ssdt {
+                ssdt_handlers.push(asm::scope(&format!("\\_SB.{name}"), &handlers));
+            } else {
+                body.extend(handlers);
+            }
+            wmi_devices.push(asm::device(name, &body));
+        }
+        let ec = asm::device(
+            "EC0",
+            &[
+                asm::name("_HID", asm::dword(asm::eisa_id("PNP0C09"))),
+                asm::region("ERAM", 3, asm::zero(), asm::int(0x100)),
+                asm::field(
+                    "ERAM",
+                    0x11,
+                    &[
+                        Fld::Offset(0x20),
+                        Fld::Named("FAN1", 8),
+                        Fld::Named("FAN2", 8),
+                        Fld::Offset(0x40),
+                        Fld::Named("TMP1", 8),
+                        Fld::Named("TMP2", 8),
+                        Fld::Named("ADPT", 8),
+                        Fld::Named("FSMD", 8),
+                        Fld::Offset(0x50),
+                        Fld::Named("FCV0", 8),
+                    ],
+                ),
+                asm::mutex("ECMX", 0),
+            ],
+        );
+        let lpc = asm::device(
+            "LPC0",
+            &[
+                ec,
+                asm::region("SMIP", 1, asm::int(0xB2), asm::one()),
+                asm::field("SMIP", 0x01, &[Fld::Named("SMIC", 8)]),
+            ],
+        );
+        let mut sb = vec![asm::device("PCI0", &[asm::name("_ADR", asm::zero()), lpc])];
+        sb.extend(wmi_devices);
+        let mut body: Vec<asm::Aml> = (0..self.padding)
+            .map(|i| asm::name(&format!("P{i:03}"), asm::zero()))
+            .collect();
+        body.extend([
+            asm::region("GNVS", 0, asm::int(self.gnvs), asm::int(0x100)),
+            asm::field(
+                "GNVS",
+                0x00,
+                &[
+                    Fld::Offset(0x10),
+                    Fld::Named("GMOD", 8),
+                    Fld::Named("GMUX", 8),
+                ],
+            ),
+            asm::name("GVER", asm::int(self.name_value)),
+            asm::scope("\\_SB", &sb),
+        ]);
+        let mut tables = vec![("DSDT".to_owned(), asm::table_with(&header("DSDT"), &body))];
+        let mut ssdts = vec![asm::table_with(
+            &header("SSDT"),
+            &[asm::scope(
+                "\\_SB",
+                &[asm::device(
+                    "LCTD",
+                    &[
+                        asm::name("_HID", asm::string("LCTS0001")),
+                        asm::name("_STA", asm::byte(0x0F)),
+                    ],
+                )],
+            )],
+        )];
+        if self.handlers_in_ssdt {
+            ssdts.push(asm::table_with(&header("SSDT"), &ssdt_handlers));
+        }
+        for (i, ssdt) in ssdts.into_iter().enumerate() {
+            tables.push((format!("SSDT{}", self.first_ssdt + i as u32), ssdt));
+        }
+        tables
+    }
+
+    /// Writes the tables, and (with [`SyntheticFirmware::live_map`]) the kernel's WMI devices:
+    /// `/sys/bus/wmi/devices/<GUID>` links to the device below `PNP0C14:0n`, whose
+    /// `firmware_node` links to the ACPI device with its `path`. A WMI device the model already
+    /// has as a plain folder (the 82RG's attributes of our module) moves there, behind the link;
+    /// one of a GUID this firmware does not declare stays a plain folder, which is not a device
+    /// of the kernel's bus.
+    pub fn install(&self, laptop: &FakeLaptop) {
+        let tables = laptop.sysfs().path(crate::paths::ACPI_TABLES);
+        if tables.exists() {
+            fs::remove_dir_all(&tables).unwrap();
+        }
+        for (name, bytes) in self.tables() {
+            laptop.put_bytes(&format!("{}/{name}", crate::paths::ACPI_TABLES), &bytes);
+        }
+        if !self.live_map {
+            return;
+        }
+        let bus = laptop.sysfs().path(crate::paths::WMI_DEVICES);
+        fs::create_dir_all(&bus).unwrap();
+        for (index, (name, declared)) in self.devices().into_iter().enumerate() {
+            let acpi = format!("PNP0C14:{index:02}");
+            let platform = format!("/sys/devices/platform/{acpi}");
+            let node = format!("/sys/devices/LNXSYSTM:00/LNXSYBUS:00/{acpi}");
+            laptop.put(&format!("{node}/path"), &format!("\\_SB_.{name}\n"));
+            let link = laptop.sysfs().path(&format!("{platform}/firmware_node"));
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(format!("../../LNXSYSTM:00/LNXSYBUS:00/{acpi}"), &link)
+                .unwrap();
+            for (i, d) in declared.iter().enumerate() {
+                let duplicated = self.duplicate_guid && index == 0 && i == 0;
+                let names: Vec<String> = match (duplicated, self.numbered_names) {
+                    (false, false) => vec![d.guid.to_owned()],
+                    (true, false) => vec![d.guid.to_owned(), format!("{}-1", d.guid)],
+                    // The kernel's own numbers, unique over every device.
+                    (false, true) => vec![format!("{}-{}", d.guid, 10 * index + i)],
+                    (true, true) => vec![
+                        format!("{}-{}", d.guid, 10 * index + i),
+                        format!("{}-{}", d.guid, 90 + i),
+                    ],
+                };
+                for (n, wmi_name) in names.iter().enumerate() {
+                    let real = format!("{platform}/wmi_bus/wmi_bus-{acpi}/{wmi_name}");
+                    let at = bus.join(wmi_name);
+                    // The model's folder has the legacy name.
+                    let plain = if n == 0 { bus.join(d.guid) } else { at.clone() };
+                    if plain.is_dir() && !plain.is_symlink() {
+                        move_dir(&plain, &laptop.sysfs().path(&real));
+                    }
+                    laptop.put(&format!("{real}/guid"), &format!("{}\n", d.guid));
+                    laptop.put(&format!("{real}/instance_count"), "1\n");
+                    if d.flags & 0x8 != 0 {
+                        laptop.put(&format!("{real}/notify_id"), &format!("{}\n", d.object));
+                    } else {
+                        laptop.put(&format!("{real}/object_id"), &format!("{}\n", d.object));
+                    }
+                    if d.flags & 0xA == 0 {
+                        laptop.put(&format!("{real}/setable"), "0\n");
+                    }
+                    let _ = fs::remove_file(&at);
+                    let below_sys = real.strip_prefix("/sys").expect("a path below /sys");
+                    std::os::unix::fs::symlink(format!("../../..{below_sys}"), &at).unwrap();
+                }
+            }
+        }
+    }
+}
+
+/// Writes a synthetic firmware of `shape` into the fake laptop: tables, WMI devices and their
+/// ACPI paths ([`SyntheticFirmware`]).
+pub fn synthetic_firmware(laptop: &FakeLaptop, shape: Shape) {
+    SyntheticFirmware::new(shape).install(laptop);
+}
+
+/// The absolute path of an object of the synthetic EC.
+const EC: &str = "\\_SB.PCI0.LPC0.EC0";
+
+fn ec(seg: &str) -> String {
+    format!("{EC}.{seg}")
+}
+
+/// A fan's field of the EC; `FIELD>>4` is `ShiftRight (FIELD, 4)`.
+fn fan_read(field: &str) -> crate::aml::asm::Aml {
+    use crate::aml::asm;
+    use crate::aml::parse::op;
+    match field.strip_suffix(">>4") {
+        Some(field) => asm::op(
+            op::SHIFT_RIGHT,
+            &[asm::path(&ec(field)), asm::byte(4), asm::null()],
+        ),
+        None => asm::path(&ec(field)),
+    }
+}
+
+/// `Local0 = Zero; If (Acquire (ECMX, 0xA000) == Zero) { Local0 = <field> * 100;
+/// Release (ECMX) } Return (Local0)`.
+fn fan_arm(field: &str) -> Vec<crate::aml::asm::Aml> {
+    use crate::aml::asm;
+    use crate::aml::parse::op;
+    vec![
+        asm::store(asm::zero(), asm::local(0)),
+        asm::if_(
+            asm::equal(asm::acquire(&ec("ECMX"), 0xA000), asm::zero()),
+            &[
+                asm::store(
+                    asm::op(
+                        op::MULTIPLY,
+                        &[fan_read(field), asm::byte(100), asm::null()],
+                    ),
+                    asm::local(0),
+                ),
+                asm::release(&ec("ECMX")),
+            ],
+        ),
+        asm::ret(asm::local(0)),
+    ]
+}
+
+/// `If (Arg1 == method) { body }`.
+fn on_method(method: u8, body: &[crate::aml::asm::Aml]) -> crate::aml::asm::Aml {
+    use crate::aml::asm;
+    asm::if_(asm::equal(asm::arg(1), asm::byte(method)), body)
+}
+
+/// `If (ToInteger (Arg2) == value) { body }`.
+fn on_input(value: u32, body: &[crate::aml::asm::Aml]) -> crate::aml::asm::Aml {
+    use crate::aml::asm;
+    asm::if_(
+        asm::equal(asm::to_integer(asm::arg(2)), asm::dword(value)),
+        body,
+    )
+}
+
+/// The G1 fan methods: speeds under the EC mutex, temperatures, full speed, the fan table.
+fn fan_handler(fan2: &str) -> Vec<crate::aml::asm::Aml> {
+    use crate::aml::asm;
+    let set = |field: &str| {
+        vec![
+            asm::store(asm::to_integer(asm::arg(2)), asm::path(&ec(field))),
+            asm::ret(asm::zero()),
+        ]
+    };
+    vec![
+        on_method(
+            7,
+            &[on_input(0, &fan_arm("FAN1")), on_input(1, &fan_arm(fan2))],
+        ),
+        on_method(
+            8,
+            &[
+                on_input(3, &[asm::ret(asm::path(&ec("TMP1")))]),
+                on_input(4, &[asm::ret(asm::path(&ec("TMP2")))]),
+            ],
+        ),
+        on_method(1, &[asm::ret(asm::path(&ec("FSMD")))]),
+        on_method(2, &set("FSMD")),
+        on_method(5, &[asm::ret(asm::path(&ec("FCV0")))]),
+        on_method(6, &set("FCV0")),
+        asm::ret(asm::zero()),
+    ]
+}
+
+/// GameZone: the mode from the firmware's RAM, the adapter from the EC, a version `Name`, the
+/// MUX (its setter writes the SMI port), and on G0 the fans and temperatures.
+fn gamezone_handler(shape: Shape, fan2: &str) -> Vec<crate::aml::asm::Aml> {
+    use crate::aml::asm;
+    use crate::aml::parse::op;
+    let mut body = vec![
+        on_method(45, &[asm::ret(asm::path("\\GMOD"))]),
+        on_method(55, &[asm::ret(asm::path("\\GMOD"))]),
+        on_method(47, &[asm::ret(asm::path(&ec("ADPT")))]),
+        on_method(4, &[asm::ret(asm::path("\\GVER"))]),
+        on_method(41, &[asm::ret(asm::path("\\GMUX"))]),
+        on_method(
+            42,
+            &[
+                asm::store(asm::byte(0xA0), asm::path("\\_SB.PCI0.LPC0.SMIC")),
+                asm::ret(asm::zero()),
+            ],
+        ),
+    ];
+    if shape == Shape::G0 {
+        let times_100 = |field: &str| {
+            vec![asm::ret(asm::op(
+                op::MULTIPLY,
+                &[fan_read(field), asm::byte(100), asm::null()],
+            ))]
+        };
+        body.extend([
+            on_method(8, &times_100("FAN1")),
+            on_method(9, &times_100(fan2)),
+            on_method(18, &[asm::ret(asm::path(&ec("TMP1")))]),
+            on_method(19, &[asm::ret(asm::path(&ec("TMP2")))]),
+        ]);
+    }
+    body.push(asm::ret(asm::zero()));
+    body
+}
+
+/// "Other" method 17: `CreateByteField (Arg2, 3, GFDI)`, a `Switch` on that byte, then the whole
+/// id compared in each case.
+fn other_handler(fan2: &str) -> Vec<crate::aml::asm::Aml> {
+    use crate::aml::asm::{self, Case};
+    use crate::aml::parse::op;
+    let (temp, switch) = asm::switch(
+        "_T_0",
+        asm::to_integer(asm::path("GFDI")),
+        &[
+            (
+                Case::Value(asm::byte(4)),
+                vec![
+                    on_input(0x0403_0001, &fan_arm("FAN1")),
+                    on_input(0x0403_0002, &fan_arm(fan2)),
+                ],
+            ),
+            (
+                Case::Value(asm::byte(5)),
+                vec![
+                    on_input(0x0504_0000, &[asm::ret(asm::path(&ec("TMP1")))]),
+                    on_input(0x0505_0000, &[asm::ret(asm::path(&ec("TMP2")))]),
+                ],
+            ),
+        ],
+        None,
+    );
+    vec![
+        temp,
+        on_method(
+            17,
+            &[
+                asm::create(op::CREATE_BYTE_FIELD, asm::arg(2), asm::byte(3), "GFDI"),
+                switch,
+            ],
+        ),
+        asm::ret(asm::zero()),
+    ]
+}
+
+/// A data block: a buffer from the EC.
+fn block_handler() -> Vec<crate::aml::asm::Aml> {
+    use crate::aml::asm;
+    vec![asm::ret(asm::path(&ec("FCV0")))]
+}
+
+/// Moves a folder of the tree, and points the relative links in it at their targets again.
+fn move_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let link = entry.path();
+        let Ok(target) = fs::read_link(&link) else {
+            continue;
+        };
+        if target.is_absolute() {
+            continue;
+        }
+        let absolute = lexical(&from.join(&target));
+        let new = relative(to, &absolute);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(new, &link).unwrap();
+    }
+    fs::rename(from, to).unwrap();
+}
+
+/// `path` with `.` and `..` worked out, without looking at the file system.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The relative path from the folder `from` to `to` (both absolute, worked out).
+fn relative(from: &Path, to: &Path) -> PathBuf {
+    let from: Vec<Component> = from.components().collect();
+    let to: Vec<Component> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for component in &to[common..] {
+        out.push(component);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -521,6 +1136,90 @@ mod tests {
         fs::write(looping.join("loop.txt"), "include loop\n").unwrap();
         assert!(Model::file(&looping.join("loop.txt")).is_err());
         fs::remove_dir_all(&looping).unwrap();
+    }
+
+    #[test]
+    fn binary_files_keep_every_byte() {
+        let bytes = [0x00, 0xFF, b'\n', 0x5B, 0x80, 0x00];
+        let laptop = FakeLaptop::new("82rg");
+        laptop.put_bytes("/sys/firmware/acpi/tables/SSDT1", &bytes);
+        let path = laptop.sysfs().path("/sys/firmware/acpi/tables/SSDT1");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        let mut model = Model::named("82rg").unwrap();
+        model
+            .put_bytes("/sys/firmware/acpi/tables/DSDT", &bytes)
+            .unwrap();
+        model
+            .put_bytes("/sys/firmware/acpi/tables/DSDT", &bytes[1..])
+            .unwrap();
+        assert!(model.put_bytes("relative", &bytes).is_err());
+        assert_eq!(model.value("/sys/firmware/acpi/tables/DSDT"), None);
+        let dir = scratch_dir();
+        let sysfs = model.build(&dir.join("tree")).unwrap();
+        assert_eq!(
+            fs::read(sysfs.path("/sys/firmware/acpi/tables/DSDT")).unwrap(),
+            bytes[1..]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_synthetic_firmware_changes_nothing_else_of_the_model() {
+        for name in Model::names() {
+            for shape in [Shape::G0, Shape::G1, Shape::G2] {
+                let laptop = FakeLaptop::new(&name);
+                let sysfs = laptop.sysfs();
+                let before = (
+                    sysfs.capabilities(),
+                    sysfs.state(),
+                    crate::support::of(sysfs),
+                    crate::lll::Lll::detect(sysfs),
+                );
+                synthetic_firmware(&laptop, shape);
+                let after = (
+                    sysfs.capabilities(),
+                    sysfs.state(),
+                    crate::support::of(sysfs),
+                    crate::lll::Lll::detect(sysfs),
+                );
+                assert_eq!(after, before, "{name} {shape:?}");
+                let tables = sysfs.path(paths::ACPI_TABLES);
+                assert!(tables.join("DSDT").is_file(), "{name}");
+                assert!(tables.join("SSDT1").is_file(), "{name}");
+                let gamezone = sysfs.path(paths::GAMEZONE_WMI_DEVICE);
+                assert!(gamezone.is_symlink(), "{name}");
+                let real = fs::canonicalize(&gamezone).unwrap();
+                let bus = "platform/PNP0C14:00/wmi_bus/wmi_bus-PNP0C14:00";
+                let below = format!("{bus}/{}", crate::ids::WMI_GAMEZONE);
+                assert!(real.ends_with(&below), "{real:?}");
+                let node = real.parent().unwrap().parent().unwrap().parent().unwrap();
+                assert_eq!(
+                    fs::read_to_string(node.join("firmware_node/path")).unwrap(),
+                    "\\_SB_.WMI1\n"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn links_of_a_moved_wmi_device_still_lead_to_their_targets() {
+        let laptop = FakeLaptop::new("lll-0.1.11-7.0");
+        let driver = laptop
+            .sysfs()
+            .path(paths::GAMEZONE_WMI_DEVICE)
+            .join("driver");
+        let before = fs::canonicalize(&driver).unwrap();
+        synthetic_firmware(&laptop, Shape::G2);
+        assert!(fs::symlink_metadata(&driver).unwrap().is_symlink());
+        assert_eq!(fs::canonicalize(&driver).unwrap(), before);
+        // The 82RG's attributes of our module are behind the link too.
+        let laptop = FakeLaptop::new("82rg");
+        let mode = format!("{}/{}", paths::LCW_WMI_DIR, paths::THERMAL_MODE_SELECTED);
+        let before = laptop.get(&mode);
+        synthetic_firmware(&laptop, Shape::G1);
+        assert_eq!(laptop.get(&mode), before);
+        assert!(laptop.sysfs().path(paths::LCW_WMI_DIR).is_symlink());
     }
 
     #[test]

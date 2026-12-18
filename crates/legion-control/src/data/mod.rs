@@ -11,6 +11,11 @@
 //! ([`firmware_fans`]).
 //! A risky change the service applied (a raised Custom limit, a fan curve, the GPU overclock set to
 //! Always) can be set back for 10 seconds from its toast ([`undo`]).
+//! The firmware test ("Test my laptop") is asked of the service only when the user runs it, once
+//! per session; its answer stays in [`UiModel::firmware_test`]. Where the user turned on the
+//! experimental fan speeds for this machine type and BIOS (settings.json, read once at the start),
+//! it is asked at the start too, since they are shown only while it recognises the code of each fan
+//! call as it did then ([`UiModel::experimental_fans`]).
 //! Demo mode: fixed sample values from [`demo`], no I/O at all.
 
 pub mod daemon;
@@ -25,7 +30,7 @@ pub mod undo;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     rc::{Rc, Weak},
     sync::{
         Arc,
@@ -37,23 +42,27 @@ use std::{
 #[cfg(test)]
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
-use gtk::glib;
+use gtk::{gio, glib};
 use legion_control_core::{
     BatteryInfo, BatteryMode, BatteryModeRestore, Capabilities, CustomLimit, DgpuPower,
-    FAN_CURVE_POINTS, FanCurve, Feature, GpuAutoStatus, GpuMode, GpuOverclock, LimitValue,
-    PowerSource, PowerSourceModes, State, ThermalMode, ThermalWarning, WatchdogAction,
+    FAN_CURVE_POINTS, FanCurve, Feature, FirmwareTest, GpuAutoStatus, GpuMode, GpuOverclock,
+    LimitValue, PowerSource, PowerSourceModes, State, ThermalMode, ThermalWarning, WatchdogAction,
     profile::HardwareProfile,
     support::{LllSensors, Support},
 };
 
 pub use daemon::Command;
-use daemon::{DaemonEvent, DaemonHandle};
+use daemon::{DaemonEvent, DaemonHandle, TestFailure};
 use desktop::{AdaptiveRefresh, ChargeLimit, DesktopEvent, ProfileSync};
 use details::{Detail, FanControl, FansDetail, Tile};
-use firmware_fans::{FanView, FanViews, FirmwareFan};
+use firmware_fans::{FanSet, FanView, FanViews, FirmwareFan};
 use metrics::MetricsEvent;
 
-use crate::{i18n::verbatim, strings};
+use crate::{
+    i18n::verbatim,
+    pages::settings::store::{self, FansOptIn},
+    strings,
+};
 
 /// What a sparkline shows, however often the sensors are read.
 const HISTORY_SPAN: Duration = Duration::from_secs(60);
@@ -84,8 +93,16 @@ pub struct DeviceInfo {
     pub nvidia_dgpu: bool,
     /// DMI machine type, such as “82RG”.
     pub machine_type: Option<String>,
+    /// DMI BIOS version, such as “JUCN68WW”: the experimental fan speeds were turned on for one.
+    pub bios: Option<String>,
     /// The laptop is a Lenovo: “Send my model’s data” is offered.
     pub lenovo: bool,
+    /// The hwmon device of `lenovo-wmi-other` has at least one fan (`fanN_input`), seen at the
+    /// start from its folder alone: a gate of the experimental fan speeds.
+    pub wmi_other_fans: bool,
+    /// The running kernel is older than Linux 7.0, whose `lenovo-wmi-other` shows no fan speeds:
+    /// the switch of the experimental fan speeds says that a newer one is needed.
+    pub linux_before_7: bool,
     /// What the project tested of this configuration; `None` before the first reading.
     pub support: Option<Support>,
     /// GNOME's Performance (the kernel's `performance`) is the firmware's Extreme mode here:
@@ -104,7 +121,10 @@ impl Default for DeviceInfo {
             has_dgpu: true,
             nvidia_dgpu: true,
             machine_type: None,
+            bios: None,
             lenovo: false,
+            wmi_other_fans: false,
+            linux_before_7: false,
             support: None,
             desktop_performance_is_extreme: false,
         }
@@ -363,6 +383,53 @@ impl std::fmt::Display for Failure {
     }
 }
 
+/// The firmware test of this session ("Test my laptop"). Nothing is asked before the user runs it,
+/// except at the start where the user turned on the experimental fan speeds for this machine type
+/// and BIOS (`Controller::test_for_fans`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum FirmwareTestRun {
+    #[default]
+    NotRun,
+    /// Asked; the service reads its tables.
+    Running,
+    /// The service's answer, kept for the session: the tables do not change while the laptop runs.
+    Done(Arc<FirmwareTest>),
+    /// The service is older than the test.
+    ServiceTooOld,
+    /// The service gave no answer; why, in English, for the log.
+    Failed(String),
+}
+
+impl FirmwareTestRun {
+    /// Takes the service's answer. A failure counts only while the test runs: one that comes after
+    /// the service went away and came back changes nothing.
+    fn answered(&mut self, answer: Result<Arc<FirmwareTest>, TestFailure>) {
+        let running = *self == Self::Running;
+        *self = match answer {
+            Ok(test) => Self::Done(test),
+            Err(_) if !running => return,
+            Err(TestFailure::TooOld) => Self::ServiceTooOld,
+            // The service is gone: the dialog says that it is needed.
+            Err(TestFailure::Unreachable) => Self::NotRun,
+            Err(TestFailure::Failed(why)) => Self::Failed(why),
+        };
+    }
+
+    /// The service stopped: a test in flight gets no answer.
+    fn service_lost(&mut self) {
+        if *self == Self::Running {
+            *self = Self::NotRun;
+        }
+    }
+
+    /// The service answers again, perhaps a newer one: it may have the test now.
+    fn service_back(&mut self) {
+        if *self == Self::ServiceTooOld {
+            *self = Self::NotRun;
+        }
+    }
+}
+
 /// Why a setter is still waiting, shown above the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthNotice {
@@ -420,6 +487,37 @@ pub enum OtherFans {
     Firmware,
     /// The LenovoLegionLinux module, as its confirmation says.
     Lll(&'static LllSensors),
+    /// `lenovo-wmi-other`, every 5 s, as experimental: these fans only
+    /// ([`UiModel::experimental_fans`]).
+    Experimental(FanSet),
+}
+
+/// The experimental fan speeds of `lenovo-wmi-other` on this laptop
+/// ([`UiModel::experimental_fans`]): whether they are shown, and what the switch of the dialog
+/// "Test my laptop" says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExperimentalFans {
+    /// Not for this laptop: its fan speeds come another way (our kernel module, the support list,
+    /// the LenovoLegionLinux module), that module is bound, or it is no Lenovo; or
+    /// `lenovo-wmi-other` shows no fan and a newer Linux would not change that (or no test says
+    /// yet whether it would). No switch.
+    NotHere,
+    /// `lenovo-wmi-other` shows no fan here, on a Linux older than 7.0, and the firmware test
+    /// recognised the fan calls of the G2 path: a newer Linux would show them.
+    NoDriver,
+    /// The firmware test has no result yet in this session.
+    Untested,
+    /// The firmware test did not recognise the code of every fan call.
+    Blocked,
+    /// Every gate holds but the user's choice: the switch can turn them on, for these keys and
+    /// their code (`keys`, as stored) and these fans. `reset`: they were on for another BIOS.
+    Offered {
+        keys: BTreeMap<String, String>,
+        fans: FanSet,
+        reset: bool,
+    },
+    /// On: these fans are read and shown.
+    On(FanSet),
 }
 
 /// Rows of the Quick settings panel, in display order.
@@ -494,6 +592,12 @@ pub struct UiModel {
     pub detail: Option<Detail>,
     pub history: History,
     pub shortcuts: Shortcuts,
+    /// The firmware test, once the user ran it (or the start did, for the experimental fan
+    /// speeds the user turned on).
+    pub firmware_test: FirmwareTestRun,
+    /// The experimental fan speeds the user turned on, by machine type (settings.json); `None`
+    /// until that was read.
+    pub fans_opt_ins: Option<Vec<FansOptIn>>,
 }
 
 impl UiModel {
@@ -535,6 +639,8 @@ impl UiModel {
             detail: None,
             history: History::default(),
             shortcuts: Shortcuts::default(),
+            firmware_test: FirmwareTestRun::NotRun,
+            fans_opt_ins: None,
         }
     }
 
@@ -882,7 +988,111 @@ impl UiModel {
         if support.firmware_fans() {
             return Some(OtherFans::Firmware);
         }
-        self.lll_sensors().map(OtherFans::Lll)
+        if let Some(entry) = self.lll_sensors() {
+            return Some(OtherFans::Lll(entry));
+        }
+        match self.experimental_fans() {
+            ExperimentalFans::On(fans) => Some(OtherFans::Experimental(fans)),
+            _ => None,
+        }
+    }
+
+    /// The experimental fan speeds of `lenovo-wmi-other`. They are shown only where all of these
+    /// hold:
+    /// - our kernel module does not know the machine type (`Support::module`), the support list
+    ///   shows no fan speeds of its own (`Support::firmware_fans`), the LenovoLegionLinux module
+    ///   was not bound at the start and its sensors are not read (the metrics thread checks the
+    ///   binding again before each reading);
+    /// - `lenovo-wmi-other` shows at least one fan;
+    /// - the firmware test of this session (so of this boot) recognises the fan-rpm function on
+    ///   the G2 path and every key of it ([`firmware_fans::recognised`]);
+    /// - the user turned them on for this machine type, with this BIOS and with the same code
+    ///   (path hash) of every key.
+    ///
+    /// None of this changes what the support list allows, its badge or its case: only the
+    /// Dashboard and the Performance page show more.
+    pub fn experimental_fans(&self) -> ExperimentalFans {
+        let Some(support) = self.device.support.as_ref() else {
+            return ExperimentalFans::NotHere;
+        };
+        let elsewhere = support.module
+            || support.firmware_fans()
+            || support.lll_refusal().is_some()
+            || self.lll_sensors().is_some();
+        let Some(bios) = self.device.bios.as_ref() else {
+            return ExperimentalFans::NotHere;
+        };
+        if elsewhere || !self.device.lenovo || self.device.machine_type.is_none() {
+            return ExperimentalFans::NotHere;
+        }
+        let test = match &self.firmware_test {
+            FirmwareTestRun::Done(test) => Some(test),
+            _ => None,
+        };
+        if !self.device.wmi_other_fans {
+            // That driver shows the fans only from Linux 7.0 on, and only those of the G2 path.
+            // The switch says so only where a newer Linux is what is missing: before 7.0, with a
+            // test that found the fan calls on that path and the block that driver takes its list
+            // of fans from. Elsewhere it would not help: no switch.
+            return match test {
+                Some(test)
+                    if self.device.linux_before_7
+                        && firmware_fans::on_g2_path(test)
+                        && firmware_fans::driver_could_show(test) =>
+                {
+                    match firmware_fans::recognised(test) {
+                        Some(_) => ExperimentalFans::NoDriver,
+                        None => ExperimentalFans::Blocked,
+                    }
+                }
+                _ => ExperimentalFans::NotHere,
+            };
+        }
+        let Some(test) = test else {
+            return ExperimentalFans::Untested;
+        };
+        let Some((keys, fans)) = firmware_fans::recognised(test) else {
+            return ExperimentalFans::Blocked;
+        };
+        match self.fans_opt_in() {
+            Some(opt_in) if opt_in.bios == *bios && opt_in.keys == keys => {
+                ExperimentalFans::On(fans)
+            }
+            stored => ExperimentalFans::Offered {
+                keys,
+                fans,
+                reset: stored.is_some_and(|o| o.bios != *bios),
+            },
+        }
+    }
+
+    /// The user turned the experimental fan speeds on for another BIOS of this machine type: they
+    /// are off until turned on again, after a firmware test of this BIOS.
+    pub fn experimental_fans_reset(&self) -> bool {
+        let here = !matches!(
+            self.experimental_fans(),
+            ExperimentalFans::NotHere | ExperimentalFans::NoDriver
+        );
+        here && self
+            .fans_opt_in()
+            .is_some_and(|o| self.device.bios.as_ref() != Some(&o.bios))
+    }
+
+    /// The user's choice of experimental fan speeds for this machine type, if any.
+    pub fn fans_opt_in(&self) -> Option<&FansOptIn> {
+        let machine_type = self.device.machine_type.as_deref()?;
+        self.fans_opt_ins
+            .iter()
+            .flatten()
+            .find(|o| o.machine_type == machine_type)
+    }
+
+    /// The fans the metrics thread may read as experimental: none unless they are on.
+    pub fn experimental_fans_read(&self) -> FanSet {
+        match self.experimental_fans() {
+            ExperimentalFans::On(fans) => fans,
+            _ => FanSet::NONE,
+        }
     }
 
     /// "Sensors through LenovoLegionLinux": the service says that they may be read
@@ -909,6 +1119,12 @@ impl UiModel {
     pub fn other_fans_note(&self) -> String {
         match self.other_fans() {
             Some(OtherFans::Lll(entry)) => strings::lll_read_every(entry.access.every()),
+            // Two sentences, each whole: that they are experimental, then how often.
+            Some(OtherFans::Experimental(_)) => [
+                strings::FAN_SPEEDS_EXPERIMENTAL_NOTE().to_owned(),
+                strings::firmware_read_every(firmware_fans::EVERY),
+            ]
+            .join("\n"),
             _ => strings::firmware_read_every(firmware_fans::EVERY),
         }
     }
@@ -916,12 +1132,28 @@ impl UiModel {
     /// How many of those fans can be shown: the first two, or fewer where the confirmation of the
     /// sensors through LenovoLegionLinux says so (the 83S0's second fan reads the first one's
     /// speed): also the number of places kept for them before the first reading and where there is
-    /// none.
+    /// none ([`Self::other_fans_numbers`]).
     pub fn other_fans_shown(&self) -> usize {
+        self.other_fans_numbers().len()
+    }
+
+    /// The numbers of the fans [`Self::other_fans_shown`] counts, as the kernel numbers them: the
+    /// places kept for them before the first reading and where there is none. The experimental
+    /// ones are those that are read, which may skip a number (fans 1 and 4 where the second fan
+    /// reads the first one's speed).
+    pub fn other_fans_numbers(&self) -> Vec<u32> {
+        let shown = firmware_fans::SHOWN;
         match self.other_fans() {
-            Some(OtherFans::Lll(entry)) => entry.fans.min(firmware_fans::SHOWN),
-            _ => firmware_fans::SHOWN,
+            Some(OtherFans::Lll(entry)) => (1..=entry.fans.min(shown) as u32).collect(),
+            Some(OtherFans::Experimental(fans)) => fans.numbers().take(shown).collect(),
+            _ => (1..=shown as u32).collect(),
         }
+    }
+
+    /// The fan speeds of the Dashboard and the Performance page are the experimental ones: both
+    /// pages say so next to them, not only in the tooltip.
+    pub fn other_fans_experimental(&self) -> bool {
+        matches!(self.other_fans(), Some(OtherFans::Experimental(_)))
     }
 
     /// The GPU's temperature comes from LenovoLegionLinux's `legion_hwmon` (`ec_gpu_temp` of the
@@ -1315,6 +1547,16 @@ impl Controller {
                 ctrl.on_desktop(event);
             }
         });
+        // The experimental fan speeds the user turned on, read once, off the main loop.
+        let weak = ctrl.downgrade();
+        glib::spawn_future_local(async move {
+            let found = gio::spawn_blocking(store::experimental_fans)
+                .await
+                .unwrap_or_default();
+            if let Some(ctrl) = Controller::upgrade(&weak) {
+                ctrl.on_fans_opt_ins(found);
+            }
+        });
         let weak = ctrl.downgrade();
         glib::spawn_future_local(async move {
             while let Some(detail) = read.next().await {
@@ -1433,6 +1675,9 @@ impl Controller {
         // capabilities allow them, and only of the load they were given for.
         let load = self.with_model(UiModel::lll_load);
         self.0.fan_views.allow_lll(load);
+        // And the experimental fans of lenovo-wmi-other only while every gate holds.
+        let fans = self.with_model(UiModel::experimental_fans_read);
+        self.0.fan_views.allow_experimental(fans);
         if self.0.frozen.get() {
             return;
         }
@@ -1532,6 +1777,10 @@ impl Controller {
                 self.worker_gone();
                 self.notify();
             }
+            return;
+        }
+        if command == Command::RunFirmwareTest {
+            self.run_firmware_test(daemon);
             return;
         }
         if command == Command::Reconnect {
@@ -1739,18 +1988,112 @@ impl Controller {
         self.notify();
     }
 
+    /// Asks the service for the firmware test, once: not while it runs or after it answered, and
+    /// not without the service.
+    fn run_firmware_test(&self, daemon: &DaemonHandle) {
+        let ask = self.with_model(|m| {
+            m.can_change()
+                && !matches!(
+                    m.firmware_test,
+                    FirmwareTestRun::Running | FirmwareTestRun::Done(_)
+                )
+        });
+        if !ask {
+            return;
+        }
+        self.0.model.borrow_mut().firmware_test = FirmwareTestRun::Running;
+        if !daemon.send(Command::RunFirmwareTest) {
+            self.worker_gone();
+        }
+        self.notify();
+    }
+
+    /// The experimental fan speeds the user turned on, as read from settings.json at the start.
+    fn on_fans_opt_ins(&self, found: Vec<FansOptIn>) {
+        self.0.model.borrow_mut().fans_opt_ins = Some(found);
+        self.test_for_fans();
+        self.notify();
+    }
+
+    /// Where the user turned on the experimental fan speeds for this machine type and this BIOS,
+    /// they are shown only with a firmware test of this boot: it is asked for once the service
+    /// runs, the machine type is known and the choice was read, as if the user had run it. Not
+    /// after it ran (or failed) in this session, and not for a choice of another BIOS.
+    fn test_for_fans(&self) {
+        let Some(daemon) = &self.0.daemon else {
+            return;
+        };
+        let wanted = self.with_model(|m| {
+            let same_bios = m
+                .fans_opt_in()
+                .is_some_and(|o| m.device.bios.as_ref() == Some(&o.bios));
+            same_bios
+                && m.firmware_test == FirmwareTestRun::NotRun
+                && matches!(m.experimental_fans(), ExperimentalFans::Untested)
+        });
+        if wanted {
+            self.run_firmware_test(daemon);
+        }
+    }
+
+    /// Turns the experimental fan speeds of this machine type on or off (the switch of the dialog
+    /// "Test my laptop"). On only while every other gate holds: stored with the BIOS and the code
+    /// of every fan call the test recognised. Saved off the main loop (not in the demo).
+    pub fn set_experimental_fans(&self, on: bool) {
+        let change = self.with_model(|m| {
+            let machine_type = m.device.machine_type.clone()?;
+            match (on, m.experimental_fans()) {
+                (true, ExperimentalFans::Offered { keys, .. }) => {
+                    let opt_in = FansOptIn {
+                        machine_type: machine_type.clone(),
+                        bios: m.device.bios.clone()?,
+                        keys,
+                    };
+                    Some((machine_type, Some(opt_in)))
+                }
+                (false, _) if m.fans_opt_in().is_some() => Some((machine_type, None)),
+                _ => None,
+            }
+        });
+        let Some((machine_type, opt_in)) = change else {
+            return;
+        };
+        let demo = {
+            let mut m = self.0.model.borrow_mut();
+            let list = m.fans_opt_ins.get_or_insert_with(Vec::new);
+            list.retain(|o| o.machine_type != machine_type);
+            list.extend(opt_in.clone());
+            m.demo
+        };
+        self.notify();
+        // The tests never write the user's settings.
+        if demo || cfg!(test) {
+            return;
+        }
+        // Numbered now, in the order of the switch: a write that finishes late is skipped.
+        let generation = store::next_generation();
+        gio::spawn_blocking(move || {
+            if let Err(e) = store::set_experimental_fans(generation, &machine_type, opt_in.as_ref())
+            {
+                tracing::warn!("could not remember the experimental fan speeds: {e}");
+            }
+        });
+    }
+
     fn worker_gone(&self) {
         self.0.undo.borrow_mut().forget_all();
         let mut m = self.0.model.borrow_mut();
         m.service = ServiceStatus::NotRunning {
             reason: verbatim!("D-Bus worker stopped").into(),
         };
+        m.firmware_test.service_lost();
         self.0.daemon_running.store(false, Ordering::Relaxed);
     }
 
     fn on_metrics(&self, event: MetricsEvent) {
         let interval = matches!(event, MetricsEvent::Refresh(_));
         let sample = matches!(event, MetricsEvent::Sample(_));
+        let device = matches!(event, MetricsEvent::Device(_));
         {
             let mut m = self.0.model.borrow_mut();
             match event {
@@ -1765,6 +2108,9 @@ impl Controller {
         }
         if sample {
             self.ask_cpu_power();
+        }
+        if device {
+            self.test_for_fans();
         }
         self.notify();
     }
@@ -1816,6 +2162,7 @@ impl Controller {
         let mut toast = None;
         let mut applied = None;
         let bus_lost = matches!(event, DaemonEvent::BusLost(_));
+        let connected = matches!(event, DaemonEvent::Connected { .. });
         {
             let mut m = self.0.model.borrow_mut();
             let user_reconnect = self.0.user_reconnect.get();
@@ -1842,6 +2189,7 @@ impl Controller {
                     m.caps = *caps;
                     m.service = ServiceStatus::Running { version };
                     m.apply_state(&state);
+                    m.firmware_test.service_back();
                 }
                 DaemonEvent::State(state) => m.apply_state(&state),
                 DaemonEvent::Disconnected(reason) | DaemonEvent::BusLost(reason) => {
@@ -1862,7 +2210,14 @@ impl Controller {
                     m.service = ServiceStatus::NotRunning { reason };
                     m.pending.clear();
                     m.auth = None;
+                    m.firmware_test.service_lost();
                     self.0.undo.borrow_mut().forget_all();
+                }
+                DaemonEvent::FirmwareTest(answer) => {
+                    if let Err(e) = &answer {
+                        tracing::warn!("the firmware test gave no answer: {e:?}");
+                    }
+                    m.firmware_test.answered(answer);
                 }
                 DaemonEvent::AuthPrompt(command) => {
                     if m.pending.contains(&command) {
@@ -1915,6 +2270,9 @@ impl Controller {
         }
         if let Some(command) = applied {
             self.applied(command);
+        }
+        if connected {
+            self.test_for_fans();
         }
         self.notify();
     }
@@ -3006,6 +3364,499 @@ mod tests {
         assert!(ctrl.0.toast_sink.borrow().is_none());
 
         gnomes_battery_health_is_turned_off_only_when_asked();
+    }
+
+    /// The G2 laptop of the tests (`firmware_fans::testing`) as the app sees it while the service
+    /// runs, with this firmware test and the choices read from the settings (none).
+    fn g2_model(
+        laptop: &legion_control_core::fake::FakeLaptop,
+        test: Option<FirmwareTest>,
+    ) -> UiModel {
+        let mut m = UiModel::of_sysfs(laptop.sysfs());
+        m.service = ServiceStatus::Running { version: None };
+        if let Some(test) = test {
+            m.firmware_test = FirmwareTestRun::Done(Arc::new(test));
+        }
+        m.fans_opt_ins = Some(Vec::new());
+        m
+    }
+
+    /// The choice the switch stores now, for the keys and code the test recognised.
+    fn turned_on(m: &UiModel) -> FansOptIn {
+        let ExperimentalFans::Offered { keys, .. } = m.experimental_fans() else {
+            panic!("not offered: {:?}", m.experimental_fans());
+        };
+        FansOptIn {
+            machine_type: m.device.machine_type.clone().unwrap(),
+            bios: m.device.bios.clone().unwrap(),
+            keys,
+        }
+    }
+
+    /// The experimental fan speeds are on only while every gate holds: the user's choice for this
+    /// machine type, a firmware test of this session that recognises every fan call, the same BIOS
+    /// and the same code as when they were turned on, a fan of lenovo-wmi-other, and no other source
+    /// of fan speeds. Each missing gate says why the switch can't be used, or hides it.
+    #[test]
+    fn experimental_fans_follow_every_gate() {
+        use firmware_fans::testing;
+        use legion_control_core::fake::{Shape, SyntheticFirmware};
+        let two = FanSet::NONE.with(1).with(2);
+        let laptop = testing::laptop();
+        let recognised = testing::recognised(&laptop);
+        let mut m = g2_model(&laptop, Some(recognised.clone()));
+        assert!(m.device.wmi_other_fans);
+        let ExperimentalFans::Offered { keys, fans, reset } = m.experimental_fans() else {
+            panic!("{:?}", m.experimental_fans());
+        };
+        assert_eq!((keys.len(), fans, reset), (2, two, false));
+        assert_eq!(m.other_fans(), None);
+        assert_eq!(m.experimental_fans_read(), FanSet::NONE);
+        // Turned on: shown, read, and said to be experimental.
+        let choice = turned_on(&m);
+        m.fans_opt_ins = Some(vec![choice.clone()]);
+        assert_eq!(m.experimental_fans(), ExperimentalFans::On(two));
+        assert_eq!(m.other_fans(), Some(OtherFans::Experimental(two)));
+        assert_eq!(m.experimental_fans_read(), two);
+        assert!(m.firmware_fans_offered());
+        assert_eq!(m.other_fans_shown(), 2);
+        let note = m.other_fans_note();
+        assert!(
+            note.starts_with(strings::FAN_SPEEDS_EXPERIMENTAL_NOTE()),
+            "{note}"
+        );
+        assert!(
+            note.ends_with(&strings::firmware_read_every(firmware_fans::EVERY)),
+            "{note}"
+        );
+        assert_eq!(
+            m.other_fans_missing_tip(),
+            strings::FIRMWARE_FANS_MISSING_TIP()
+        );
+        assert_eq!(m.gpu_temp_tip(), None);
+        assert!(!m.experimental_fans_reset());
+
+        // No result yet, or one that does not recognise the fans: off.
+        let mut untested = m.clone();
+        untested.firmware_test = FirmwareTestRun::NotRun;
+        assert_eq!(untested.experimental_fans(), ExperimentalFans::Untested);
+        let mut blocked = m.clone();
+        blocked.firmware_test = FirmwareTestRun::Done(Arc::new(testing::as_is(&laptop)));
+        assert_eq!(blocked.experimental_fans(), ExperimentalFans::Blocked);
+        // Another BIOS: off until turned on again; the dialog says why.
+        let mut other_bios = m.clone();
+        other_bios.device.bios = Some("Q7CN99WW".into());
+        assert!(matches!(
+            other_bios.experimental_fans(),
+            ExperimentalFans::Offered { reset: true, .. }
+        ));
+        assert!(other_bios.experimental_fans_reset());
+        untested.device.bios = Some("Q7CN99WW".into());
+        assert!(untested.experimental_fans_reset(), "before a result too");
+        // Other code: off, and offered again.
+        let mut other_code = m.clone();
+        let mut changed = choice.clone();
+        changed
+            .keys
+            .insert(testing::FAN_KEYS[1].into(), "00".repeat(16));
+        other_code.fans_opt_ins = Some(vec![changed]);
+        assert!(matches!(
+            other_code.experimental_fans(),
+            ExperimentalFans::Offered { reset: false, .. }
+        ));
+        // The choice of another machine type counts for nothing here.
+        let mut other_type = m.clone();
+        other_type.fans_opt_ins = Some(vec![FansOptIn {
+            machine_type: "83KY".into(),
+            ..choice.clone()
+        }]);
+        assert!(matches!(
+            other_type.experimental_fans(),
+            ExperimentalFans::Offered { .. }
+        ));
+        // lenovo-wmi-other shows no fan. Before Linux 7.0, where the test recognised the fan calls
+        // of the G2 path, the switch says that a newer Linux is needed; where it did not, that the
+        // firmware does not match.
+        let mut no_driver = m.clone();
+        no_driver.device.wmi_other_fans = false;
+        no_driver.device.linux_before_7 = true;
+        assert_eq!(no_driver.experimental_fans(), ExperimentalFans::NoDriver);
+        assert!(!no_driver.experimental_fans_reset());
+        let mut old_blocked = no_driver.clone();
+        let g2_unknown = FirmwareTest {
+            functions: vec![legion_control_core::FunctionResult {
+                function: legion_control_core::FirmwareFunction::FanRpm,
+                verdict: legion_control_core::Verdict::Different,
+                generation: Some(legion_control_core::Generation::G2),
+                implementation: None,
+            }],
+            interfaces: recognised.interfaces.clone(),
+            ..FirmwareTest::default()
+        };
+        old_blocked.firmware_test = FirmwareTestRun::Done(Arc::new(g2_unknown));
+        assert_eq!(old_blocked.experimental_fans(), ExperimentalFans::Blocked);
+        // A newer Linux would not help, or nobody knows yet: no switch. On Linux 7.0 or later, on
+        // a laptop whose fan calls are on another path, and before a result.
+        let mut no_switch = Vec::new();
+        // The firmware lacks the block that driver takes its list of fans from.
+        let mut no_list = no_driver.clone();
+        let mut without = recognised.clone();
+        without
+            .interfaces
+            .retain(|i| i.guid != legion_control_core::ids::WMI_FAN_TEST_DATA);
+        assert!(without.interfaces.len() < recognised.interfaces.len());
+        no_list.firmware_test = FirmwareTestRun::Done(Arc::new(without));
+        no_switch.push(no_list);
+        let mut newer = no_driver.clone();
+        newer.device.linux_before_7 = false;
+        no_switch.push(newer);
+        let mut other_path = no_driver.clone();
+        other_path.firmware_test = FirmwareTestRun::Done(Arc::new(FirmwareTest {
+            functions: vec![legion_control_core::FunctionResult {
+                function: legion_control_core::FirmwareFunction::FanRpm,
+                verdict: legion_control_core::Verdict::Recognised,
+                generation: Some(legion_control_core::Generation::G1),
+                implementation: None,
+            }],
+            ..FirmwareTest::default()
+        }));
+        no_switch.push(other_path);
+        let mut no_result = no_driver.clone();
+        no_result.firmware_test = FirmwareTestRun::NotRun;
+        no_switch.push(no_result);
+        for case in &no_switch {
+            assert_eq!(case.experimental_fans(), ExperimentalFans::NotHere);
+            assert_eq!(case.other_fans(), None);
+        }
+        // Not a Lenovo.
+        let mut other_vendor = m.clone();
+        other_vendor.device.lenovo = false;
+        assert_eq!(other_vendor.experimental_fans(), ExperimentalFans::NotHere);
+        // The LenovoLegionLinux module bound at the start.
+        let bound = testing::laptop();
+        bound.bind_lll();
+        let mut lll = g2_model(&bound, Some(recognised.clone()));
+        lll.fans_opt_ins = Some(vec![choice.clone()]);
+        assert_eq!(lll.experimental_fans(), ExperimentalFans::NotHere);
+        assert_eq!(lll.other_fans(), None);
+        for case in [
+            untested,
+            blocked,
+            other_bios,
+            other_code,
+            other_type,
+            no_driver,
+            old_blocked,
+            other_vendor,
+            lll,
+        ] {
+            assert_eq!(case.experimental_fans_read(), FanSet::NONE);
+            assert_eq!(case.other_fans(), None);
+        }
+        // A firmware whose second fan reads the first one's speed: one fan.
+        let mirrored = testing::laptop_with(&SyntheticFirmware {
+            mirrored_fans: true,
+            ..SyntheticFirmware::new(Shape::G2)
+        });
+        let mut one = g2_model(&mirrored, Some(testing::recognised(&mirrored)));
+        one.fans_opt_ins = Some(vec![turned_on(&one)]);
+        assert_eq!(
+            one.experimental_fans(),
+            ExperimentalFans::On(FanSet::NONE.with(1))
+        );
+        assert_eq!(one.other_fans_shown(), 1);
+        assert_eq!(one.other_fans_numbers(), [1]);
+        assert!(one.other_fans_experimental());
+    }
+
+    /// The places kept for the experimental fans before the first reading are numbered as the
+    /// fans that are read: fans 1 and 4 where the second reads the first one's speed and the fourth
+    /// has code of its own. Both pages say that they are experimental; other fan speeds are not.
+    #[test]
+    fn experimental_fans_keep_their_numbers_and_say_what_they_are() {
+        use firmware_fans::testing;
+        use legion_control_core::fake::FakeLaptop;
+        let m = testing::turned_on(&testing::laptop(), testing::first_and_fourth());
+        let fans = FanSet::NONE.with(1).with(4);
+        assert_eq!(m.experimental_fans(), ExperimentalFans::On(fans));
+        assert_eq!(m.experimental_fans_read(), fans);
+        assert_eq!(m.other_fans_numbers(), [1, 4]);
+        assert_eq!(m.other_fans_shown(), 2);
+        assert!(m.other_fans_experimental());
+        // Elsewhere: the first two, or as many as the confirmation says; never experimental.
+        for model in ["83nn-linux-7.2", "82rg", "83f5-linux-7.2"] {
+            let other = UiModel::of_sysfs(FakeLaptop::new(model).sysfs());
+            assert_eq!(other.other_fans_numbers(), [1, 2], "{model}");
+            assert!(!other.other_fans_experimental(), "{model}");
+        }
+    }
+
+    /// Where the fan readings were confirmed (`FAN_READINGS_CONFIRMED`), and on the 82RG, the
+    /// experimental fan speeds change nothing, whatever the user chose and the test found: the
+    /// same source of fan speeds and the same words.
+    #[test]
+    fn confirmed_fans_and_the_82rg_keep_their_fans_and_words() {
+        use firmware_fans::testing;
+        use legion_control_core::fake::FakeLaptop;
+        let recognised = testing::recognised(&testing::laptop());
+        let (keys, _) = firmware_fans::recognised(&recognised).unwrap();
+        for model in [
+            "83nn-linux-7.2",
+            "83ky-linux-6.17",
+            "two-handlers-6.18",
+            "82rg",
+        ] {
+            let laptop = FakeLaptop::new(model);
+            let before = g2_model(&laptop, None);
+            let mut m = g2_model(&laptop, Some(recognised.clone()));
+            m.device.wmi_other_fans = true;
+            m.fans_opt_ins = Some(vec![FansOptIn {
+                machine_type: m.device.machine_type.clone().unwrap(),
+                bios: m.device.bios.clone().unwrap(),
+                keys: keys.clone(),
+            }]);
+            assert_eq!(m.experimental_fans(), ExperimentalFans::NotHere, "{model}");
+            assert_eq!(m.experimental_fans_read(), FanSet::NONE, "{model}");
+            assert_eq!(m.other_fans(), before.other_fans(), "{model}");
+            assert_eq!(m.other_fans_note(), before.other_fans_note(), "{model}");
+            if model == "82rg" {
+                assert_eq!(m.other_fans(), None);
+            } else {
+                assert_eq!(m.other_fans(), Some(OtherFans::Firmware), "{model}");
+                assert_eq!(
+                    m.other_fans_note(),
+                    strings::firmware_read_every(firmware_fans::EVERY),
+                    "{model}"
+                );
+            }
+        }
+    }
+
+    /// The experimental fan speeds decide nothing of the support list: on every fake laptop, its
+    /// answer, the case, the badge and the capabilities are the same with and without them turned
+    /// on (with a firmware test that recognises the fans), and the support list read again after
+    /// the app showed them is the one from before.
+    #[test]
+    fn experimental_fans_change_no_support_decision() {
+        use firmware_fans::testing;
+        use legion_control_core::fake::{FakeLaptop, Model};
+        let recognised = testing::recognised(&testing::laptop());
+        let (keys, _) = firmware_fans::recognised(&recognised).unwrap();
+        let names = Model::names();
+        assert_eq!(names.len(), 22);
+        let mut shown = Vec::new();
+        let mut newer_linux = Vec::new();
+        for model in &names {
+            let laptop = FakeLaptop::new(model);
+            let without = g2_model(&laptop, None);
+            let mut with = g2_model(&laptop, Some(recognised.clone()));
+            with.fans_opt_ins = Some(
+                with.device
+                    .machine_type
+                    .clone()
+                    .zip(with.device.bios.clone())
+                    .map(|(machine_type, bios)| FansOptIn {
+                        machine_type,
+                        bios,
+                        keys: keys.clone(),
+                    })
+                    .into_iter()
+                    .collect(),
+            );
+            match with.experimental_fans() {
+                ExperimentalFans::On(_) => shown.push(model.as_str()),
+                // "It needs Linux 7.0 or later" only where that is so.
+                ExperimentalFans::NoDriver => {
+                    assert!(with.device.linux_before_7, "{model}");
+                    newer_linux.push(model.as_str());
+                }
+                _ => {}
+            }
+            let support = |m: &UiModel| m.device.support.clone().unwrap();
+            assert_eq!(support(&with), support(&without), "{model}");
+            let case = support(&with).case();
+            assert_eq!(case, support(&without).case(), "{model}");
+            assert_eq!(
+                strings::case_badge(case),
+                strings::case_badge(support(&without).case()),
+                "{model}"
+            );
+            assert_eq!(with.caps, without.caps, "{model}");
+            assert_eq!(with.profile(), without.profile(), "{model}");
+            assert_eq!(
+                legion_control_core::support::of(laptop.sysfs()),
+                support(&without),
+                "{model}"
+            );
+        }
+        // Shown only where nothing else shows fan speeds and lenovo-wmi-other has fans: the two
+        // trees of the 83F5 on Linux 7.2 (the others have no fan of that driver, or another
+        // source of fan speeds).
+        assert_eq!(shown, ["83f5-linux-7.2", "wmi-other-battery-7.2"]);
+        // With that test, "it needs Linux 7.0 or later" only on the trees of older kernels whose
+        // lenovo-wmi-other has no fan; never on 7.0 or later (the 82WM and the 83LU on 7.3, the
+        // 82WQ on 7.0 have no fan of that driver either).
+        assert_eq!(newer_linux, ["83f5", "linux-6.12", "loq-bat1", "no-dgpu"]);
+    }
+
+    /// The switch turns them on and off; the choice is asked for a firmware test at the start
+    /// (once the service runs), only for this BIOS, and the metrics thread is told which fans it
+    /// may read.
+    #[test]
+    fn experimental_fans_are_turned_on_and_tested_at_the_start() {
+        use firmware_fans::testing;
+        let _context = main_context();
+        let laptop = testing::laptop();
+        let recognised = Arc::new(testing::recognised(&laptop));
+        let asked = |commands: &mut UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| *c == Command::RunFirmwareTest)
+                .count()
+        };
+        let two = FanSet::NONE.with(1).with(2);
+
+        // Turned on in an earlier session, for this BIOS.
+        let (ctrl, mut commands, _toasts) = controller();
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        let choice = {
+            let mut m = g2_model(&laptop, Some((*recognised).clone()));
+            m.device = ctrl.with_model(|c| c.device.clone());
+            turned_on(&m)
+        };
+        ctrl.on_fans_opt_ins(vec![choice.clone()]);
+        assert_eq!(asked(&mut commands), 0, "not without the service");
+        ctrl.on_event(connected());
+        assert_eq!(asked(&mut commands), 1, "asked at the start");
+        assert_eq!(
+            ctrl.0.fan_views.experimental(),
+            FanSet::NONE,
+            "not before the answer"
+        );
+        ctrl.on_event(DaemonEvent::FirmwareTest(Ok(recognised.clone())));
+        assert_eq!(
+            ctrl.with_model(UiModel::experimental_fans),
+            ExperimentalFans::On(two)
+        );
+        assert_eq!(ctrl.0.fan_views.experimental(), two);
+        ctrl.on_event(connected());
+        assert_eq!(asked(&mut commands), 0, "once");
+        // Off with the switch, and on again.
+        ctrl.set_experimental_fans(false);
+        assert_eq!(ctrl.with_model(|m| m.fans_opt_in().cloned()), None);
+        assert_eq!(ctrl.0.fan_views.experimental(), FanSet::NONE);
+        ctrl.set_experimental_fans(true);
+        assert_eq!(
+            ctrl.with_model(|m| m.fans_opt_in().cloned()),
+            Some(choice.clone())
+        );
+        assert_eq!(ctrl.0.fan_views.experimental(), two);
+        // The service gone: the result stays, so do the fans.
+        ctrl.on_event(DaemonEvent::Disconnected("stopped".into()));
+        assert_eq!(ctrl.0.fan_views.experimental(), two);
+
+        // A test that does not recognise them: the switch turns nothing on.
+        let (ctrl, mut commands, _toasts) = controller();
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        ctrl.on_event(connected());
+        ctrl.on_fans_opt_ins(Vec::new());
+        assert_eq!(asked(&mut commands), 0, "no choice: not asked");
+        ctrl.send(Command::RunFirmwareTest);
+        ctrl.on_event(DaemonEvent::FirmwareTest(Ok(Arc::new(testing::as_is(
+            &laptop,
+        )))));
+        ctrl.set_experimental_fans(true);
+        assert_eq!(ctrl.with_model(|m| m.fans_opt_in().cloned()), None);
+        assert_eq!(ctrl.0.fan_views.experimental(), FanSet::NONE);
+
+        // Turned on for another BIOS: not asked at the start, off, and the dialog says why.
+        let (ctrl, mut commands, _toasts) = controller();
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        ctrl.on_fans_opt_ins(vec![FansOptIn {
+            bios: "Q7CN94WW".into(),
+            ..choice
+        }]);
+        ctrl.on_event(connected());
+        assert_eq!(asked(&mut commands), 0);
+        assert!(ctrl.with_model(UiModel::experimental_fans_reset));
+        assert_eq!(ctrl.0.fan_views.experimental(), FanSet::NONE);
+    }
+
+    /// "Test my laptop": the service is asked once per session, only while it runs, and the dialog
+    /// learns how it went: an answer, a service without the method, a failure, or no service.
+    #[test]
+    fn the_firmware_test_is_asked_for_once() {
+        let _context = main_context();
+        let (ctrl, mut commands, toasts) = controller();
+        let run = || ctrl.with_model(|m| m.firmware_test.clone());
+        let asked = |commands: &mut UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| *c == Command::RunFirmwareTest)
+                .count()
+        };
+
+        // No service yet: nothing is asked.
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 0);
+        assert_eq!(run(), FirmwareTestRun::NotRun);
+
+        // A service without the method: it is older. A newer one may have it.
+        ctrl.on_event(connected());
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 1);
+        assert_eq!(run(), FirmwareTestRun::Running);
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 0, "asked once while it runs");
+        ctrl.on_event(DaemonEvent::FirmwareTest(Err(TestFailure::TooOld)));
+        assert_eq!(run(), FirmwareTestRun::ServiceTooOld);
+        ctrl.on_event(connected());
+        assert_eq!(run(), FirmwareTestRun::NotRun);
+
+        // A failure can be tried again.
+        ctrl.send(Command::RunFirmwareTest);
+        ctrl.on_event(DaemonEvent::FirmwareTest(Err(TestFailure::Failed(
+            "bad firmware test".into(),
+        ))));
+        assert_eq!(run(), FirmwareTestRun::Failed("bad firmware test".into()));
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 2);
+        assert_eq!(run(), FirmwareTestRun::Running);
+
+        // The service stops while it runs: no answer comes, and a late failure changes nothing.
+        ctrl.on_event(DaemonEvent::Disconnected("service stopped".into()));
+        assert_eq!(run(), FirmwareTestRun::NotRun);
+        ctrl.on_event(DaemonEvent::FirmwareTest(Err(TestFailure::Failed(
+            "no reply".into(),
+        ))));
+        assert_eq!(run(), FirmwareTestRun::NotRun);
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 0, "not without the service");
+
+        // The worker without a connection: like no service.
+        ctrl.on_event(connected());
+        ctrl.send(Command::RunFirmwareTest);
+        ctrl.on_event(DaemonEvent::FirmwareTest(Err(TestFailure::Unreachable)));
+        assert_eq!(run(), FirmwareTestRun::NotRun);
+
+        // The answer stays for the session, also while the service is away.
+        ctrl.send(Command::RunFirmwareTest);
+        let test = Arc::new(FirmwareTest {
+            engine: 1,
+            ..FirmwareTest::default()
+        });
+        ctrl.on_event(DaemonEvent::FirmwareTest(Ok(test.clone())));
+        assert_eq!(run(), FirmwareTestRun::Done(test.clone()));
+        ctrl.send(Command::RunFirmwareTest);
+        assert_eq!(asked(&mut commands), 2, "never again once answered");
+        ctrl.on_event(DaemonEvent::Disconnected("service stopped".into()));
+        ctrl.on_event(connected());
+        assert_eq!(run(), FirmwareTestRun::Done(test));
+        // It is no change of a setting: no message.
+        assert!(
+            toasts
+                .borrow()
+                .iter()
+                .all(|t| t.tone == ToastTone::Positive)
+        );
     }
 
     /// The CPU package power is a reading, which StateChanged does not announce: the app asks the

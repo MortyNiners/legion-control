@@ -6,14 +6,19 @@
 //!
 //! The worker outlives its bus connection: when the connection cannot be opened or is lost it
 //! reports [`DaemonEvent::BusLost`] and opens a new one on the next [`Command::Reconnect`].
+//!
+//! The firmware test ([`Command::RunFirmwareTest`]) is asked for when the user runs it, or at the
+//! start where the user turned on the experimental fan speeds for this machine type and BIOS and
+//! they need checking again. Its answer may take a while the first time, so it is awaited beside
+//! the other calls.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures_util::{FutureExt, StreamExt, select, stream::FuturesUnordered};
 use legion_control_core::{
-    BatteryMode, Capabilities, CustomLimit, FanCurve, GpuMode, GpuOverclock, PowerSourceModes,
-    State, ThermalMode, dbus::DaemonProxy, ids,
+    BatteryMode, Capabilities, CustomLimit, FanCurve, FirmwareTest, GpuMode, GpuOverclock,
+    PowerSourceModes, State, ThermalMode, dbus::DaemonProxy, ids,
 };
 use zbus::{Variant, proxy::CacheProperties};
 
@@ -45,6 +50,21 @@ pub enum Command {
     /// Fetch the state again, for its readings (the CPU package power), which StateChanged does
     /// not announce. Nothing is reported when it fails.
     ReadState,
+    /// Ask for the firmware test (GetFirmwareTest): the service reads its tables on the first
+    /// call of its lifetime and gives the same answer to every later one. Answered with
+    /// [`DaemonEvent::FirmwareTest`].
+    RunFirmwareTest,
+}
+
+/// Why the firmware test gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestFailure {
+    /// There is no connection to the system service.
+    Unreachable,
+    /// The service is older than its method GetFirmwareTest.
+    TooOld,
+    /// In the words of the service or of D-Bus, for the log.
+    Failed(String),
 }
 
 #[derive(Debug)]
@@ -65,6 +85,8 @@ pub enum DaemonEvent {
         command: Command,
         result: Result<(), Failure>,
     },
+    /// The answer to [`Command::RunFirmwareTest`].
+    FirmwareTest(Result<Arc<FirmwareTest>, TestFailure>),
 }
 
 #[derive(Clone)]
@@ -139,6 +161,10 @@ async fn worker(mut cmds: UnboundedReceiver<Command>, events: UnboundedSender<Da
                 None => return,
                 Some(Command::Reconnect) => break,
                 Some(Command::ReadState) => {}
+                Some(Command::RunFirmwareTest) => emit(
+                    &events,
+                    DaemonEvent::FirmwareTest(Err(TestFailure::Unreachable)),
+                ),
                 Some(command) => emit(
                     &events,
                     DaemonEvent::CommandDone {
@@ -196,6 +222,7 @@ impl Session {
         refresh(proxy, events).await;
 
         let mut inflight = FuturesUnordered::new();
+        let mut tests = FuturesUnordered::new();
         loop {
             select! {
                 cmd = cmds.next() => match cmd {
@@ -205,6 +232,7 @@ impl Session {
                         Ok(state) => emit(events, DaemonEvent::State(Box::new(state))),
                         Err(e) => tracing::debug!("GetState: {e}"),
                     },
+                    Some(Command::RunFirmwareTest) => tests.push(firmware_test(proxy).boxed_local()),
                     Some(command) => inflight.push(
                         async move {
                             if self.will_prompt().await {
@@ -240,6 +268,9 @@ impl Session {
                         }
                     }
                     emit(events, DaemonEvent::CommandDone { command, result });
+                },
+                answer = tests.select_next_some() => {
+                    emit(events, DaemonEvent::FirmwareTest(answer));
                 },
             }
         }
@@ -289,6 +320,32 @@ trait Authority {
 async fn fetch_state(proxy: &DaemonProxy<'_>) -> Result<State, String> {
     let json = proxy.get_state().await.map_err(describe)?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+/// Asks for the firmware test. A service without the method answers UnknownMethod: it is older.
+async fn firmware_test(proxy: &DaemonProxy<'_>) -> Result<Arc<FirmwareTest>, TestFailure> {
+    let json = proxy.get_firmware_test().await.map_err(test_failure)?;
+    serde_json::from_str(&json)
+        .map(Arc::new)
+        .map_err(|e| TestFailure::Failed(format!("bad firmware test: {e}")))
+}
+
+fn test_failure(e: zbus::Error) -> TestFailure {
+    let unknown = match &e {
+        zbus::Error::MethodError(name, ..) => unknown_method(name.as_str()),
+        zbus::Error::FDO(e) => matches!(**e, zbus::fdo::Error::UnknownMethod(_)),
+        _ => false,
+    };
+    if unknown {
+        TestFailure::TooOld
+    } else {
+        TestFailure::Failed(describe(e))
+    }
+}
+
+/// The error of a call to a method the service does not have.
+fn unknown_method(error: &str) -> bool {
+    error == "org.freedesktop.DBus.Error.UnknownMethod"
 }
 
 /// Fetches capabilities and state. The method call D-Bus-activates the service when it is
@@ -367,7 +424,7 @@ async fn call(proxy: &DaemonProxy<'_>, command: Command) -> Result<(), Failure> 
                 modes.on_battery.code()
             )
         ),
-        Command::Reconnect | Command::ReadState => return Ok(()),
+        Command::Reconnect | Command::ReadState | Command::RunFirmwareTest => return Ok(()),
     };
     result.map(|_| ()).map_err(|e| match &e {
         zbus::Error::MethodError(name, ..) if name.as_str().ends_with(".NotAuthorized") => {
@@ -400,6 +457,44 @@ mod tests {
     use legion_control_core::ThermalMode;
 
     use super::*;
+
+    /// A service older than GetFirmwareTest says so with UnknownMethod; other errors are failures.
+    #[test]
+    fn an_old_service_is_told_from_a_failure() {
+        assert!(unknown_method("org.freedesktop.DBus.Error.UnknownMethod"));
+        assert!(!unknown_method("org.freedesktop.DBus.Error.NoReply"));
+        assert!(!unknown_method(
+            "io.github.legioncontrol.Daemon1.Error.Failed"
+        ));
+        let fdo = |e| zbus::Error::FDO(Box::new(e));
+        assert_eq!(
+            test_failure(fdo(zbus::fdo::Error::UnknownMethod("no".into()))),
+            TestFailure::TooOld
+        );
+        assert!(matches!(
+            test_failure(fdo(zbus::fdo::Error::NoReply("gone".into()))),
+            TestFailure::Failed(_)
+        ));
+        // The same names as a plain method error, as another bus library may give them.
+        let call =
+            zbus::Message::method_call("/io/github/legioncontrol/Daemon1", "GetFirmwareTest")
+                .build(&())
+                .unwrap();
+        let method_error = |name: &str| {
+            let reply = zbus::Message::error(&call.header(), name)
+                .build(&("no",))
+                .unwrap();
+            zbus::Error::MethodError(name.try_into().unwrap(), Some("no".into()), reply)
+        };
+        assert_eq!(
+            test_failure(method_error("org.freedesktop.DBus.Error.UnknownMethod")),
+            TestFailure::TooOld
+        );
+        assert_eq!(
+            test_failure(method_error("io.github.legioncontrol.Error.Io")),
+            TestFailure::Failed("no".into())
+        );
+    }
 
     #[test]
     fn wire_names_match_contract() {

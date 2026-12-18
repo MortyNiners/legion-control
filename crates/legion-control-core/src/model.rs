@@ -23,6 +23,43 @@ fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<V
         .collect())
 }
 
+/// `Vec<T>` that skips elements it cannot understand, and is empty when it is not a list.
+fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|x| serde_json::from_value(x).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// A value that becomes its default when it is of another type.
+fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
+}
+
+/// A count: a larger number saturates, anything but a number is 0.
+fn lenient_u32<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::Number(n) => match (n.as_u64(), n.as_f64()) {
+            (Some(n), _) => u32::try_from(n).unwrap_or(u32::MAX),
+            (None, Some(f)) if f >= 0.0 => {
+                if f >= f64::from(u32::MAX) {
+                    u32::MAX
+                } else {
+                    f as u32
+                }
+            }
+            _ => 0,
+        },
+        _ => 0,
+    })
+}
+
 /// Firmware thermal / performance mode. The kernel's name for each depends on the driver
 /// ([`crate::profiles`]); the firmware's Extreme mode is deliberately not one of them.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -892,6 +929,317 @@ pub enum ControlError {
     NotAuthorized,
     #[error("kernel interface failed: {0}")]
     Io(String),
+}
+
+// The firmware test ([`crate::fwtest`], `GetFirmwareTest`). Every value is derived from the
+// firmware's code and is the same on every laptop with this BIOS and the same tables loaded (the
+// SSDTs the firmware loads at run time may depend on the BIOS settings): hashes of normalised
+// code, NameSegs of the fields that code uses, and values from fixed lists. No byte of a table,
+// no value of a `Name` and no memory address is in it. Like the rest of the model it is lenient:
+// a value of a newer service that this side does not know becomes `Unknown` (or its default).
+
+/// What the firmware test found.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct FirmwareTest {
+    /// The version of the analysis: hashes of another engine are other hashes.
+    #[serde(deserialize_with = "lenient_u32")]
+    pub engine: u32,
+    #[serde(deserialize_with = "lenient")]
+    pub tables: TableFacts,
+    #[serde(deserialize_with = "lenient_list")]
+    pub interfaces: Vec<InterfaceFacts>,
+    #[serde(deserialize_with = "lenient_list")]
+    pub functions: Vec<FunctionResult>,
+    #[serde(deserialize_with = "lenient_list")]
+    pub keys: Vec<KeyResult>,
+    /// The second fan's code is the first one's: the app shows one fan.
+    #[serde(rename = "fans_mirrored", deserialize_with = "lenient")]
+    pub mirrored_fans: bool,
+}
+
+impl FirmwareTest {
+    /// The result for one function of the catalogue.
+    pub fn function(&self, function: FirmwareFunction) -> Option<&FunctionResult> {
+        self.functions.iter().find(|f| f.function == function)
+    }
+
+    /// The result for one key (`FAN.7.0`, `OTHER.17.04030001` …).
+    pub fn key(&self, key: &str) -> Option<&KeyResult> {
+        self.keys.iter().find(|k| k.key == key)
+    }
+}
+
+/// How many tables were read.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TableFacts {
+    /// `DSDT` and `SSDTn` read, the dynamic ones included.
+    #[serde(deserialize_with = "lenient_u32")]
+    pub count: u32,
+    /// Of those, the SSDTs the firmware loaded at run time.
+    #[serde(deserialize_with = "lenient_u32")]
+    pub dynamic: u32,
+    /// Tables that could not be read or are not whole: then every key is `unreadable`.
+    #[serde(deserialize_with = "lenient_u32")]
+    pub unreadable: u32,
+    #[serde(deserialize_with = "lenient")]
+    pub unparsed_bytes: UnparsedBytes,
+}
+
+/// How many bytes between declarations could not be decoded, in classes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnparsedBytes {
+    #[serde(rename = "0")]
+    None,
+    #[serde(rename = "<1k")]
+    Below1k,
+    #[serde(rename = "<64k")]
+    Below64k,
+    #[serde(rename = "more")]
+    More,
+    #[default]
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+impl UnparsedBytes {
+    pub fn of(bytes: u64) -> Self {
+        match bytes {
+            0 => Self::None,
+            1..1024 => Self::Below1k,
+            1024..65536 => Self::Below64k,
+            _ => Self::More,
+        }
+    }
+}
+
+/// One WMI GUID of the catalogue that the firmware declares.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct InterfaceFacts {
+    #[serde(deserialize_with = "lenient")]
+    pub guid: String,
+    /// The two characters of its handler's name (`WM<object>`, `WQ<object>`).
+    #[serde(deserialize_with = "lenient_opt")]
+    pub object: Option<String>,
+    /// The NameSeg of the ACPI device that declares it.
+    #[serde(deserialize_with = "lenient_opt")]
+    pub device: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub source: MapSource,
+    /// Declared more than once: the kernel cannot call it by GUID.
+    #[serde(deserialize_with = "lenient")]
+    pub duplicated: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub handler: HandlerFact,
+}
+
+/// Where the GUID's device and object id come from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MapSource {
+    /// The kernel's WMI devices.
+    Live,
+    /// The `_WDG` buffer of the tables.
+    Static,
+    /// The kernel's WMI devices, with no `_WDG` record of it in the tables (the `_WDG` is a
+    /// method): its flags are not known, and the call is analysed with a buffer as its input.
+    MethodLiveOnly,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// Whether the GUID's handler method is in the tables.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandlerFact {
+    Found,
+    Missing,
+    Unparsed,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The functions of the catalogue (`fwtest::catalogue`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum FirmwareFunction {
+    FanRpm,
+    EcTemp,
+    ModeReadout,
+    AdapterReadout,
+    FanCurve,
+    FanMax,
+    Overdrive,
+    SuperKeyLock,
+    TouchpadLock,
+    CustomLimits,
+    GpuLimits,
+    Mux,
+    OcTable,
+    IgpuOnly,
+    HybridAuto,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the test says of a key, a path or a function.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    /// The code is a version Legion Control knows as a getter, and passes the property check.
+    Recognised,
+    /// A version Legion Control knows and never calls.
+    KnownAvoid,
+    /// Not a known version, but it passes the property check. Report data only.
+    Similar,
+    Different,
+    /// Not in this firmware: no GUID, no handler, or nothing for this call.
+    Missing,
+    /// Code on the way could not be decoded or followed.
+    Unparsed,
+    /// The GUID or the handler is declared more than once, or only at run time.
+    Ambiguous,
+    /// The tables could not be read whole.
+    Unreadable,
+    /// Not a firmware function.
+    NotApplicable,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a key is `unparsed` (or `unreadable`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Incomplete {
+    /// Bytes on the way could not be decoded.
+    Unparsed,
+    /// A name on the way is not found, or not defined once and for sure.
+    Unresolved,
+    /// A method called may not be followed (only `External`, defined twice …).
+    Closure,
+    /// A limit of the analysis was reached.
+    TooComplex,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The family of firmware of a path of the catalogue: G0 GameZone only, G1 the fan, CPU and
+/// GPU methods, G2 "Other". A function that only GameZone has is G0.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Generation {
+    G0,
+    G1,
+    G2,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The result of one function.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct FunctionResult {
+    #[serde(deserialize_with = "lenient")]
+    pub function: FirmwareFunction,
+    /// The verdict of the function's best path. It says nothing of its other paths: a reader
+    /// that calls one path's code checks that path's keys.
+    #[serde(deserialize_with = "lenient")]
+    pub verdict: Verdict,
+    /// The family of the path the verdict comes from, when one has code.
+    #[serde(deserialize_with = "lenient_opt")]
+    pub generation: Option<Generation>,
+    /// The id of the known version (`g2-fan-a`), when the verdict comes from the known table.
+    #[serde(deserialize_with = "lenient_opt")]
+    pub implementation: Option<String>,
+}
+
+/// What the property check found of mutexes on the code of a key.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MutexFact {
+    /// No mutex is acquired or released.
+    Unused,
+    Balanced,
+    MayHold,
+    ReleaseUnheld,
+    MayBlockForever,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The kind of an object the code notifies.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotifyKind {
+    Device,
+    ThermalZone,
+    Processor,
+    #[serde(other)]
+    Other,
+}
+
+/// The result of one key: one concrete call (`FAN.7.0`, `GZ.45` …), or a setter checked without
+/// its input.
+///
+/// The facts from `mutex` on are those of the code; a key without code (no `path`: missing,
+/// ambiguous, unparsed, unreadable) has none, and no `mutex`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct KeyResult {
+    #[serde(deserialize_with = "lenient")]
+    pub key: String,
+    #[serde(deserialize_with = "lenient")]
+    pub verdict: Verdict,
+    #[serde(deserialize_with = "lenient_opt")]
+    pub reason: Option<Incomplete>,
+    /// The path hash (32 hex digits): of the code this call runs, normalised.
+    #[serde(deserialize_with = "lenient_opt")]
+    pub path: Option<String>,
+    /// The shape hash: as the path, but with the helpers it calls left out.
+    #[serde(deserialize_with = "lenient_opt")]
+    pub shape: Option<String>,
+    #[serde(deserialize_with = "lenient_opt")]
+    pub implementation: Option<String>,
+    /// `None` when there is no code to check.
+    #[serde(
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mutex: Option<MutexFact>,
+    #[serde(deserialize_with = "lenient_list")]
+    pub notifies: Vec<NotifyKind>,
+    /// NameSegs of the fields read and written.
+    #[serde(deserialize_with = "lenient_list")]
+    pub reads: Vec<String>,
+    #[serde(deserialize_with = "lenient_list")]
+    pub writes: Vec<String>,
+    /// SystemIO ports, `0xB2`.
+    #[serde(deserialize_with = "lenient_list")]
+    pub io_ports: Vec<String>,
+    /// The longest a path of the code sleeps, in milliseconds (rounded up).
+    #[serde(deserialize_with = "lenient_u32")]
+    pub sleeps_ms: u32,
+    /// A local may be read before it is assigned.
+    #[serde(deserialize_with = "lenient")]
+    pub uninit: bool,
+    /// A loop other than a `Switch` stays.
+    #[serde(rename = "loop", deserialize_with = "lenient")]
+    pub loops: bool,
+    /// A condition on the call's arguments stayed unknown.
+    #[serde(deserialize_with = "lenient")]
+    pub dispatch_unfolded: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub writes_arg: bool,
+    /// The known table says getter, but the property check fails: a generator bug.
+    #[serde(deserialize_with = "lenient")]
+    pub known_but_unsafe: bool,
 }
 
 #[cfg(test)]

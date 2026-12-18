@@ -170,6 +170,16 @@ pub const FW_TYPE_INTEGER: &str = "integer";
 pub const CPU_PACKAGE_SENSORS: [(&str, &str); 2] =
     [("k10temp", "Tctl"), ("coretemp", "Package id 0")];
 
+/// The firmware's ACPI tables, mode 0400 (root only): only the service's firmware test reads
+/// them, and of them only `DSDT` and `SSDTn` ([`crate::fwtest::sources`]).
+pub const ACPI_TABLES: &str = "/sys/firmware/acpi/tables";
+/// The SSDTs the firmware loaded at run time (`SSDTn`, also 0400).
+pub const ACPI_TABLES_DYNAMIC: &str = "/sys/firmware/acpi/tables/dynamic";
+/// One link per WMI device (`<GUID>`, `<GUID>-N` when a GUID is declared more than once), to its
+/// device below its PNP0C14 ACPI device. World-readable: `guid`, `object_id`, `notify_id`,
+/// `instance_count`, and `firmware_node/path` of the PNP0C14 device ([`crate::fwtest::wmi_map`]).
+pub const WMI_DEVICES: &str = "/sys/bus/wmi/devices";
+
 /// Input class devices, for the touchpad-lock guard (is another mouse connected?).
 pub const INPUT_CLASS: &str = "/sys/class/input";
 

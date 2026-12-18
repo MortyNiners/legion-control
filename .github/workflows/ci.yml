@@ -34,7 +34,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl \
-            build-essential pkg-config libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils
+            build-essential pkg-config libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils \
+            python3
           useradd --create-home ci
           printf '%s\n' '#!/bin/sh' \
             'exec runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" "$@"' \
@@ -63,6 +64,55 @@ jobs:
           appstreamcli validate --no-net data/io.github.legioncontrol.LegionControl.metainfo.xml
       - name: Kernel module against a simulated firmware
         run: as-ci kernel/tests/run.sh
+      # Breaks each safety check of the module in turn; fails if the test above misses one.
+      - name: Kernel module, every broken safety check is caught
+        run: as-ci python3 -I kernel/tests/mutate.py
+
+  # Installs, updates and removes the package in sandboxes, as apt would, with and without Secure
+  # Boot, kernel headers and the rest. Its failure does not hold a release back: the sandboxes depend
+  # on how GitHub sets up its machines.
+  maintainer-scripts:
+    name: Debian package maintainer scripts
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # The maintainer scripts' test runs each step in a bubblewrap sandbox, as the user "ci". Inside
+    # Docker that needs four things relaxed, and only these: no seccomp filter (it blocks the new
+    # namespaces), no AppArmor profile (it blocks mounts), /proc and /sys not masked (a new /proc is
+    # refused while parts of the old one are hidden), and MAC_ADMIN, with which the step before that
+    # test lets a plain user make such a sandbox (the runner's Ubuntu refuses it by default).
+    container:
+      image: ubuntu:26.04
+      options: >-
+        --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+        --security-opt systempaths=unconfined --cap-add MAC_ADMIN
+    steps:
+      - name: Build dependencies, and a user to build as
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl \
+            build-essential pkg-config libgtk-4-dev libadwaita-1-dev python3 bubblewrap dkms systemd
+          useradd --create-home ci
+          printf '%s\n' '#!/bin/sh' \
+            'exec runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" "$@"' \
+            >/usr/local/bin/as-ci
+          chmod 0755 /usr/local/bin/as-ci
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          chown -R ci: "$GITHUB_WORKSPACE"
+          as-ci sh -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --no-modify-path --profile minimal'
+      # The runner is a virtual machine of this job alone, gone when it ends.
+      - name: Allow sandboxes of a plain user
+        run: |
+          restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e $restrict ]; then echo 0 >$restrict; fi
+          as-ci bwrap --unshare-all --uid 0 --gid 0 --ro-bind / / --proc /proc true
+      - name: Debian package maintainer scripts
+        run: |
+          as-ci packaging/deb/build.sh "$GITHUB_WORKSPACE/target/deb"
+          as-ci packaging/deb/tests/maintainer-scripts.sh \
+            "$GITHUB_WORKSPACE"/target/deb/legion-control_*_amd64.deb
 
   # Ubuntu 26.04's own Rust (the version Cargo.toml's rust-version promises, or newer) builds it too.
   distribution-rust:

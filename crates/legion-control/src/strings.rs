@@ -229,6 +229,11 @@ texts! {
     /// lenovo-wmi-other is a Linux driver's name; keep it.
     pub const FIRMWARE_FANS_MISSING_TIP: &str = "Fan speeds come from the kernel’s lenovo-wmi-other \
          driver (Linux 7.0 and newer), which reports none on this laptop";
+    /// Tooltip of fan speeds that the user turned on as experimental (in the dialog “Test my
+    /// laptop”), and the note under them in the Dashboard's Fans panel; how often they are read
+    /// follows on its own line. Legion Control is the name of this app.
+    pub const FAN_SPEEDS_EXPERIMENTAL_NOTE: &str = "Experimental: recognised in this laptop’s \
+         firmware, not tested with Legion Control on this model.";
 }
 
 /// A fan by the number the kernel gives it, which does not say what it cools: above its speed,
@@ -464,7 +469,10 @@ pub fn could_not_change(command: Command) -> &'static str {
         Command::SetGpuMode(_) => tr!("Couldn’t change GPU mode"),
         Command::SetGpuOverclock(_) => tr!("Couldn’t change GPU overclock"),
         Command::SetPowerSourceModes(_) => tr!("Couldn’t change automatic mode switching"),
-        Command::Reconnect | Command::ReadState => SERVICE_START_FAILED(),
+        // Not changes: no message names them (the firmware test answers in its dialog).
+        Command::Reconnect | Command::ReadState | Command::RunFirmwareTest => {
+            SERVICE_START_FAILED()
+        }
     }
 }
 
@@ -635,6 +643,9 @@ texts! {
     /// Button: opens a dialog with what the app reads about the laptop, to post it on GitHub. The dots say
     /// that a dialog opens.
     pub const SEND_MODEL_DATA_DIALOG: &str = "Send my model’s data…";
+    /// Button: opens a dialog that checks the laptop's firmware against the versions the app knows,
+    /// without changing anything. The dots say that a dialog opens.
+    pub const TEST_MY_LAPTOP_BUTTON: &str = "Test my laptop…";
     /// Badge: the laptop runs the firmware's Extreme thermal mode, turned on by another program.
     pub const EXTREME_MODE: &str = "Extreme mode";
 }

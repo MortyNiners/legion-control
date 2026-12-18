@@ -15,6 +15,11 @@
 //!   temperature the same way, while the capabilities allow it and everything is as the support
 //!   list asks, checked again each time, and only while the module is still the load whose `force`
 //!   the service read (`Capabilities::lll_instance`, [`super::lll_sensors`]).
+//!   Elsewhere, on a machine type our kernel module does not know, it reads the fans of
+//!   `lenovo-wmi-other` as experimental the same way, but only those the app allows
+//!   (`FanViews::experimental`: the user turned them on and the firmware test of this boot
+//!   recognised their code), and not while the LenovoLegionLinux module is bound (checked again
+//!   each time).
 //!   While the daemon is not running it also reads the current settings and capabilities,
 //!   read-only, through [`legion_control_core::read::Sysfs`], the same code the daemon uses. The
 //!   thermal mode is a firmware call: without our kernel module it is read every
@@ -40,7 +45,8 @@ use std::{
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gtk::{gio, prelude::*};
 use legion_control_core::{
-    BatteryInfo, Capabilities, DgpuPower, GpuBootMode, GpuMode, PowerSource, State, ids, lll,
+    BatteryInfo, Capabilities, DgpuPower, GpuBootMode, GpuMode, PowerSource, State, ids,
+    lll::{self, Lll},
     paths,
     profiles::{self, MODE_INTERVAL, ModeReading},
     read::{self, Sysfs},
@@ -99,8 +105,8 @@ pub struct Sample {
     pub dgpu_awake: Option<DgpuAwake>,
     /// `None` when the `legion_control` hwmon device is absent (driver not loaded).
     pub fans: Option<[u32; 2]>,
-    /// The fans of `lenovo-wmi-other` where its owner tested them, while a page that shows them
-    /// can be seen; empty without the kernel's device.
+    /// The fans of `lenovo-wmi-other` where its owner tested them, or the experimental ones the
+    /// app allows, while a page that shows them can be seen; empty without the kernel's device.
     pub firmware_fans: Option<Vec<FirmwareFan>>,
     /// The LenovoLegionLinux module is loaded, but not as the load whose sensors the capabilities
     /// allow: it was loaded again after the service read its `force`, so nothing of it is read
@@ -258,6 +264,10 @@ struct Sampler {
     /// and the fans of `lenovo-wmi-other` are not read instead (decided once, from the support
     /// list); whether they may be read now is asked at each sample.
     lll: Option<&'static support::LllSensors>,
+    /// The hwmon device of `lenovo-wmi-other` for the experimental fans, only where neither our
+    /// kernel module nor the support list's fan speeds are used (decided once); which fans may be
+    /// read is asked at each sample ([`FanViews::experimental`]).
+    experimental: Option<Hwmon>,
     /// Whether a page that shows those can be seen.
     fan_views: FanViews,
     cpufreq: Vec<PathBuf>,
@@ -287,6 +297,8 @@ impl Sampler {
             .firmware_fans()
             .then(|| Hwmon::new(sysfs.path(paths::HWMON_ROOT), &[firmware_fans::CHIP]));
         let lll = support.lll_confirmed().filter(|_| firmware.is_none());
+        let experimental = (!support.firmware_fans() && !support.module)
+            .then(|| Hwmon::new(sysfs.path(paths::HWMON_ROOT), &[firmware_fans::CHIP]));
         Self {
             sysfs,
             prev_cpu: None,
@@ -299,6 +311,7 @@ impl Sampler {
             module,
             firmware,
             lll,
+            experimental,
             fan_views,
             cpufreq,
             installed_memory: installed_memory(),
@@ -353,7 +366,7 @@ impl Sampler {
             Some(fans) => (Some(fans), None),
             None => match self.lll_sensors(dgpu == DgpuPower::Active) {
                 Some(reading) => (Some(reading.fans), reading.gpu_c),
-                None => (None, None),
+                None => (self.experimental_fans(), None),
             },
         };
         let ec_gpu_temp = ec_gpu_temp.or(lll_gpu_temp);
@@ -433,10 +446,46 @@ impl Sampler {
             return Some(Vec::new());
         };
         // Some drivers wake the hardware to answer.
-        if fs::canonicalize(dir).is_ok_and(|device| firmware_fans::parent_suspended(&device)) {
+        if device_suspended(dir) {
             return Some(firmware_fans::read_fans(dir, |_| None));
         }
         Some(firmware_fans::read_fans(dir, firmware_fans::read_shared))
+    }
+
+    /// The experimental fans of `lenovo-wmi-other`: only on a machine type our kernel module does
+    /// not know and without the support list's fan speeds, only the fans the app allows
+    /// ([`FanViews::experimental`], none unless the user turned them on and the firmware test of
+    /// this boot recognised their code), only while a page that shows them can be seen, and not
+    /// while the LenovoLegionLinux module is bound or its sensors are read (checked again now,
+    /// links only). Through the app's one cache, never while the device sleeps.
+    fn experimental_fans(&mut self) -> Option<Vec<FirmwareFan>> {
+        self.experimental_fans_through(firmware_fans::read_shared, device_suspended)
+    }
+
+    /// [`Self::experimental_fans`], each file through `read`, and whether the hwmon device in a
+    /// folder sleeps through `suspended`.
+    fn experimental_fans_through(
+        &mut self,
+        read: impl FnMut(&Path) -> Option<String>,
+        suspended: impl FnOnce(&Path) -> bool,
+    ) -> Option<Vec<FirmwareFan>> {
+        let hwmon = self.experimental.as_mut()?;
+        let fans = self.fan_views.experimental();
+        if fans.is_empty() || !self.fan_views.any() {
+            return None;
+        }
+        if self.fan_views.lll_load().is_some() || Lll::detect(&self.sysfs).bound() {
+            return None;
+        }
+        let Some(dir) = hwmon.dir() else {
+            return Some(Vec::new());
+        };
+        let wanted = |number| fans.contains(number);
+        // Some drivers wake the hardware to answer: no file of the fans while it sleeps.
+        if suspended(dir) {
+            return Some(firmware_fans::read_fans_of(dir, wanted, |_| None));
+        }
+        Some(firmware_fans::read_fans_of(dir, wanted, read))
     }
 
     /// The fan speeds and the GPU's temperature of the LenovoLegionLinux module: only where that
@@ -522,6 +571,12 @@ impl Sampler {
         let khz: Vec<f64> = self.cpufreq.iter().filter_map(read_num::<f64>).collect();
         (!khz.is_empty()).then(|| khz.iter().sum::<f64>() / khz.len() as f64 / 1e6)
     }
+}
+
+/// The hwmon device in `dir`, or one of its parents, is runtime-suspended
+/// ([`firmware_fans::parent_suspended`]).
+fn device_suspended(dir: &Path) -> bool {
+    fs::canonicalize(dir).is_ok_and(|device| firmware_fans::parent_suspended(&device))
 }
 
 fn find_hwmon(root: &Path, name: &str) -> Option<PathBuf> {
@@ -737,7 +792,15 @@ pub fn device_info(sysfs: &Sysfs) -> DeviceInfo {
         has_dgpu: dgpu.is_some() || known,
         nvidia_dgpu: dgpu.as_deref().is_some_and(gpu_awake::is_nvidia),
         machine_type: sysfs.machine_type(),
+        bios: read(sysfs.path(paths::DMI_BIOS_VERSION)).filter(|b| !b.is_empty()),
         lenovo: read(sysfs.path(paths::DMI_SYS_VENDOR)).as_deref() == Some("LENOVO"),
+        // Lists the folder of lenovo-wmi-other's hwmon device only: no firmware call.
+        wmi_other_fans: find_hwmon(&sysfs.path(paths::HWMON_ROOT), firmware_fans::CHIP)
+            .is_some_and(|dir| firmware_fans::has_fans(&dir)),
+        linux_before_7: sysfs
+            .kernel_release()
+            .and_then(|release| read::parse_kernel_version(&release))
+            .is_some_and(|version| version < (7, 0)),
         support: Some(sysfs.support()),
         // Reads the handlers' names and lists only, no mode.
         desktop_performance_is_extreme: sysfs.profiles().is_extreme(profiles::PERFORMANCE),
@@ -1083,6 +1146,280 @@ mod tests {
         assert_eq!(sampler.sample(true).firmware_fans, Some(Vec::new()));
         views.set(FanView::Performance, false);
         assert_eq!(sampler.sample(true).firmware_fans, None);
+    }
+
+    /// The experimental fans of `lenovo-wmi-other`, on the laptop with a synthetic G2 firmware:
+    /// nothing is read while the app allows no fan (no choice of the user, a firmware test that
+    /// did not recognise them, a BIOS or code that changed: see `UiModel::experimental_fans`),
+    /// while no page that shows them can be seen, or while the LenovoLegionLinux module is bound;
+    /// with every gate, only the fans allowed, only `fanN_input` and `fanN_max`, each at most every
+    /// 5 seconds through the one cache.
+    #[test]
+    fn experimental_fans_only_as_allowed_and_on_screen() {
+        use firmware_fans::{FanSet, FanView, Throttle, testing};
+        let laptop = testing::laptop();
+        // Fans whose calls the test did not check: never read here.
+        let hwmon = "/sys/class/hwmon/hwmon7";
+        laptop.put(&format!("{hwmon}/fan3_input"), "2800");
+        laptop.put(&format!("{hwmon}/fan4_input"), "3000");
+        laptop.put(&format!("{hwmon}/fan4_max"), "6000");
+        let views = FanViews::default();
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+        assert!(sampler.experimental.is_some());
+        assert!(sampler.firmware.is_none());
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut throttle = Throttle::default();
+        let mut read = |sampler: &mut Sampler, at| {
+            let mut names = Vec::new();
+            let fans = sampler.experimental_fans_through(
+                |path| {
+                    throttle.read(path, at, |path| {
+                        names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                        legion_control_core::read::read_trimmed(path)
+                    })
+                },
+                |_| false,
+            );
+            let numbers = fans.map(|fans| fans.iter().map(|f| f.number).collect::<Vec<_>>());
+            (numbers, names)
+        };
+        let nothing = (None, Vec::<String>::new());
+        // No fan allowed: nothing, also on screen.
+        views.set(FanView::Dashboard, true);
+        views.set(FanView::Performance, true);
+        assert_eq!(read(&mut sampler, ms(0)), nothing);
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+        // Allowed, out of sight: nothing.
+        let two = FanSet::NONE.with(1).with(2);
+        views.allow_experimental(two);
+        views.set(FanView::Dashboard, false);
+        views.set(FanView::Performance, false);
+        assert_eq!(read(&mut sampler, ms(0)), nothing);
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+        // On screen: the two fans, their speed and top speed only.
+        views.set(FanView::Performance, true);
+        let both = ["fan1_input", "fan1_max", "fan2_input", "fan2_max"];
+        assert_eq!(
+            read(&mut sampler, ms(0)),
+            (Some(vec![1, 2]), both.map(str::to_owned).to_vec())
+        );
+        // Within 5 seconds from the cache, then read again.
+        assert_eq!(read(&mut sampler, ms(4999)), (Some(vec![1, 2]), Vec::new()));
+        assert_eq!(read(&mut sampler, ms(5000)).1, both);
+        let fan = |number, rpm, max| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: Some(max),
+        };
+        assert_eq!(
+            sampler.sample(true).firmware_fans,
+            Some(vec![fan(1, 2400, 5000), fan(2, 2600, 5200)])
+        );
+        // One fan (the second reads the first one's speed), or a fourth one the test recognised.
+        views.allow_experimental(FanSet::NONE.with(1));
+        assert_eq!(read(&mut sampler, ms(10_000)).1, ["fan1_input", "fan1_max"]);
+        views.allow_experimental(two.with(4));
+        assert_eq!(
+            read(&mut sampler, ms(15_000)),
+            (
+                Some(vec![1, 2, 4]),
+                [
+                    "fan1_input",
+                    "fan1_max",
+                    "fan2_input",
+                    "fan2_max",
+                    "fan4_input",
+                    "fan4_max"
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            )
+        );
+        views.allow_experimental(two);
+        // While the sensors of the LenovoLegionLinux module may be read, those go first.
+        views.allow_lll(Some(1));
+        assert_eq!(read(&mut sampler, ms(20_000)), nothing);
+        views.allow_lll(None);
+        // The LenovoLegionLinux module bound after the start: nothing, at once.
+        laptop.bind_lll();
+        assert_eq!(read(&mut sampler, ms(20_000)), nothing);
+        assert_eq!(sampler.sample(true).firmware_fans, None);
+    }
+
+    /// While the hwmon device of `lenovo-wmi-other` or one of its parents sleeps
+    /// (runtime-suspended), the experimental fans are there without a value and none of their
+    /// files is read: some drivers wake the hardware to answer. Awake again, they are read.
+    #[test]
+    fn experimental_fans_are_not_read_while_the_device_sleeps() {
+        use firmware_fans::{FanSet, FanView, testing};
+        let laptop = testing::laptop();
+        let views = FanViews::default();
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+        views.set(FanView::Dashboard, true);
+        views.allow_experimental(FanSet::NONE.with(1).with(2));
+        let read = |sampler: &mut Sampler, sleeping: bool| {
+            let mut names = Vec::new();
+            let mut asked = None;
+            let fans = sampler.experimental_fans_through(
+                |path| {
+                    names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    legion_control_core::read::read_trimmed(path)
+                },
+                |dir| {
+                    asked = Some(dir.to_path_buf());
+                    sleeping
+                },
+            );
+            (fans, names, asked)
+        };
+        let unread = |number| FirmwareFan {
+            number,
+            rpm: None,
+            max: None,
+        };
+        let (fans, names, asked) = read(&mut sampler, true);
+        let hwmon = laptop.sysfs().path("/sys/class/hwmon/hwmon7");
+        assert_eq!(asked.as_deref(), Some(hwmon.as_path()), "its own folder");
+        assert_eq!(fans, Some(vec![unread(1), unread(2)]));
+        assert!(names.is_empty(), "{names:?}");
+        let (fans, names, _) = read(&mut sampler, false);
+        assert_eq!(fans.map(|f| f.len()), Some(2));
+        assert_eq!(names, ["fan1_input", "fan1_max", "fan2_input", "fan2_max"]);
+    }
+
+    /// From the app's gates to what the Dashboard and the Performance page read, on the laptop
+    /// with a synthetic G2 firmware, both pages on screen: without the user's choice, with a
+    /// firmware test that does not recognise the fans, with another BIOS or other code than when
+    /// they were turned on, or with the LenovoLegionLinux module bound, no file of
+    /// `lenovo-wmi-other` is read; with every gate, its fans are.
+    #[test]
+    fn experimental_fans_are_read_only_with_every_gate() {
+        use std::sync::Arc;
+
+        use firmware_fans::{FanView, testing};
+
+        use super::super::{ExperimentalFans, FirmwareTestRun, UiModel};
+        use crate::pages::settings::store::FansOptIn;
+        let laptop = testing::laptop();
+        let recognised = Arc::new(testing::recognised(&laptop));
+        let model = |laptop: &legion_control_core::fake::FakeLaptop, test| {
+            let mut m = UiModel::of_sysfs(laptop.sysfs());
+            m.firmware_test = test;
+            m.fans_opt_ins = Some(Vec::new());
+            m
+        };
+        let mut on = model(&laptop, FirmwareTestRun::Done(recognised.clone()));
+        let ExperimentalFans::Offered { keys, .. } = on.experimental_fans() else {
+            panic!("{:?}", on.experimental_fans());
+        };
+        let choice = FansOptIn {
+            machine_type: "83F5".into(),
+            bios: on.device.bios.clone().unwrap(),
+            keys,
+        };
+        on.fans_opt_ins = Some(vec![choice.clone()]);
+        let with = |m: &UiModel, f: &dyn Fn(&mut UiModel)| {
+            let mut m = m.clone();
+            f(&mut m);
+            m
+        };
+        let bound = testing::laptop();
+        bound.bind_lll();
+        let mut lll = model(&bound, FirmwareTestRun::Done(recognised.clone()));
+        lll.fans_opt_ins = Some(vec![choice.clone()]);
+        let mut other_code = choice.clone();
+        other_code
+            .keys
+            .values_mut()
+            .for_each(|p| *p = "00".repeat(16));
+        let cases = [
+            (
+                "no choice",
+                with(&on, &|m| m.fans_opt_ins = Some(Vec::new())),
+            ),
+            ("not read yet", with(&on, &|m| m.fans_opt_ins = None)),
+            (
+                "no test",
+                with(&on, &|m| m.firmware_test = FirmwareTestRun::NotRun),
+            ),
+            (
+                "not recognised",
+                with(&on, &|m| {
+                    m.firmware_test = FirmwareTestRun::Done(Arc::new(testing::as_is(&laptop)));
+                }),
+            ),
+            (
+                "another BIOS",
+                with(&on, &|m| m.device.bios = Some("Q7CN99WW".into())),
+            ),
+            (
+                "other code",
+                with(&on, &|m| m.fans_opt_ins = Some(vec![other_code.clone()])),
+            ),
+            ("LenovoLegionLinux bound", lll),
+        ];
+        let reads = |laptop: &legion_control_core::fake::FakeLaptop, m: &UiModel| {
+            let views = FanViews::default();
+            views.set(FanView::Dashboard, true);
+            views.set(FanView::Performance, true);
+            views.allow_experimental(m.experimental_fans_read());
+            let mut sampler = Sampler::new(laptop.sysfs().clone(), views);
+            let mut names = Vec::new();
+            let fans = sampler.experimental_fans_through(
+                |path| {
+                    names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    legion_control_core::read::read_trimmed(path)
+                },
+                |_| false,
+            );
+            (
+                fans.map(|f| f.len()),
+                names,
+                sampler.sample(true).firmware_fans,
+            )
+        };
+        for (case, m) in &cases {
+            let laptop = if *case == "LenovoLegionLinux bound" {
+                &bound
+            } else {
+                &laptop
+            };
+            assert_eq!(reads(laptop, m), (None, Vec::new(), None), "{case}");
+        }
+        let (fans, names, sample) = reads(&laptop, &on);
+        assert_eq!(fans, Some(2));
+        assert_eq!(names, ["fan1_input", "fan1_max", "fan2_input", "fan2_max"]);
+        assert_eq!(sample.map(|f| f.len()), Some(2));
+    }
+
+    /// Where the experimental fans could be read at all: never on a machine type of our kernel
+    /// module (the 82RG) or with the support list's own fan speeds, whatever the app allows; on
+    /// every other fake laptop, what the Dashboard and the Performance page read is as before
+    /// while the app allows none.
+    #[test]
+    fn experimental_fans_never_where_fans_come_another_way() {
+        use firmware_fans::{FanSet, FanView};
+        use legion_control_core::fake::{FakeLaptop, Model};
+        for model in Model::names() {
+            let laptop = FakeLaptop::new(&model);
+            let support = laptop.sysfs().support();
+            let views = FanViews::default();
+            views.set(FanView::Dashboard, true);
+            let mut sampler = Sampler::new(laptop.sysfs().clone(), views.clone());
+            let possible = !support.module && !support.firmware_fans();
+            assert_eq!(sampler.experimental.is_some(), possible, "{model}");
+            let before = sampler.sample(true).firmware_fans;
+            views.allow_experimental(FanSet::NONE.with(1).with(2));
+            let after = sampler.sample(true).firmware_fans;
+            if !possible {
+                assert_eq!(after, before, "{model}");
+            }
+            let on_82rg = laptop.sysfs().machine_type().as_deref() == Some("82RG");
+            if on_82rg {
+                assert_eq!(after, None, "{model}");
+            }
+        }
     }
 
     /// The sensors of the LenovoLegionLinux module: only on a machine type whose sensors that

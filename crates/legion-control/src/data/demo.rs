@@ -47,7 +47,10 @@ pub fn model(service_down: bool) -> UiModel {
         has_dgpu: true,
         nvidia_dgpu: true,
         machine_type: Some("82RG".into()),
+        bios: Some("JUCN68WW".into()),
         lenovo: true,
+        wmi_other_fans: false,
+        linux_before_7: false,
         support: Some(legion_control_core::support::reference()),
         desktop_performance_is_extreme: false,
     };
@@ -969,7 +972,8 @@ pub fn apply(m: &mut UiModel, command: Command) {
                 follow_charger(m);
             }
         }
-        Command::Reconnect | Command::ReadState => {}
+        // The firmware test of the demo is the dialog's own (`pages::system::demo`).
+        Command::Reconnect | Command::ReadState | Command::RunFirmwareTest => {}
     }
 }
 

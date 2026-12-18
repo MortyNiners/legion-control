@@ -411,7 +411,7 @@ impl Report {
     }
 
     /// The machine type and the BIOS, where both have their format.
-    fn type_and_bios(&self) -> Vec<&str> {
+    pub(crate) fn type_and_bios(&self) -> Vec<&str> {
         [&self.machine.machine_type, &self.machine.bios]
             .into_iter()
             .flatten()
@@ -469,7 +469,7 @@ const LEDS: &str = "/sys/class/leds";
 const FIRMWARE_ATTRIBUTES: &str = "/sys/class/firmware-attributes";
 
 /// `value` when it has the format, else [`OMITTED`].
-fn allowed(value: &str, format: impl Fn(&str) -> bool) -> String {
+pub(crate) fn allowed(value: &str, format: impl Fn(&str) -> bool) -> String {
     if format(value) {
         value.to_owned()
     } else {
@@ -490,7 +490,7 @@ fn free_text(text: &str, max: usize, names: &[String]) -> String {
     personal(checked, names)
 }
 
-fn personal(text: String, names: &[String]) -> String {
+pub(crate) fn personal(text: String, names: &[String]) -> String {
     if mentions(&text, names) {
         OMITTED.to_owned()
     } else {

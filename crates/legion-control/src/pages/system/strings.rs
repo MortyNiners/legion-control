@@ -659,6 +659,88 @@ pub fn report_intro() -> String {
     )
 }
 
+// ---- the firmware test ----
+// The dialog “Test my laptop”: the app's system service reads the laptop's firmware tables (the
+// descriptions of its hardware that the BIOS gives the system) and compares the code of the
+// functions the app could use with versions it knows. It calls none of them and changes nothing.
+texts! {
+    /// Title of the dialog.
+    pub const TEST_MY_LAPTOP: &str = "Test my laptop";
+    /// The first text of the dialog. Legion Control is the name of this app.
+    pub const FWTEST_INTRO: &str = "Legion Control reads this laptop’s firmware tables and \
+         compares the parts it would use with versions it knows. No firmware function is called, \
+         nothing is written to the firmware and nothing is sent.";
+    /// Under the first text. “Send my model’s data” is the other dialog of this page; its model
+    /// data is the same. Fingerprints: short codes computed from the firmware's code. Fields: the
+    /// places where the firmware keeps its values.
+    pub const FWTEST_PRIVACY: &str = "The result holds the same model data as “Send my model’s \
+         data”, fingerprints of firmware code that are the same on every laptop with this BIOS, \
+         and the names of the firmware fields that code uses. You decide whether to post it.";
+    /// Button: starts the test.
+    pub const FWTEST_RUN: &str = "Run the test";
+    /// While the test runs.
+    pub const FWTEST_RUNNING: &str = "Reading the firmware tables…";
+    /// In the dialog, and the tooltip of the button “Test my laptop…”, while the system service
+    /// does not run. Legion Control is the name of this app.
+    pub const FWTEST_NEEDS_SERVICE: &str = "Needs the Legion Control service.";
+    /// In the dialog: the system service is older than this test. Legion Control is the name of
+    /// this app.
+    pub const FWTEST_SERVICE_TOO_OLD: &str = "Update the Legion Control service to run this test.";
+    /// In the dialog: the system service gave no result. The test can be run again.
+    pub const FWTEST_FAILED: &str = "The test could not finish. Try again later.";
+
+    /// Under a function of the firmware. Legion Control is the name of this app.
+    pub const V_RECOGNISED: &str = "Matches a version Legion Control knows";
+    /// Under a function of the firmware: its code is known, and known to be unsafe to call.
+    /// Legion Control is the name of this app.
+    pub const V_AVOID: &str = "A known version Legion Control never calls";
+    /// Under a function of the firmware. Legion Control is the name of this app.
+    pub const V_DIFFERENT: &str = "Differs from the versions Legion Control knows";
+    /// Under a function: this laptop's firmware does not have it.
+    pub const V_MISSING: &str = "Not in this firmware";
+    /// Under a function of the firmware: the test could not read or follow its code.
+    pub const V_UNREADABLE: &str = "Could not be checked";
+    /// Under a function that the app does without the firmware (a GPU mode).
+    pub const V_NOT_FIRMWARE: &str = "Not a firmware function";
+    /// A function of the firmware: it tells which thermal mode runs.
+    pub const F_MODE_READ: &str = "Thermal mode readout";
+    /// A function of the firmware: it tells which power adapter is plugged in.
+    pub const F_ADAPTER_READ: &str = "Power adapter readout";
+    /// A function of the firmware: the power limits of the dedicated GPU.
+    pub const F_GPU_LIMITS: &str = "GPU power limits";
+    /// Under the results.
+    pub const FWTEST_NOTHING_CHANGES: &str = "These results turn nothing on. Functions that change \
+         settings come in later versions, after tests on this model.";
+    /// Above the results, on a laptop model the project tested, so that rows such as “Different
+    /// version” do not alarm its owner. Legion Control is the name of this app.
+    pub const FWTEST_TESTED_MODEL: &str = "Legion Control already supports this laptop with its \
+         tested settings. These results only compare its firmware with the versions it knows.";
+    /// Button: shows the result as text, to copy or save and post on GitHub. The dots say that
+    /// more follows.
+    pub const FWTEST_REPORT: &str = "Send the result…";
+
+    /// A switch under the results: shows the fan speeds of a standard Linux driver on the
+    /// Dashboard and the Performance & cooling page, where the test recognised the firmware's code
+    /// for them. Experimental: not tested with this app on this model.
+    pub const EXPERIMENTAL_FANS_SWITCH: &str = "Show experimental fan speeds";
+    /// Under that switch. lenovo-wmi-other is the name of a driver of Linux; keep it. Legion
+    /// Control is the name of this app.
+    pub const EXPERIMENTAL_FANS_SUB: &str = "Read-only, from the standard lenovo-wmi-other driver. \
+         Not tested with Legion Control on this model.";
+    /// Under that switch, which can't be turned on: the test did not recognise the firmware's code
+    /// for the fan speeds.
+    pub const EXPERIMENTAL_FANS_BLOCKED: &str =
+        "Not offered: the firmware does not match a known version.";
+    /// Under that switch, which can't be turned on. lenovo-wmi-other is the name of a driver of
+    /// Linux; keep it.
+    pub const EXPERIMENTAL_FANS_NO_DRIVER: &str = "Not offered: the lenovo-wmi-other driver shows \
+         no fan speeds here (it needs Linux 7.0 or later).";
+    /// In the dialog, and under that switch: it was on, and went off by itself after a BIOS update.
+    /// Run the test: the button “Run the test” of this dialog.
+    pub const EXPERIMENTAL_FANS_RESET: &str = "Experimental fan speeds were turned off because \
+         the BIOS changed. Run the test again to turn them back on.";
+}
+
 // ---- compatibility ----
 texts! {
     /// Heading above a list of features.
@@ -683,6 +765,10 @@ texts! {
     pub const ST_UNKNOWN: &str = "feature" | "Not tested";
     /// Right of a feature. At most about 20 letters.
     pub const ST_BIOS_ON: &str = "feature" | "Enabled in BIOS";
+    /// Right of a feature: it was recognised in this laptop's firmware, but not tested with this
+    /// app on this model. Also a badge next to fan speeds shown that way, on the Dashboard and the
+    /// Performance & cooling page. At most about 20 letters.
+    pub const ST_EXPERIMENTAL: &str = "feature" | "Experimental";
 
     /// A feature.
     pub const F_THERMAL: &str = "Thermal modes";
@@ -725,6 +811,11 @@ texts! {
     /// on this page.
     pub const R_FAN_SPEEDS_FIRMWARE: &str =
         "Read-only, through the kernel’s lenovo-wmi-other driver: see Sensors";
+    /// Under “Fan speeds”, where the user turned on the experimental fan speeds: the test “Test my
+    /// laptop” recognised the firmware's code for them, but they were not tested with this app on
+    /// this model.
+    pub const R_FAN_SPEEDS_EXPERIMENTAL: &str =
+        "Read-only · experimental · recognised in this laptop’s firmware";
     /// Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the
     /// Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name
     /// of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page

@@ -8,7 +8,7 @@
 //! * **Sensors**: every hwmon temperature and fan, exportable to a text file.
 //! * **Compatibility**: supported / unavailable / not on this model, with the reason, from
 //!   the daemon's capabilities and the static model profile, and "Send my model's data…"
-//!   ([`report`]) on every Lenovo laptop.
+//!   ([`report`]) and "Test my laptop…" ([`firmware_test`]) on every Lenovo laptop.
 //!
 //! Live data is read off the main loop (sysfs on the GIO thread pool, fwupd through async GDBus).
 //! Results are applied from the controller's change notifications, which the screenshot mode
@@ -16,6 +16,7 @@
 
 mod compat;
 mod demo;
+pub mod firmware_test;
 mod fwupd;
 mod hardware;
 mod module;
@@ -39,6 +40,9 @@ use legion_control_core::{
     support::{self, Case, Support as Tested},
 };
 
+/// "Experimental", also next to the experimental fan speeds on the Dashboard and the Performance
+/// page.
+pub(crate) use self::strings::ST_EXPERIMENTAL;
 use self::{
     compat::Support,
     fwupd::{Report, Status},
@@ -49,7 +53,7 @@ use self::{
 };
 use super::{Navigate, PageId, on_screen, page_box, scroller, title_block};
 use crate::{
-    data::{Controller, ServiceStatus, UiModel, due},
+    data::{Controller, ExperimentalFans, ServiceStatus, UiModel, due},
     i18n, strings as app,
     style::tokens,
     widgets::{
@@ -77,17 +81,25 @@ pub fn build(ctrl: &Controller, _navigate: Navigate) -> (gtk::ScrolledWindow, gt
             v.show(shown);
         }
     });
-    if std::env::var(report::DIALOG_ENV).is_ok_and(|v| v == report::DIALOG_MODEL_REPORT) {
-        show_report_preview(&root, ctrl);
+    match std::env::var(report::DIALOG_ENV).as_deref() {
+        Ok(report::DIALOG_MODEL_REPORT) => show_preview(&root, ctrl, report::preview),
+        Ok(firmware_test::DIALOG_FIRMWARE_TEST) => {
+            show_preview(&root, ctrl, firmware_test::preview);
+        }
+        _ => {}
     }
     (root, page)
 }
 
-/// For screenshots (`LEGION_CONTROL_DEMO_DIALOG=model-report`): lays the dialog "Send my model's
-/// data" over the window content, as the Graphics page does with its GPU dialog, once the
-/// controller has settled (the report holds what the app knows by then) and before the window is
-/// shown.
-fn show_report_preview(root: &gtk::ScrolledWindow, ctrl: &Controller) {
+/// For screenshots (`LEGION_CONTROL_DEMO_DIALOG=model-report` or `=firmware-test`): lays the
+/// dialog "Send my model's data" or "Test my laptop", made by `preview`, over the window content,
+/// as the Graphics page does with its GPU dialog, once the controller has settled (the dialog holds
+/// what the app knows by then) and before the window is shown.
+fn show_preview(
+    root: &gtk::ScrolledWindow,
+    ctrl: &Controller,
+    preview: fn(&Controller) -> gtk::Widget,
+) {
     let (root, ctrl) = (root.downgrade(), ctrl.clone());
     glib::idle_add_local_once(move || {
         let Some(root) = root.upgrade() else { return };
@@ -113,7 +125,7 @@ fn show_report_preview(root: &gtk::ScrolledWindow, ctrl: &Controller) {
             move || {
                 if !done.get() && ctrl.is_settled() {
                     done.set(true);
-                    overlay.add_overlay(&report::preview(&ctrl));
+                    overlay.add_overlay(&preview(&ctrl));
                 }
             }
         };
@@ -168,6 +180,8 @@ struct SystemPage {
     firmware: FirmwarePanel,
     sensors: SensorsPanel,
     compat: CompatPanel,
+    /// "Test my laptop", while it is open.
+    firmware_test: firmware_test::Opener,
     pending: RefCell<Pending>,
     fw_started: Cell<bool>,
     fw_in_flight: Cell<bool>,
@@ -208,6 +222,7 @@ impl SystemPage {
             firmware,
             sensors,
             compat,
+            firmware_test: firmware_test::Opener::default(),
             pending: RefCell::default(),
             fw_started: Cell::new(false),
             fw_in_flight: Cell::new(false),
@@ -230,6 +245,10 @@ impl SystemPage {
         view.compat
             .send
             .connect_clicked(move |b| report::present(b, &c));
+        let (c, dialog) = (ctrl.clone(), view.firmware_test.clone());
+        view.compat
+            .test
+            .connect_clicked(move |b| dialog.open(b, &c));
         let weak = Rc::downgrade(&view);
         view.sensors.export.connect_clicked(move |b| {
             if let Some(v) = weak.upgrade() {
@@ -361,9 +380,11 @@ impl SystemPage {
             .caption
             .set_text(&s::sensors_sub(m.sensor_refresh));
         self.info.set_context(Context::from_model(m));
-        self.compat
-            .send
-            .set_visible(self.demo || self.info.is_lenovo());
+        let lenovo = self.demo || self.info.is_lenovo();
+        self.compat.send.set_visible(lenovo);
+        self.compat.test.set_visible(lenovo);
+        firmware_test::follow_service(&self.compat.test, m);
+        self.firmware_test.update(m);
         if self.demo {
             let reference = support::reference();
             self.compat.show(
@@ -376,6 +397,7 @@ impl SystemPage {
                     firmware_fans: false,
                     fans_confirmed: None,
                     lll_sensors: None,
+                    experimental_fans: false,
                 },
             );
         } else {
@@ -400,6 +422,7 @@ impl SystemPage {
                     // Only while the Sensors card finds that module's fans, as for the kernel's,
                     // and while they are read (not after a reload of the module).
                     lll_sensors: m.lll_sensors_read().filter(|_| self.lll_fans.get()),
+                    experimental_fans: matches!(m.experimental_fans(), ExperimentalFans::On(_)),
                 },
             );
         }
@@ -1493,6 +1516,8 @@ struct CompatPanel {
     root: gtk::Box,
     /// "Send my model's data…", once the laptop is known to be a Lenovo.
     send: gtk::Button,
+    /// "Test my laptop…", as "Send my model's data…"; it works only while the service runs.
+    test: gtk::Button,
     waiting: gtk::Label,
     groups: gtk::Box,
     detected: gtk::Box,
@@ -1507,7 +1532,13 @@ impl CompatPanel {
         let caption = wrapping(s::COMPAT_SUB(), Type::Caption);
         let send = button(app::SEND_MODEL_DATA_DIALOG(), &[]);
         send.set_visible(false);
-        root.append(&panel_header(s::COMPAT(), &caption, &[send.upcast_ref()]));
+        let test = firmware_test::entry_button();
+        test.set_visible(false);
+        root.append(&panel_header(
+            s::COMPAT(),
+            &caption,
+            &[send.upcast_ref(), test.upcast_ref()],
+        ));
         let waiting = wrapping(s::COMPAT_WAITING(), Type::Caption);
         root.append(&waiting);
 
@@ -1536,6 +1567,7 @@ impl CompatPanel {
         Self {
             root,
             send,
+            test,
             waiting,
             groups,
             detected,
@@ -1557,6 +1589,7 @@ impl CompatPanel {
                 laptop.firmware_fans,
                 laptop.fans_confirmed,
                 laptop.lll_sensors,
+                laptop.experimental_fans,
             ),
             compat::model(caps, laptop.profile, laptop.has_dgpu),
         );
@@ -1594,6 +1627,8 @@ struct Laptop<'a> {
     fans_confirmed: Option<&'static support::FanReadings>,
     /// The sensors of the LenovoLegionLinux module are read, as that project confirmed them.
     lll_sensors: Option<&'static support::LllSensors>,
+    /// The user turned on the experimental fan speeds, and every gate holds.
+    experimental_fans: bool,
 }
 
 fn compat_row(r: &compat::Row) -> gtk::Box {
@@ -1605,6 +1640,8 @@ fn compat_row(r: &compat::Row) -> gtk::Box {
         Support::Unknown => ("warning", "muted"),
         // CPU overclock on in the BIOS: a caution (higher current limits in every mode).
         Support::EnabledInBios => ("warning", "st-wait"),
+        // Shown, but not tested here: neutral, never the colour of a supported feature.
+        Support::Experimental => ("check", "muted"),
         Support::NotOnModel | Support::Unavailable => ("circle-x", "st-bad"),
     };
     let icon = Icon::new(icon, 16);
