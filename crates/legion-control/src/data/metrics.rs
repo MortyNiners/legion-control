@@ -1671,8 +1671,13 @@ mod tests {
         assert_eq!(fans(&mut sampler), (Some(2), 2));
         assert_eq!(fans(&mut later), (Some(2), 2));
         assert!(!sampler.sample(true).lll_reloaded);
-        // Unloaded, then loaded into a folder of the same name: another load, nothing.
-        laptop.remove("/sys/module/legion_laptop");
+        // Unloaded, then loaded into a folder of the same name: another load, nothing. The old folder
+        // is moved, not removed: a file system may give its inode again, which sysfs does not.
+        fs::rename(
+            laptop.sysfs().path("/sys/module/legion_laptop"),
+            laptop.sysfs().path("/sys/module/legion_laptop.unloaded"),
+        )
+        .unwrap();
         assert_eq!(fans(&mut sampler), (Some(0), 0));
         assert!(!sampler.sample(true).lll_reloaded, "not loaded");
         laptop.put("/sys/module/legion_laptop/refcnt", "0\n");
