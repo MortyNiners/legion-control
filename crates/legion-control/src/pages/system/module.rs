@@ -1,9 +1,11 @@
-//! Why our kernel module is not loaded, as far as a user can see it without root: whether there
+//! Why one of our kernel modules is not loaded, as far as a user can see it without root: whether there
 //! is a build of it for the running kernel (`modules.dep`), DKMS has its source, the kernel's
 //! headers are there, Secure Boot is on and the key it is signed with is enrolled. The System page
-//! says it under "Kernel module".
+//! says it under "Kernel module" ([`FULL`]), and under "Sensors module" ([`SENSORS`]), as does the
+//! dialog "Test my laptop".
 //!
-//! Read only there, and only while the module is not loaded on a machine type that uses it:
+//! Read only there, and only while the module is not loaded on a machine type that uses it (the
+//! sensors module: where its user turned it on):
 //! reading an EFI variable (Secure Boot, the enrolled keys) is a call of the firmware's runtime
 //! services, like `mokutil --sb-state`. Nothing else here calls the firmware, and nothing needs
 //! root: `modules.dep`, the headers, the DKMS key's certificate and those EFI variables are
@@ -15,13 +17,56 @@ use std::{
     path::Path,
 };
 
-use legion_control_core::read::{KERNEL_MODULE_NAME, Sysfs};
+use legion_control_core::{
+    ids::SENSORS_MODULE,
+    read::{KERNEL_MODULE_NAME, Sysfs},
+};
 
+use super::strings as s;
 use crate::i18n::verbatim;
 
-/// The name DKMS knows the module by (`kernel/dkms.conf`), the start of its folder in `/usr/src`.
-const DKMS_NAME: &str = "legion-control-wmi";
-/// Where the Debian package's postinst keeps the log of each kernel DKMS failed to build it for.
+/// One of our kernel modules, as DKMS builds it.
+#[derive(Debug)]
+pub struct Dkms {
+    /// The name DKMS knows it by (its `dkms.conf`), the start of its folder in `/usr/src`.
+    pub package: &'static str,
+    module: &'static str,
+    /// The start of the name of the log kept in [`KEPT_LOGS`] for each kernel DKMS failed to
+    /// build it for.
+    kept_log: &'static str,
+    /// The command that loads it now.
+    pub load: &'static str,
+    /// What is said while its key waits to be enrolled: the password was chosen at another moment
+    /// for each module.
+    key_pending: fn() -> &'static str,
+}
+
+impl Dkms {
+    pub fn key_pending(&self) -> &'static str {
+        (self.key_pending)()
+    }
+}
+
+/// The full kernel module (`kernel`). The system service finds it only when it starts, so the
+/// command also restarts that.
+pub const FULL: Dkms = Dkms {
+    package: "legion-control-wmi",
+    module: KERNEL_MODULE_NAME,
+    kept_log: "dkms-",
+    load: verbatim!("sudo modprobe legion_control_wmi && sudo systemctl restart legion-controld"),
+    key_pending: s::MODULE_KEY_PENDING,
+};
+/// The read-only sensors module (`kernel/sensors`), which the app alone reads.
+pub const SENSORS: Dkms = Dkms {
+    package: "legion-control-sensors",
+    module: SENSORS_MODULE,
+    kept_log: "dkms-sensors-",
+    load: verbatim!("sudo modprobe legion_control_sensors"),
+    key_pending: s::SENSORS_KEY_PENDING,
+};
+
+/// Where the Debian package's postinst and the command `legion-control-sensors` keep the logs of
+/// failed builds.
 const KEPT_LOGS: &str = "/var/log/legion-control";
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
 /// The global variable of UEFI that says whether Secure Boot is on.
@@ -73,16 +118,16 @@ pub enum NotLoaded {
 }
 
 impl NotLoaded {
-    /// Looks at the system (or a fake tree) once. Call only while the module is not loaded.
-    pub fn read(sysfs: &Sysfs) -> Self {
+    /// Looks at the system (or a fake tree) once. Call only while the module `dkms` is not loaded.
+    pub fn read(sysfs: &Sysfs, dkms: &Dkms) -> Self {
         let Some(kernel) = sysfs.kernel_release() else {
             return Self::NotInstalled;
         };
-        if !built_for(sysfs, &kernel) {
-            return match dkms_version(sysfs) {
+        if !built_for(sysfs, &kernel, dkms) {
+            return match dkms_version(sysfs, dkms) {
                 None => Self::NotInstalled,
                 Some(version) if has_headers(sysfs, &kernel) => Self::BuildFailed {
-                    log: build_log(sysfs, &kernel, &version),
+                    log: build_log(sysfs, &kernel, dkms, &version),
                     kernel,
                     version,
                 },
@@ -109,14 +154,14 @@ impl NotLoaded {
     }
 }
 
-/// `modules.dep` of that kernel lists a build of our module (DKMS runs `depmod` when it installs
+/// `modules.dep` of that kernel lists a build of the module (DKMS runs `depmod` when it installs
 /// one, wherever it puts it).
-fn built_for(sysfs: &Sysfs, kernel: &str) -> bool {
+fn built_for(sysfs: &Sysfs, kernel: &str, dkms: &Dkms) -> bool {
     let Ok(dep) = fs::read_to_string(sysfs.path(&format!("/lib/modules/{kernel}/modules.dep")))
     else {
         return false;
     };
-    let file = format!("{KERNEL_MODULE_NAME}.ko");
+    let file = format!("{}.ko", dkms.module);
     dep.lines().any(|line| {
         let module = line.split(':').next().unwrap_or_default();
         Path::new(module)
@@ -128,14 +173,14 @@ fn built_for(sysfs: &Sysfs, kernel: &str) -> bool {
 
 /// The version of the module's source where DKMS builds it from (the package, `install.sh`):
 /// `/usr/src/legion-control-wmi-<version>`. The highest one, should there be several.
-fn dkms_version(sysfs: &Sysfs) -> Option<String> {
+fn dkms_version(sysfs: &Sysfs, dkms: &Dkms) -> Option<String> {
     let entries = fs::read_dir(sysfs.path("/usr/src")).ok()?;
     entries
         .filter_map(Result::ok)
         .filter(|entry| entry.path().join("dkms.conf").is_file())
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let version = name.strip_prefix(&format!("{DKMS_NAME}-"))?;
+            let version = name.strip_prefix(&format!("{}-", dkms.package))?;
             // A version as dkms.conf writes it, nothing that could make the command odd.
             (!version.is_empty()
                 && version
@@ -160,8 +205,9 @@ fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// folder only until its next build of the module, for any kernel; the package's postinst keeps
 /// a copy for each kernel it failed for. DKMS's while it is about this kernel (the last try),
 /// else the copy, else DKMS's path all the same.
-fn build_log(sysfs: &Sysfs, kernel: &str, version: &str) -> String {
-    let dkms = format!("/var/lib/dkms/{DKMS_NAME}/{version}/build/make.log");
+fn build_log(sysfs: &Sysfs, kernel: &str, dkms: &Dkms, version: &str) -> String {
+    let kept = format!("{KEPT_LOGS}/{}{kernel}.log", dkms.kept_log);
+    let dkms = format!("/var/lib/dkms/{}/{version}/build/make.log", dkms.package);
     // Its first line: "DKMS (dkms-3.2.2) make.log for NAME/VERSION for kernel KERNEL (ARCH)".
     let about_kernel = fs::File::open(sysfs.path(&dkms))
         .ok()
@@ -170,7 +216,6 @@ fn build_log(sysfs: &Sysfs, kernel: &str, version: &str) -> String {
             let mut words = line.split_whitespace();
             words.any(|word| word == "kernel") && words.next() == Some(kernel)
         });
-    let kept = format!("{KEPT_LOGS}/dkms-{kernel}.log");
     if !about_kernel && sysfs.path(&kept).is_file() {
         kept
     } else {
@@ -306,7 +351,7 @@ mod tests {
         let laptop = laptop();
         let sysfs = laptop.sysfs();
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::NotBuilt {
                 kernel: KERNEL.into(),
                 package: format!("linux-headers-{KERNEL}"),
@@ -315,7 +360,7 @@ mod tests {
         // Arch Linux's kernel names its package.
         laptop.put(&format!("/lib/modules/{KERNEL}/pkgbase"), "linux-zen\n");
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::NotBuilt {
                 kernel: KERNEL.into(),
                 package: "linux-zen-headers".into(),
@@ -327,7 +372,7 @@ mod tests {
             "linux; rm -rf /\n",
         );
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::NotBuilt {
                 kernel: KERNEL.into(),
                 package: format!("linux-headers-{KERNEL}"),
@@ -343,12 +388,12 @@ mod tests {
             kernel: KERNEL.into(),
             package: package.into(),
         };
-        assert_eq!(NotLoaded::read(sysfs), not_built("linux-headers"));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), not_built("linux-headers"));
         laptop.put("/lib/modules/7.1.2-arch1-1.1/pkgbase", "linux\n");
-        assert_eq!(NotLoaded::read(sysfs), not_built("linux-headers"));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), not_built("linux-headers"));
         laptop.put("/lib/modules/6.18.9-1-lts/pkgbase", "linux-lts\n");
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             not_built(&format!("linux-headers-{KERNEL}"))
         );
         laptop.remove("/lib/modules/7.1.2-arch1-1");
@@ -366,17 +411,17 @@ mod tests {
             version: "0.1.0".into(),
             log: log.into(),
         };
-        assert_eq!(NotLoaded::read(sysfs), failed(dkms_log));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), failed(dkms_log));
         // A later build for another kernel removed DKMS's log; the postinst kept a copy.
         let kept = format!("/var/log/legion-control/dkms-{KERNEL}.log");
         laptop.put(&kept, "DKMS make.log\n");
-        assert_eq!(NotLoaded::read(sysfs), failed(&kept));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), failed(&kept));
         laptop.put(
             dkms_log,
             "DKMS (dkms-3.2.2) make.log for legion-control-wmi/0.1.0 for kernel 6.17.0-5-generic \
              (x86_64)\n",
         );
-        assert_eq!(NotLoaded::read(sysfs), failed(&kept));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), failed(&kept));
         // DKMS's own is about this kernel: a try after the postinst's.
         laptop.put(
             dkms_log,
@@ -385,31 +430,31 @@ mod tests {
                  (x86_64)\n"
             ),
         );
-        assert_eq!(NotLoaded::read(sysfs), failed(dkms_log));
+        assert_eq!(NotLoaded::read(sysfs, &FULL), failed(dkms_log));
         laptop.remove("/var/lib/dkms");
         laptop.remove("/var/log/legion-control");
         laptop.remove(&format!("/lib/modules/{KERNEL}/build"));
         laptop.remove("/usr/src/legion-control-wmi-0.1.0");
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::NotInstalled);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::NotInstalled);
 
         build(&laptop);
         // Without Secure Boot (no EFI at all, or off) nothing else is in the way.
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::Installed);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::Installed);
         efivar(&laptop, SECURE_BOOT, &[0]);
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::Installed);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::Installed);
 
         efivar(&laptop, SECURE_BOOT, &[1]);
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::SecureBoot);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::SecureBoot);
         let certificate = b"\x30\x82\x03\x9b DER of the DKMS key";
         write(&laptop, KEYS[1].0, certificate);
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::KeyNotEnrolled { command: KEYS[1].1 }
         );
         // Ubuntu's key comes first.
         write(&laptop, KEYS[0].0, certificate);
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::KeyNotEnrolled { command: KEYS[0].1 }
         );
         // Other keys enrolled, then ours in the list's continuation.
@@ -420,16 +465,16 @@ mod tests {
         );
         efivar(&laptop, &format!("MokListXRT{SHIM_GUID}"), certificate);
         assert_eq!(
-            NotLoaded::read(sysfs),
+            NotLoaded::read(sysfs, &FULL),
             NotLoaded::KeyNotEnrolled { command: KEYS[0].1 }
         );
         efivar(&laptop, &format!("MokNew{SHIM_GUID}"), certificate);
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::KeyPending);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::KeyPending);
         laptop.remove(&format!("{EFIVARS}/MokNew{SHIM_GUID}"));
         let mut list = b"\xa1\x59 header and owner ".to_vec();
         list.extend_from_slice(certificate);
         efivar(&laptop, &format!("MokListRT1{SHIM_GUID}"), &list);
-        assert_eq!(NotLoaded::read(sysfs), NotLoaded::Installed);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::Installed);
     }
 
     #[test]
@@ -439,7 +484,7 @@ mod tests {
             &format!("/lib/modules/{KERNEL}/build/include/linux/version.h"),
             "",
         );
-        let version = |laptop: &FakeLaptop| match NotLoaded::read(laptop.sysfs()) {
+        let version = |laptop: &FakeLaptop| match NotLoaded::read(laptop.sysfs(), &FULL) {
             NotLoaded::BuildFailed { version, .. } => Some(version),
             _ => None,
         };
@@ -463,7 +508,7 @@ mod tests {
             let laptop = laptop();
             laptop.put(&format!("/lib/modules/{KERNEL}/modules.dep"), line);
             assert_eq!(
-                NotLoaded::read(laptop.sysfs()),
+                NotLoaded::read(laptop.sysfs(), &FULL),
                 NotLoaded::Installed,
                 "{line}"
             );
@@ -479,8 +524,101 @@ mod tests {
             "updates/dkms/legion_control_wmi.ko:\n",
         );
         assert!(matches!(
-            NotLoaded::read(laptop.sysfs()),
+            NotLoaded::read(laptop.sysfs(), &FULL),
             NotLoaded::NotBuilt { .. }
         ));
+    }
+
+    /// The sensors module is looked for by its own names: DKMS's package, the built file, the log
+    /// the command `legion-control-sensors` keeps, and the command that loads it now, which has no
+    /// service to start again. A build of one module is not taken for the other's.
+    #[test]
+    fn says_what_keeps_the_sensors_module_away() {
+        let laptop = laptop();
+        let sysfs = laptop.sysfs();
+        let read = || NotLoaded::read(sysfs, &SENSORS);
+        assert_eq!(read(), NotLoaded::NotInstalled);
+        laptop.put(
+            "/usr/src/legion-control-sensors-0.1.0/dkms.conf",
+            "PACKAGE_NAME=x\n",
+        );
+        assert!(matches!(read(), NotLoaded::NotBuilt { .. }));
+        fs::create_dir_all(sysfs.path(&format!("/lib/modules/{KERNEL}/build/include"))).unwrap();
+        let kept = format!("/var/log/legion-control/dkms-sensors-{KERNEL}.log");
+        for log in [
+            "/var/lib/dkms/legion-control-sensors/0.1.0/build/make.log",
+            kept.as_str(),
+        ] {
+            let failed = read();
+            assert_eq!(
+                failed,
+                NotLoaded::BuildFailed {
+                    kernel: KERNEL.into(),
+                    version: "0.1.0".into(),
+                    log: log.into(),
+                }
+            );
+            let said = super::super::strings::module_not_loaded(Some(&failed), &SENSORS);
+            assert!(
+                said.contains(&format!(
+                    "sudo dkms install legion-control-sensors/0.1.0 -k {KERNEL}"
+                )),
+                "{said}"
+            );
+            laptop.put(&kept, "failed\n");
+        }
+        // The full module's build is another file.
+        build(&laptop);
+        assert_eq!(NotLoaded::read(sysfs, &FULL), NotLoaded::Installed);
+        assert!(matches!(read(), NotLoaded::BuildFailed { .. }));
+        laptop.put(
+            &format!("/lib/modules/{KERNEL}/modules.dep"),
+            "updates/dkms/legion_control_sensors.ko.zst:\n",
+        );
+        assert_eq!(read(), NotLoaded::Installed);
+        assert_eq!(
+            super::super::strings::module_not_loaded(Some(&read()), &SENSORS),
+            "Not loaded · it loads at the next start, or now with sudo modprobe \
+             legion_control_sensors"
+        );
+        // Secure Boot, with a key that is not enrolled, then one that waits.
+        efivar(&laptop, SECURE_BOOT, &[1]);
+        write(&laptop, KEYS[0].0, b"certificate");
+        assert_eq!(read(), NotLoaded::KeyNotEnrolled { command: KEYS[0].1 });
+        efivar(&laptop, &format!("MokNew{SHIM_GUID}"), b"certificate");
+        assert_eq!(read(), NotLoaded::KeyPending);
+    }
+
+    /// The command that turns the sensors module on looks for the same keys, in the same order, and
+    /// says the same command for each.
+    #[test]
+    fn the_sensors_command_knows_the_same_keys() {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sensors-module.sh");
+        let script = fs::read_to_string(script).unwrap();
+        let list = script
+            .split_once("\nSENSORS_KEYS=(\n")
+            .and_then(|(_, rest)| rest.split_once("\n)\n"))
+            .unwrap()
+            .0;
+        let keys: Vec<(&str, &str)> = list
+            .lines()
+            .map(|line| {
+                let line = line.trim().trim_matches('"');
+                line.split_once('|').unwrap()
+            })
+            .collect();
+        assert_eq!(keys, KEYS);
+        assert!(script.contains(&format!("\nSENSORS_EFIVARS={EFIVARS}\n")));
+        assert!(script.contains(SECURE_BOOT));
+        assert!(script.contains(&format!(
+            "\nSENSORS_SHIM={}\n",
+            SHIM_GUID.trim_start_matches('-')
+        )));
+        // Where it keeps the log of a failed build.
+        assert!(script.contains(&format!("\nSENSORS_LOG_DIR={KEPT_LOGS}\n")));
+        assert!(script.contains(&format!("$SENSORS_LOG_DIR/{}$kernel.log", SENSORS.kept_log)));
+        // What it calls the module.
+        assert!(script.contains(&format!("\nSENSORS_DKMS={}\n", SENSORS.package)));
+        assert!(script.contains(&format!("\nSENSORS_MODULE={}\n", SENSORS.module)));
     }
 }

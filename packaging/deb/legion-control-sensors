@@ -1,0 +1,85 @@
+#!/bin/bash
+# legion-control-sensors: turns Legion Control's read-only sensors module on and off (unofficial,
+# not affiliated with Lenovo). The Debian package and scripts/install.sh install it as
+# /usr/sbin/legion-control-sensors.
+#
+#   sudo legion-control-sensors enable             builds the module with DKMS and loads it, now and
+#                                                  at each start
+#   sudo legion-control-sensors disable [--purge]  unloads it; with --purge DKMS forgets it too
+#   legion-control-sensors status                  says what there is
+#
+# The module, legion_control_sensors, shows fan speeds, and on some models temperatures, on laptops
+# the full kernel module is not for. It only reads, and only on firmware it knows. It is an opt-in:
+# the package ships its source, and only this command builds and loads it (the work is in
+# scripts/sensors-module.sh). "upgrade" is for the package: after an update it builds the module
+# again where it is turned on.
+set -euo pipefail
+# dkms and modprobe are in /usr/sbin, which a user's PATH may not have (Debian).
+PATH=$PATH:/usr/sbin:/sbin
+
+# shellcheck source=../../scripts/sensors-module.sh
+source /usr/share/legion-control/sensors-module.sh
+
+usage() {
+  cat <<END
+Usage: legion-control-sensors enable | disable [--purge] | status
+
+The read-only sensors module of Legion Control (unofficial, not affiliated with Lenovo):
+fan speeds, and on some models temperatures, on laptops whose firmware it knows.
+Experimental.
+
+  enable    Build the module and load it, now and at each start (as root).
+  disable   Unload it, and do not load it again (as root). With --purge, DKMS also
+            forgets its builds.
+  status    Say whether it is turned on, built and loaded, and what it finds in this
+            laptop's firmware.
+END
+}
+
+wrong_use() {
+  usage >&2
+  exit 64
+}
+
+need_root() {
+  if [[ $EUID -ne 0 ]]; then
+    echo "Run it as root: sudo legion-control-sensors $1" >&2
+    exit 1
+  fi
+}
+
+action=${1:-}
+if (($#)); then shift; fi
+purge=0
+quiet=0
+for option in "$@"; do
+  case $action:$option in
+    disable:--purge) purge=1 ;;
+    disable:--quiet) quiet=1 ;;
+    *) wrong_use ;;
+  esac
+done
+
+case $action in
+  enable)
+    need_root enable
+    sensors_enable
+    ;;
+  disable)
+    need_root disable
+    sensors_disable "$purge" "$quiet"
+    ;;
+  status)
+    sensors_report
+    ;;
+  upgrade)
+    need_root upgrade
+    sensors_upgrade
+    ;;
+  -h | --help | help)
+    usage
+    ;;
+  *)
+    wrong_use
+    ;;
+esac

@@ -459,10 +459,15 @@ msgstr "Las velocidades de los ventiladores vienen del módulo del kernel {modul
 msgid "Fan speeds come from the kernel’s lenovo-wmi-other driver (Linux 7.0 and newer), which reports none on this laptop"
 msgstr "Las velocidades de los ventiladores vienen del controlador del kernel lenovo-wmi-other (Linux 7.0 o posterior), que no indica ninguna en este portátil"
 
-#. Fan speeds from the firmware. Tooltip of fan speeds that the user turned on as experimental (in the dialog “Test my laptop”), and the note under them in the Dashboard's Fans panel; how often they are read follows on its own line. Legion Control is the name of this app.
+#. Fan speeds from the firmware. Tooltip of fan speeds that the user turned on as experimental (in the dialog “Test my laptop”) or that the app's sensors module reads, also of temperatures it reads, and the note under them in the Dashboard's Fans panel; how often they are read follows on its own line. Legion Control is the name of this app.
 #: crates/legion-control/src/strings.rs
 msgid "Experimental: recognised in this laptop’s firmware, not tested with Legion Control on this model."
 msgstr "Experimental: reconocido en el firmware de este portátil, no probado con Legion Control en este modelo."
+
+#. Fan speeds from the firmware. Tooltip where there are no fan speeds right now, and the note of the Dashboard's Fans panel then. The sensors module is a separate driver of this app; Legion Control is the app's name.
+#: crates/legion-control/src/strings.rs
+msgid "Fan speeds come from Legion Control’s sensors module, which shows none right now"
+msgstr "Las velocidades de los ventiladores vienen del módulo de sensores de Legion Control, que ahora no muestra ninguna"
 
 #. Fan speeds from the firmware. A fan by the number the kernel gives it, which does not say what it cools: above its speed, before it in the Dashboard's Fans panel, and on the System page for a fan sensor without a name. At most about 24 letters with the number.
 #: crates/legion-control/src/strings.rs
@@ -5244,25 +5249,25 @@ msgstr "{design} Wh originales"
 msgid "{version} · running"
 msgstr "{version} · activo"
 
-#. System page: This laptop. Under “Kernel module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
+#. System page: This laptop. Under “Kernel module” or “Sensors module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
 #: crates/legion-control/src/pages/system/strings.rs
 #, python-brace-format
 msgid "Not loaded · it isn’t built for Linux {kernel}: install {package}, then restart the laptop"
 msgstr "No cargado · no está compilado para Linux {kernel}: instala {package} y luego reinicia el portátil"
 
-#. System page: This laptop. Under “Kernel module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English. DKMS is the program that builds the kernel module.
+#. System page: This laptop. Under “Kernel module” or “Sensors module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English. DKMS is the program that builds the kernel module.
 #: crates/legion-control/src/pages/system/strings.rs
 #, python-brace-format
 msgid "Not loaded · DKMS couldn’t build it for Linux {kernel}: please report it with {log}. To try again, run {command}, then restart the laptop"
 msgstr "No cargado · DKMS no pudo compilarlo para Linux {kernel}: infórmalo adjuntando {log}. Para reintentarlo, ejecuta {command} y luego reinicia el portátil"
 
-#. System page: This laptop. Under “Kernel module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
+#. System page: This laptop. Under “Kernel module” or “Sensors module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
 #: crates/legion-control/src/pages/system/strings.rs
 #, python-brace-format
 msgid "Not loaded · Secure Boot loads it only once its key is enrolled: run {command}, choose a password, restart, then choose “Enroll MOK” in the blue screen and type that password"
 msgstr "No cargado · Secure Boot solo lo carga cuando su clave está registrada: ejecuta {command}, elige una contraseña, reinicia y luego elige «Enroll MOK» en la pantalla azul y escribe esa contraseña"
 
-#. System page: This laptop. Under “Kernel module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
+#. System page: This laptop. Under “Kernel module” or “Sensors module” while it is not loaded: what keeps it away, and what to do. {kernel} is the version of Linux, {package} and {command} are the names of a package and a command, {log} the name of a file; they stay as they are. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English.
 #: crates/legion-control/src/pages/system/strings.rs
 #, python-brace-format
 msgid "Not loaded · it loads at the next start, or now with {command}"
@@ -5800,6 +5805,11 @@ msgstr "Legion Control lee las tablas del firmware de este portátil y compara l
 msgid "The result holds the same model data as “Send my model’s data”, fingerprints of firmware code that are the same on every laptop with this BIOS, and the names of the firmware fields that code uses. You decide whether to post it."
 msgstr "El resultado contiene los mismos datos del modelo que «Enviar los datos de mi modelo», huellas del código del firmware, iguales en todos los portátiles con esta BIOS, y los nombres de los campos del firmware que usa ese código. Tú decides si lo publicas."
 
+#. System page: The firmware test. Under the text above, only where the sensors module is turned on or loaded. The result: the one of the firmware test. The sensors module is a part of Legion Control (see “Sensors module”); its readings are fan speeds and temperatures.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "The result also holds the state of the sensors module: its version, whether it is turned on, loaded or stopped, whether it knows this firmware, and which readings it has, without their values."
+msgstr "El resultado contiene también el estado del módulo de sensores: su versión, si está activado, cargado o detenido, si conoce este firmware y qué lecturas ofrece, sin sus valores."
+
 #. System page: The firmware test. Button: starts the test.
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Run the test"
@@ -5909,6 +5919,74 @@ msgstr "No se ofrece: el controlador lenovo-wmi-other no muestra aquí velocidad
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Experimental fan speeds were turned off because the BIOS changed. Run the test again to turn them back on."
 msgstr "Las velocidades experimentales de los ventiladores se desactivaron porque cambió la BIOS. Vuelve a ejecutar la prueba para activarlas de nuevo."
+
+#. System page: The sensors module. Heading in the dialog “Test my laptop”, before a line under “Software”, and the name of its card under “Sensors”: a driver of this app that only reads fan speeds and temperatures.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Sensors module"
+msgstr "Módulo de sensores"
+
+#. System page: The sensors module. Under “Sensors module”, where the test found that it would show something on this laptop. A command to copy follows.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Knows this laptop’s firmware and can show its fan speeds, on some models its temperatures too. Read-only and experimental. To turn it on, run this command in a terminal:"
+msgstr "Conoce el firmware de este portátil y puede mostrar las velocidades de los ventiladores y, en algunos modelos, también las temperaturas. Solo lectura y experimental. Para activarlo, ejecuta este comando en una terminal:"
+
+#. System page: The sensors module. Above a command to copy.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "To turn it off again:"
+msgstr "Para volver a desactivarlo:"
+
+#. System page: The sensors module. Under the command that turns the sensors module on. Secure Boot is a setting of the BIOS; the name stays.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "With Secure Boot on, the command may ask you to enroll a key and restart the laptop. The readings then appear after the restart."
+msgstr "Con Secure Boot activado, el comando puede pedirte que registres una clave y reinicies el portátil. Las lecturas aparecen entonces después del reinicio."
+
+#. System page: The sensors module. Under “Sensors module”, in the dialog “Test my laptop”: this test's result can be sent to the project.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Does not know this laptop’s firmware yet, so there is nothing to turn on. The result of this test helps add it."
+msgstr "Aún no conoce el firmware de este portátil, así que no hay nada que activar. El resultado de esta prueba ayuda a añadirlo."
+
+#. System page: The sensors module. Under “Sensors module”.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Knows this laptop’s firmware, but needs Linux 7.0 or newer."
+msgstr "Conoce el firmware de este portátil, pero necesita Linux 7.0 o posterior."
+
+#. System page: The sensors module. Under “Sensors module”, which the user turned on: the running Linux is too old for it.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not loaded · it needs Linux 7.0 or newer"
+msgstr "No cargado · necesita Linux 7.0 o posterior"
+
+#. System page: The sensors module. Under “Sensors module”: Secure Boot refuses it until the key it is signed with is enrolled, which waits for the next start. The blue screen is shim's MokManager, in English; “Enroll MOK” is one of its menu entries and stays in English. The user chose the password when turning the module on, in a terminal.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not loaded · Secure Boot loads it once its key is enrolled: restart, choose “Enroll MOK” in the blue screen and type the password you chose for it"
+msgstr "No cargado · Secure Boot lo carga en cuanto su clave esté registrada: reinicia, elige «Enroll MOK» en la pantalla azul y escribe la contraseña que elegiste para ella"
+
+#. System page: The sensors module. Under “Sensors module”.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Loaded, but it has nothing to show on this laptop"
+msgstr "Cargado, pero no tiene nada que mostrar en este portátil"
+
+#. System page: The sensors module. Under “Sensors module”: it asks the laptop's firmware nothing more until the next start.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Stopped: the firmware answered too slowly. It starts again after a restart."
+msgstr "Detenido: el firmware respondió con demasiada lentitud. Vuelve a funcionar después de un reinicio."
+
+#. System page: The sensors module. Under “Sensors module”, which is loaded. LenovoLegionLinux is the name of another program; keep it.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Not used while LenovoLegionLinux is in use"
+msgstr "No se usa mientras LenovoLegionLinux está en uso"
+
+#. System page: The sensors module. Under “Sensors module”, which is not loaded: the driver of LenovoLegionLinux (the name of another program; keep it) is, whether or not it works with this laptop.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Can’t be used while LenovoLegionLinux is loaded: remove it and restart the laptop"
+msgstr "No se puede usar mientras LenovoLegionLinux está cargado: elimínalo y reinicia el portátil"
+
+#. System page: The sensors module. Under “Sensors module”: it is loaded and gives this many readings (fan speeds and temperatures).
+#: crates/legion-control/src/pages/system/strings.rs
+#, python-brace-format
+msgid "Loaded · {n} reading"
+msgid_plural "Loaded · {n} readings"
+msgstr[0] "Cargado · {n} lectura"
+msgstr[1] "Cargado · {n} lecturas"
 
 #. System page: Compatibility. Heading above a list of features.
 #: crates/legion-control/src/pages/system/strings.rs
@@ -6065,6 +6143,11 @@ msgstr "Solo lectura, mediante el controlador lenovo-wmi-other del kernel: consu
 #: crates/legion-control/src/pages/system/strings.rs
 msgid "Read-only · experimental · recognised in this laptop’s firmware"
 msgstr "Solo lectura · experimental · reconocido en el firmware de este portátil"
+
+#. System page: Compatibility. Under “Fan speeds” or “EC temperatures”, where the sensors module gives them: a separate driver of this app that only reads. Legion Control is the name of this app.
+#: crates/legion-control/src/pages/system/strings.rs
+msgid "Read-only · experimental · through Legion Control’s sensors module"
+msgstr "Solo lectura · experimental · mediante el módulo de sensores de Legion Control"
 
 #. System page: Compatibility. Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page of the app; Legion Control is the name of this app.
 #: crates/legion-control/src/pages/system/strings.rs
@@ -6467,6 +6550,21 @@ msgstr "Velocidades experimentales de los ventiladores en algunos modelos de 202
 #: crates/legion-control/src/updates/strings.rs
 msgid "Notices of new versions, only if you allow them."
 msgstr "Avisos de versiones nuevas, solo si los permites."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.5. The sensors module is a separate driver of this app; Legion and LOQ are laptop names.
+#: crates/legion-control/src/updates/strings.rs
+msgid "A separate sensors module shows fan speeds on more Legion and LOQ models. It only reads, and it is off until you turn it on."
+msgstr "Un módulo de sensores independiente muestra las velocidades de los ventiladores en más modelos Legion y LOQ. Solo lee y está desactivado hasta que lo actives."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.5. “Test my laptop” is a button of the System page.
+#: crates/legion-control/src/updates/strings.rs
+msgid "“Test my laptop” says whether that module knows your laptop’s firmware, and its result helps add new BIOS versions."
+msgstr "«Probar mi portátil» indica si ese módulo conoce el firmware de tu portátil, y su resultado ayuda a añadir nuevas versiones de BIOS."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.5.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Nothing changes on the models the project tested."
+msgstr "Nada cambia en los modelos que probó el proyecto."
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

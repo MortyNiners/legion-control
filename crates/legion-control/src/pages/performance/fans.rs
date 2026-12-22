@@ -17,7 +17,8 @@
 //! The speeds are our kernel module's. On a machine type whose owner tested the fan speeds of
 //! `lenovo-wmi-other`, or whose fan readings another project or person confirmed
 //! (`UiModel::firmware_fans_offered`), the first two cards show those instead, as "Fan 1" and
-//! "Fan 2" ([`firmware_cards`]): the kernel does not say which fan cools what.
+//! "Fan 2" ([`firmware_cards`]): the kernel does not say which fan cools what. So it does with
+//! the fans of the LenovoLegionLinux module and of the read-only sensors module.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -147,6 +148,17 @@ fn firmware_cards(m: &UiModel) -> Vec<FanCard> {
     }
 }
 
+/// The processor's temperature that its card shows, and the card's tooltip: which sensor it is.
+fn cpu_temp(m: &UiModel, ec: &EcReadings) -> (Option<f64>, Option<String>) {
+    if ec.cpu_temp_c.is_some() {
+        (ec.cpu_temp_c, Some(s::EC_TIP().to_owned()))
+    } else if m.cpu.temp_c.is_some() {
+        (m.cpu.temp_c, Some(s::CPU_TEMP_SOC_TIP().to_owned()))
+    } else {
+        (m.ec_cpu_temp, m.ec_cpu_temp_tip())
+    }
+}
+
 impl Metric {
     fn set(&self, value: Option<String>, suffix: &str, warn: bool) {
         self.value
@@ -165,7 +177,8 @@ pub struct FansPanel {
     profile: Option<&'static HardwareProfile>,
     /// What decides about the fans right now ([`control_line`]).
     control: gtk::Label,
-    /// "Experimental", while the fan speeds are the experimental ones of `lenovo-wmi-other`.
+    /// "Experimental", while the fan speeds are the experimental ones of `lenovo-wmi-other` or
+    /// those of the read-only sensors module.
     experimental: Badge,
     cpu_fan: Metric,
     gpu_fan: Metric,
@@ -283,21 +296,16 @@ impl FansPanel {
         };
 
         // The EC sensor is the one the fan thresholds refer to; the processor's own sensor
-        // (k10temp, coretemp) when it is missing.
+        // (k10temp, coretemp) when it is missing. The EC's through the read-only sensors module,
+        // which nobody tested on that model, only where the processor's own is missing too.
         let mode = m.thermal_mode();
-        let cpu_c = ec.cpu_temp_c.or(m.cpu.temp_c);
+        let (cpu_c, cpu_tip) = cpu_temp(m, ec);
         self.cpu_temp.set(
             cpu_c.map(strings::celsius),
             "",
             near_limit(cpu_c, temp_limit(self.profile, "cpu-temp-limit", mode)),
         );
-        self.cpu_temp
-            .card
-            .set_tooltip_text(match (ec.cpu_temp_c, m.cpu.temp_c) {
-                (Some(_), _) => Some(s::EC_TIP()),
-                (None, Some(_)) => Some(s::CPU_TEMP_SOC_TIP()),
-                _ => None,
-            });
+        self.cpu_temp.card.set_tooltip_text(cpu_tip.as_deref());
 
         // The EC reads 0 while the dGPU sleeps: the model already turns that into None.
         let gpu_c = m.gpu.temp_c;
@@ -687,6 +695,46 @@ mod tests {
             firmware_cards(&m),
             [card(1, None, missing, tip), card(2, None, missing, tip)]
         );
+    }
+
+    /// The sensors module: the first two cards show its fans, as experimental; the processor's
+    /// card keeps the processor's own sensor, and shows the EC's only where that is missing.
+    #[test]
+    fn cards_with_the_sensors_module() {
+        use crate::data::sensors_module::testing::{G1, laptop};
+        let mut m = UiModel::of_sysfs(laptop(&G1).sysfs());
+        assert!(m.firmware_fans_offered() && m.other_fans_experimental());
+        let captions = |m: &UiModel| -> Vec<String> {
+            firmware_cards(m).into_iter().map(|c| c.caption).collect()
+        };
+        assert_eq!(captions(&m), ["Fan 1", "Fan 2"], "before the first reading");
+        let tip = firmware_cards(&m).remove(0).tip;
+        assert!(tip.starts_with(strings::FAN_SPEEDS_EXPERIMENTAL_NOTE()));
+        m.firmware_fans = Some(Vec::new());
+        assert_eq!(
+            firmware_cards(&m)[0].tip,
+            strings::SENSORS_FANS_MISSING_TIP()
+        );
+
+        let ec = |cpu_temp_c| EcReadings {
+            cpu_temp_c,
+            full_speed: None,
+        };
+        m.cpu.temp_c = Some(58.0);
+        m.ec_cpu_temp = Some(52.0);
+        let own = Some(s::CPU_TEMP_SOC_TIP().to_owned());
+        assert_eq!(cpu_temp(&m, &ec(None)), (Some(58.0), own));
+        m.cpu.temp_c = None;
+        assert_eq!(
+            cpu_temp(&m, &ec(None)),
+            (Some(52.0), Some(m.other_fans_note()))
+        );
+        m.ec_cpu_temp = None;
+        assert_eq!(cpu_temp(&m, &ec(None)), (None, None));
+        // Our full kernel module's sensor first, as before.
+        m.cpu.temp_c = Some(58.0);
+        let of_ec = Some(s::EC_TIP().to_owned());
+        assert_eq!(cpu_temp(&m, &ec(Some(50.0))), (Some(50.0), of_ec));
     }
 
     /// Sensors through LenovoLegionLinux: the first two cards show its fans, with where they come

@@ -24,6 +24,8 @@ pub mod profile;
 pub mod profiles;
 pub mod read;
 pub mod report;
+#[cfg(test)]
+mod sensors_tables;
 pub mod support;
 pub mod uevents;
 

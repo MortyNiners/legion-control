@@ -63,7 +63,8 @@ On the tested laptop also:
   and with the GPU temperature on 20 models while the LenovoLegionLinux kernel module is in use.
 - Experimental fan speeds, read only and off by default, on some other models: offered after **Test my
   laptop** where it recognises the firmware's code and the kernel driver shows the fans (Linux 7.0 or
-  newer). On many 2023 and 2024 models the driver does not show them yet.
+  newer). On 13 more models, from 2020 to 2026, Legion Control's own
+  [sensors module](#the-sensors-module) can show them.
 - Models other than the 82RG are not tested with Legion Control yet. The System page says what works on yours and
   why.
 
@@ -92,9 +93,16 @@ were confirmed for.
 
 ## Installation
 
-Download the `.deb` file of the latest release from the
-[releases page](https://github.com/MortyNiners/legion-control/releases) (Ubuntu 26.04 and Debian 13,
-amd64), then, in the folder you saved it to:
+**Ubuntu 26.04** (amd64), from the project's PPA; new versions then come with the system's updates:
+
+```sh
+sudo add-apt-repository ppa:mariussirbu/legion-control
+sudo apt install legion-control
+```
+
+**Debian 13**, or Ubuntu 26.04 without the PPA: download the `.deb` file of the latest release from the
+[releases page](https://github.com/MortyNiners/legion-control/releases) (amd64), then, in the folder you
+saved it to:
 
 ```sh
 sudo apt install ./legion-control_*.deb
@@ -131,6 +139,7 @@ sample data, without installing it.
 ## Uninstall
 
 `sudo apt remove legion-control`; `sudo apt purge legion-control` also removes the stored settings.
+The PPA: `sudo add-apt-repository --remove ppa:mariussirbu/legion-control`.
 Arch Linux: `sudo pacman -R legion-control-dkms legion-control`, then `sudo rm -r
 /var/lib/legion-controld` for the stored settings.
 From the source code: `./scripts/uninstall.sh`. Set the thermal mode, charging mode and GPU mode you
@@ -151,7 +160,7 @@ to other models only after tests on them.
 | 83Y8\*, 84B6\* | LOQ 15IPH11E / LOQ Essential 15IPH11 | 2026 | Basics |
 | 83VA | LOQ Essential 15ARP11 | 2026 | Basics |
 | 83SC, 83UX\* | LOQ Essential 15IRX11 | 2026 | Basics |
-| 83Q6 | Legion 5 15AGP11 | 2026 | Basics + fan readings recognised by the test, not shown yet |
+| 83Q6 | Legion 5 15AGP11 | 2026 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 83Q7 | Legion 5 15AHP11 | 2026 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module |
 | 83VK\* | Legion 5 15IAX11 | 2026 | Basics |
 | 83RW\* | Legion 5 15IPH11 | 2026 | Basics |
@@ -188,18 +197,18 @@ to other models only after tests on them.
 | 83DV, 83KH | LOQ 15IRX9 | 2024 | Basics |
 | 83EG | Legion 5 15APH9 | 2024 | Basics |
 | 83JJ | Legion 5 15IRX9 | 2024 | Basics |
-| 83DG | Legion 5 16IRX9 (China: Legion Y7000P IRX9) | 2024 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; fan readings recognised by the test, not shown yet |
+| 83DG | Legion 5 16IRX9 (China: Legion Y7000P IRX9) | 2024 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 83FD | Legion 7 16IRX9 | 2024 | Basics |
 | 83G0 | Legion 9 16IRX9 | 2024 | Basics |
 | 83DF | Legion Pro 5 16IRX9 (China: Legion Y9000P IRX9) | 2024 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module |
 | 83DE | Legion Pro 7 16IRX9H | 2024 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
 | 83LQ\* | Legion R7000 AHP9 | 2024 | Basics |
-| 83DH | Legion Slim 5 16AHP9 | 2024 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; fan readings recognised by the test, not shown yet |
-| 83EX | Legion Slim 5 16ARP9 | 2024 | Basics + fan readings recognised by the test, not shown yet |
-| 82XT | LOQ 15APH8 | 2023 | Basics + fan readings recognised by the test, not shown yet |
+| 83DH | Legion Slim 5 16AHP9 | 2024 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
+| 83EX | Legion Slim 5 16ARP9 | 2024 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
+| 82XT | LOQ 15APH8 | 2023 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 82XV, 83EU | LOQ 15IRH8 | 2023 | Basics |
 | 82XU | LOQ 16APH8 | 2023 | Basics |
-| 82XW | LOQ 16IRH8 | 2023 | Basics + fan readings recognised by the test, not shown yet |
+| 82XW | LOQ 16IRH8 | 2023 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 83EF | Legion 5 15ARP8 | 2023 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
 | 83AG | Legion 9 16IRX8 | 2023 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
 | 82WM | Legion Pro 5 16ARX8 (China: Legion R9000P ARX8) | 2023 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module |
@@ -208,12 +217,12 @@ to other models only after tests on them.
 | 82WR | Legion Pro 7 16IRX8 | 2023 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
 | 82WQ | Legion Pro 7 16IRX8H | 2023 | Basics |
 | 82Y5 | Legion Slim 5 14APH8 | 2023 | Basics |
-| 82Y9 | Legion Slim 5 16APH8 | 2023 | Basics + fan readings recognised by the test, not shown yet |
-| 82YA | Legion Slim 5 16IRH8 | 2023 | Basics + fan readings recognised by the test, not shown yet |
+| 82Y9 | Legion Slim 5 16APH8 | 2023 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
+| 82YA | Legion Slim 5 16IRH8 | 2023 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 83D6 | Legion Slim 5 16IRH8 | 2023 | Basics |
 | 82Y4 | Legion Slim 7 16APH8 | 2023 | Basics |
-| 82Y3 | Legion Slim 7 16IRH8 | 2023 | Basics + fan readings recognised by the test, not shown yet |
-| 82RE | Legion 5 15ARH7 | 2022 | Basics + fan readings recognised by the test, not shown yet |
+| 82Y3 | Legion Slim 7 16IRH8 | 2023 | Basics + experimental fan speeds with the [sensors module](#the-sensors-module), on some BIOS versions |
+| 82RE | Legion 5 15ARH7 | 2022 | Basics + experimental fan speeds and temperatures with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 82RD | Legion 5 15ARH7H | 2022 | Basics |
 | 82RC | Legion 5 15IAH7 (China: Legion Y7000P IAH7) | 2022 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
 | 82RB | Legion 5 15IAH7H | 2022 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
@@ -222,9 +231,9 @@ to other models only after tests on them.
 | 82RG | Legion 5 Pro 16ARH7H (China: Legion R9000P ARH7H) | 2022 | **Everything** (fans, temperatures, Custom mode, GPU modes, overclocking) with RTX 3070 Ti and BIOS JUCN68WW; with another graphics card or BIOS version [a part of it](#supported-models) |
 | 82S0 | Legion 5 Pro 16IAH7 | 2022 | Basics |
 | 82RF | Legion 5 Pro 16IAH7H (China: Legion Y9000P IAH7H) | 2022 | Basics; no fan speeds: this firmware's reading is not safe or not reliable |
-| 82UH | Legion 7 16ARHA7 | 2022 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; fan readings recognised by the test, not shown yet |
+| 82UH | Legion 7 16ARHA7 | 2022 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module; experimental fan speeds and temperatures with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 82TD | Legion 7 16IAX7 | 2022 | Basics + fan speeds and GPU temperature if you already use the LenovoLegionLinux module |
-| 82UG | Legion S7 16ARHA7 | 2022 | Basics + fan readings recognised by the test, not shown yet |
+| 82UG | Legion S7 16ARHA7 | 2022 | Basics + experimental fan speeds and temperatures with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 82TF | Legion S7 16IAH7 | 2022 | Basics |
 | 82JW, 82QJ | Legion 5 15ACH6 | 2021 | Basics |
 | 82NW | Legion 5 15ACH6A | 2021 | Basics |
@@ -254,7 +263,7 @@ to other models only after tests on them.
 | 82GU | Legion 5P 15ARH05H | 2020 | Basics |
 | 82AY | Legion 5P 15IMH05 | 2020 | Basics |
 | 82AW | Legion 5P 15IMH05H | 2020 | Basics |
-| 81YT | Legion 7 15IMH05 | 2020 | Basics + fan readings recognised by the test, not shown yet |
+| 81YT | Legion 7 15IMH05 | 2020 | Basics + experimental fan speeds and CPU temperature with the [sensors module](#the-sensors-module), on some BIOS versions |
 | 81YU | Legion 7 15IMHg05 | 2020 | Basics |
 | 82EH | Legion C7 15IMH05 | 2020 | Basics |
 | 82B6 | Legion R7000 2020 | 2020 | Basics |
@@ -267,8 +276,9 @@ to other models only after tests on them.
 
 - **Experimental fan speeds** are off until you turn them on after "Test my laptop"; they need Linux 7.0 or
   newer, a kernel driver that shows them, and a BIOS version that the test recognises.
-- **Not shown yet**: the test recognises how the firmware gives the fan speeds, but the Linux driver does not
-  show them on these laptops, as far as we know, or Legion Control does not use them yet.
+- **With the sensors module**: the Linux driver does not show the fan speeds of these laptops, as far as we
+  know; Legion Control's own read-only module can, on the BIOS versions
+  [listed below](#the-sensors-module). Not tested on these laptops yet.
 - **The LenovoLegionLinux module** is another project's kernel module. If you already use it, Legion Control
   shows its readings (version 0.0.32 or newer, on the BIOS families it was confirmed for). Don't install it
   for this: it can turn the thermal modes off in Legion Control.
@@ -278,12 +288,49 @@ Your model has only the basics, or is missing? Send
 [a firmware test](https://github.com/MortyNiners/legion-control/issues/new?template=firmware-test.yml): it
 shows what can be added.
 
+## The sensors module
+
+A small kernel module of its own, `legion_control_sensors`, off until you turn it on. It shows the fan
+speeds, and on four models temperatures of the embedded controller, where the kernel's own driver does not.
+It is experimental: checked against copies of these laptops' firmware, not yet on the laptops themselves.
+
+It knows the firmware of these BIOS versions, and any other with exactly the same code. **System › Test my
+laptop** says whether it knows yours, and gives the command only then.
+
+| Shows | Machine type and BIOS version |
+|---|---|
+| Fan speeds, CPU and GPU temperature | 82RE (JUCN63WW), 82UG (KFCN32WW), 82UH (K9CN46WW) |
+| Fan speeds, CPU temperature | 81YT (E9CN66WW) |
+| Fan speeds | 82XT (run the test), 82XW (LZCN30WW), 82Y3 (M0CN41WW), 82Y9 (M3CN44WW), 82YA (M2CN26WW), 83DG (NMCN22WW), 83DH (NRCN25WW), 83EX (NUCN12WW), 83Q6 (T3CN37WW) |
+
+```sh
+sudo legion-control-sensors enable     # builds it with DKMS, loads it now and at each start
+legion-control-sensors status          # what it finds in the firmware
+sudo legion-control-sensors disable    # turns it off
+```
+
+- It needs Linux 7.0 or newer, DKMS and the headers of your kernel. On Arch Linux, also install
+  `legion-control-sensors-dkms-*.pkg.tar.zst`; `sudo pacman -R legion-control-sensors-dkms` removes it.
+- With **Secure Boot** on, the key DKMS signs it with has to be enrolled once: the command says what to run,
+  and after the restart the module loads by itself.
+- **It only reads.** It has no way to change a setting, and asks the firmware nothing on a laptop whose
+  tables differ from the ones it knows.
+- A fan that the laptop does not have may appear as 0 or with a false value.
+- It is not used on the 82RG, whose own module has these sensors, nor while the LenovoLegionLinux module is
+  loaded.
+
+If you turn it on, please tell in the
+[firmware test form](https://github.com/MortyNiners/legion-control/issues/new?template=firmware-test.yml)
+whether the readings rise under load and fall at rest.
+
 ## Safety
 
 - Only the system service changes settings, through a fixed list of kernel interfaces, and every value
   is checked against the range the firmware reports. It never accesses the embedded controller or I/O
   ports directly and never calls ACPI functions itself: "Test my laptop" only reads the copy of the
   firmware tables and the list of WMI devices that Linux provides.
+- The [sensors module](#the-sensors-module), if you turn it on, asks the firmware only for fan speeds and
+  temperatures, with a fixed list of read-only calls.
 - Fan control, power limits, GPU modes and overclocking are offered only on the tested configuration.
   Changing power limits or overclocking can overheat or damage a laptop; you use them at your own risk.
 - If the screen stays black after a GPU mode change, set the GPU working mode back to Hybrid in BIOS
@@ -297,7 +344,7 @@ Security problems: privately, through "Report a vulnerability" on the
 
 ## Licence
 
-User-space code: [GPL-3.0-or-later](LICENSE). Kernel module: [GPL-2.0-only](kernel/LICENSE). The line
+User-space code: [GPL-3.0-or-later](LICENSE). Kernel modules: [GPL-2.0-only](kernel/LICENSE). The line
 icons are [Lucide](https://lucide.dev)'s, some changed, under the ISC licence (parts from Feather
 under the MIT licence; [the notice](crates/legion-control/resources/icons/LICENSE.lucide)). No Lenovo
 code, text or assets are included.

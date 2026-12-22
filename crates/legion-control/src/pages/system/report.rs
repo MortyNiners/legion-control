@@ -384,6 +384,7 @@ mod tests {
         assert!(form.contains("Paste the text from System › Test my laptop › Send the result."));
         assert!(form.contains("labels: [\"firmware test\"]"));
         assert!(form.contains("full logs or ACPI dumps"));
+        assert!(form.contains("or the sensors module's readings, if you turned them on"));
         for field in [
             "report",
             "readings-looked-right",

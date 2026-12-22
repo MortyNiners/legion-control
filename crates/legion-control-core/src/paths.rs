@@ -83,6 +83,14 @@ pub const UPOWER_CHARGE_LIMIT: &str = "/var/lib/upower/charging-threshold-status
 
 pub const HWMON_ROOT: &str = "/sys/class/hwmon";
 
+/// The platform device of the sensors module ([`crate::ids::SENSORS_MODULE`]), there while it is
+/// loaded: `status` says which firmware it knows is this one (no firmware call), `hwmon/hwmonN` is
+/// its hwmon device where it has a reading. World-readable, read only, by the app alone.
+pub const SENSORS_DEVICE: &str = "/sys/devices/platform/legion_control_sensors";
+/// The file that has the sensors module loaded at each start: the user turned it on with
+/// `legion-control-sensors enable`. Only whether it is there matters.
+pub const SENSORS_OPT_IN: &str = "/etc/modules-load.d/legion-control-sensors.conf";
+
 /// The energy counters of powercap's RAPL zones (`intel_rapl_msr`, also on AMD Zen; on the 82RG
 /// with Linux 7.0 too): one directory per zone, `intel-rapl:<N>` for a package and
 /// `intel-rapl:<N>:<M>` for a part of it. `name` and `max_energy_range_uj` are world-readable,

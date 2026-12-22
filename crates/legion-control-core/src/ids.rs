@@ -11,6 +11,9 @@ pub const INTERFACE: &str = "io.github.legioncontrol.Daemon1";
 pub const POLKIT_ACTION_CHANGE: &str = "io.github.legioncontrol.change-settings";
 /// Name of the hwmon device exported by our kernel module (`kernel/legion_control_wmi.c`).
 pub const HWMON_NAME: &str = "legion_control";
+/// The read-only sensors module (`kernel/sensors`), for models the kernel module above is not for:
+/// its name, that of its platform device and of its hwmon device.
+pub const SENSORS_MODULE: &str = "legion_control_sensors";
 
 // The WMI GUIDs of the firmware test's catalogue ([`crate::fwtest::catalogue`]), as the kernel
 // names the devices in `/sys/bus/wmi/devices`. Lenovo's firmware declares them in `_WDG`.

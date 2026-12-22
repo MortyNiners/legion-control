@@ -110,12 +110,23 @@ texts! {
          if you turn them on after the test.";
     /// A line of “What’s new” for version 0.2.0-beta.4.
     pub const NEW_VERSIONS: &str = "Notices of new versions, only if you allow them.";
+    /// A line of “What’s new” for version 0.2.0-beta.5. The sensors module is a separate driver of
+    /// this app; Legion and LOQ are laptop names.
+    pub const NEW_SENSORS: &str = "A separate sensors module shows fan speeds on more Legion and \
+         LOQ models. It only reads, and it is off until you turn it on.";
+    /// A line of “What’s new” for version 0.2.0-beta.5. “Test my laptop” is a button of the System
+    /// page.
+    pub const NEW_SENSORS_TEST: &str = "“Test my laptop” says whether that module knows your \
+         laptop’s firmware, and its result helps add new BIOS versions.";
+    /// A line of “What’s new” for version 0.2.0-beta.5.
+    pub const NEW_SENSORS_TESTED: &str = "Nothing changes on the models the project tested.";
 }
 
 /// The highlights of `version`, in the order shown; none for a version without any.
 pub fn highlights(version: &str) -> Vec<&'static str> {
     match version {
         "0.2.0-beta.4" => vec![NEW_TEST(), NEW_FANS(), NEW_VERSIONS()],
+        "0.2.0-beta.5" => vec![NEW_SENSORS(), NEW_SENSORS_TEST(), NEW_SENSORS_TESTED()],
         _ => Vec::new(),
     }
 }
@@ -127,8 +138,10 @@ mod tests {
     /// Three to five highlights a version.
     #[test]
     fn a_version_has_a_few_highlights() {
-        let found = highlights("0.2.0-beta.4");
-        assert!((3..=5).contains(&found.len()), "{found:?}");
+        for version in ["0.2.0-beta.4", "0.2.0-beta.5"] {
+            let found = highlights(version);
+            assert!((3..=5).contains(&found.len()), "{found:?}");
+        }
         assert!(highlights("0.1.0").is_empty());
     }
 }

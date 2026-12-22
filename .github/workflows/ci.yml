@@ -35,7 +35,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl \
             build-essential pkg-config libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils \
-            python3
+            python3 shellcheck
           useradd --create-home ci
           printf '%s\n' '#!/bin/sh' \
             'exec runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" "$@"' \
@@ -62,11 +62,43 @@ jobs:
         run: |
           desktop-file-validate data/io.github.legioncontrol.LegionControl.desktop
           appstreamcli validate --no-net data/io.github.legioncontrol.LegionControl.metainfo.xml
+      # The scripts that run as root, or call sudo. The sourced ones have no "#!" line: -s names it.
+      - name: Shell scripts
+        run: |
+          shellcheck -S warning -s bash scripts/*.sh packaging/deb/legion-control-keyboard-access \
+            packaging/deb/legion-control-sensors packaging/deb/build.sh packaging/deb/tests/*.sh
+          shellcheck -S warning packaging/deb/preinst packaging/deb/postinst packaging/deb/prerm \
+            packaging/deb/postrm
       - name: Kernel module against a simulated firmware
         run: as-ci kernel/tests/run.sh
       # Breaks each safety check of the module in turn; fails if the test above misses one.
       - name: Kernel module, every broken safety check is caught
         run: as-ci python3 -I kernel/tests/mutate.py
+      # The same two for the sensors module, on made-up firmware tables. The tests above check that
+      # the service finds in those tables what this module finds.
+      - name: Sensors module against made-up firmware
+        run: as-ci kernel/sensors/tests/run.sh
+      - name: Sensors module, every broken safety check is caught
+        run: as-ci python3 -I kernel/sensors/tests/mutate.py
+
+  # The tests of the modules use fake kernel headers; this builds them with those of Ubuntu's own
+  # kernel, with extra warnings, each of them an error. Nothing is loaded.
+  kernel-modules:
+    name: Kernel modules with Ubuntu's headers
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - name: Kernel headers and a compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates build-essential kmod \
+            linux-headers-generic
+      - uses: actions/checkout@v4
+      - name: Build both modules
+        run: |
+          releases=$(cd /lib/modules && ls -d */build | cut -d/ -f1)
+          echo "headers: $releases"
+          kernel/sensors/tests/build.sh $releases
 
   # Installs, updates and removes the package in sandboxes, as apt would, with and without Secure
   # Boot, kernel headers and the rest. Its failure does not hold a release back: the sandboxes depend

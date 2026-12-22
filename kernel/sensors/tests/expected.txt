@@ -1,0 +1,1726 @@
+# What the sensors module must find in each file of aml/, for the manifests of known_test.h.
+# Made by the tests of crates/legion-control-core (src/sensors_tables.rs); do not edit.
+#
+# case <name>
+# index whole <nodes> <definitions> <digest of the definitions> | index incomplete | index limit
+# <manifest> <code> [<channel>...]
+#
+# The live WMI device is taken as the right one. The definitions are digested sorted by table,
+# start and path: 'O', then for each one path, kind (enum RawKind of aml/raw.rs), le16 table,
+# le32 start, le32 end, arguments, conditional.
+
+case unchanged
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case statements
+index whole 27 25 e77d446323d97df9838e7a5a5d4bb3e0
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case declarations
+index whole 44 41 b9a624efe316aa6eaaf35679e4336b7b
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case regions
+index whole 30 28 6804ea014974372cc08e7a7c6932745f
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case conditional-objects
+index whole 28 26 4842d11bb2cb90a46df394e3fd3b84f1
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case call-of-a-later-method
+index whole 25 23 e051f71d8e559a52b03c32c194f8a97f
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case call-of-a-later-table
+index whole 25 23 2cc568c1b47cd40d3556affb0e9c99ef
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case call-of-an-external
+index whole 26 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case every-expression
+index whole 25 23 c1da9e779a94acc80209f7b48d3c159d
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case every-place
+index whole 29 27 c4078004dfa8755b6dda5e3aca55af35
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case external-with-seven-arguments
+index whole 26 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case external-twice
+index whole 26 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case names-found-further-up
+index whole 28 24 4f5b73b42e26d9c202d5799b9ff2730e
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case same-count-three-times
+index whole 27 25 6e07660420b72d8c3b8746ab613e2217
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case path-of-64
+index whole 90 24 877b2cce66b09060eb5ed4e73a4aebc2
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case edges
+index whole 40 38 98562055208385acd13aa709e28fad77
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges OK fan1 fan2
+
+case two-counts-never-called
+index whole 26 24 a5744d2c89d4d04d0a9c7ffd22319400
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-with-a-later-method
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case unknown-name
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case two-counts
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case two-counts-the-last
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case two-counts-in-the-middle
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case external-with-eight-arguments
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case path-of-65
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case scope-found-further-up
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case scope-found-further-up-declared-later
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case scope-found-further-up-if-not-here
+index whole 27 25 3706bd7ed364db8505faead2e10f2d65
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case scope-found-further-up-after-a-skipped-one
+index whole 27 25 02f4ccced19983c7fb77fd9d92f7aa7b
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case scope-found-further-up-after-a-taken-path
+index whole 28 26 13a847bc2e3d14197912b0abff0c8405
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case scope-of-a-predefined-name
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case declared-through-an-alias
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case scope-through-an-alias
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case declared-in-a-scope-of-an-alias
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case scope-found-further-up-after-a-path-taken-in-a-table
+index whole 28 26 ca820bbe1f3c382bf625199f7efdf9df
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case declared-in-a-device-of-a-predefined-name
+index whole 24 23 bc31c7fa6c92c29426fadb98524de32e
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans CONDITIONAL
+g2-mixed CONDITIONAL
+g2-unusable CONDITIONAL
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges CONDITIONAL
+
+case scopes-that-are-not-searched
+index whole 35 30 8f015ee8596e889fd28ead0fd345252a
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case scope-of-the-controller-if-not-here
+index whole 27 25 239c3bd5c01e4f1f1c0a9bc035d18fcc
+g0-sensors RESOLVE
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case declared-in-a-scope-too-early
+index whole 24 22 a259551f1a80733dcbce39b4b3b337c2
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case two-segments-further-up
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case parent-prefix-further-up
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case load-table
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case unload
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case break
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case continue
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case break-point
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case fatal
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case store-to-an-expression
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case copy-to-a-reference
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case copy-to-debug
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case name-of-a-local
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case argument-alone
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case external-with-nine-arguments
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case load
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case return
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case local-alone
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case else-alone
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case declaration-in-an-expression
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case store-to-nothing
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case name-of-an-expression
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case unknown-opcode
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case declared-above-the-root
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case package-past-the-end
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case psdt
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case osdt
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case no-dsdt
+index incomplete
+g0-sensors INCOMPLETE
+g1-sensors INCOMPLETE
+g2-fans INCOMPLETE
+g2-mixed INCOMPLETE
+g2-unusable INCOMPLETE
+g2-method INCOMPLETE
+g2-method-unusable INCOMPLETE
+g2-edges INCOMPLETE
+
+case containers-32
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case containers-33
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case containers-32-of-every-kind
+index whole 40 38 88f6124aee2c24dbd646275aeda8e742
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case containers-33-of-every-kind
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-16
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case expression-17
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-16-everywhere
+index whole 33 31 75ac14ca2ac30d4eaceca2363b663cb6
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case expression-17-in-call
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-super-name
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-if
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-while
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-region-offset
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-region-length
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-bank-value
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-buffer-field
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case expression-17-in-data-region
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case tables-64
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case tables-65
+index limit
+g0-sensors LIMIT
+g1-sensors LIMIT
+g2-fans LIMIT
+g2-mixed LIMIT
+g2-unusable LIMIT
+g2-method LIMIT
+g2-method-unusable LIMIT
+g2-edges LIMIT
+
+case wdg-other-object
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-flags-06
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-flags-0a
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-flags-03
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-no-instance
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-guid-twice
+index whole 24 22 5815e35adb75e8b318d32a3ca64a901a
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans DUP_GUID
+g2-mixed DUP_GUID
+g2-unusable DUP_GUID
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges DUP_GUID
+
+case wdg-no-guid
+index whole 24 22 f26e0582e776494d082fa2995aa3abd9
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans NO_GUID
+g2-mixed NO_GUID
+g2-unusable NO_GUID
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges NO_GUID
+
+case wdg-on-another-device
+index whole 27 25 5564acebf37b37c24bdfb8ecbdc98baf
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans WDG_MAP
+g2-mixed WDG_MAP
+g2-unusable WDG_MAP
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_MAP
+
+case wdg-second-device-of-its-own
+index whole 27 25 795f3f8894ab4e4ee5bf409c4a658583
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case wdg-method-elsewhere
+index whole 26 24 bcff53589a9f78c1d873456f2bde797b
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-part-of-a-record
+index whole 24 22 f13067646364d59807eec0de76dbbea2
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-size-larger
+index whole 24 22 c2db1b7438d1a869f302271ec54979a2
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case wdg-size-smaller
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case wdg-size-not-constant
+index whole 24 22 b53b76bf868f888457afd4e20a7da716
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-size-huge
+index whole 24 22 53dd925e08842161e000cfb77f18b83c
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-size-ones
+index whole 24 22 eef0d46cdcb7f88c4ba788bac36c418d
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-twice
+index whole 25 23 7451086e024b1ca1ad4660ec94e204d4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-conditional
+index whole 24 22 8a81afdc66b5862c73335d8b16e3f30c
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-a-package
+index whole 24 22 5e4f0a9f4bd8568bbc269aede4610992
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-named-in-a-method
+index whole 25 23 138bc767c66d2aeece68bde2a02a2503
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case wdg-in-a-string
+index whole 25 23 fe1adf85979216445d1f980b541fdcf1
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method
+index whole 26 24 0dbffa78d0f785f3197b8ef68e201de4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method OK fan1 fan2
+g2-method-unusable OK fan1 fan2
+g2-edges WDG_DYNAMIC
+
+case method-other-instance-count
+index whole 26 24 0dbffa78d0f785f3197b8ef68e201de4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method OK fan1 fan2
+g2-method-unusable OK fan1 fan2
+g2-edges WDG_DYNAMIC
+
+case method-other-object-in-one
+index whole 26 24 0dbffa78d0f785f3197b8ef68e201de4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_MAP
+g2-method-unusable WDG_MAP
+g2-edges WDG_DYNAMIC
+
+case method-flags-06-in-one
+index whole 26 24 0dbffa78d0f785f3197b8ef68e201de4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_MAP
+g2-method-unusable WDG_MAP
+g2-edges WDG_DYNAMIC
+
+case method-no-instance-in-one
+index whole 26 24 0dbffa78d0f785f3197b8ef68e201de4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_MAP
+g2-method-unusable WDG_MAP
+g2-edges WDG_DYNAMIC
+
+case method-no-guid-in-one
+index whole 26 24 b663e59a4869f17a9a6e2f1043528862
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method NO_GUID
+g2-method-unusable NO_GUID
+g2-edges WDG_DYNAMIC
+
+case method-guid-twice-in-one
+index whole 26 24 b5429e839bf48ca1f7da16615151ec46
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method DUP_GUID
+g2-method-unusable DUP_GUID
+g2-edges WDG_DYNAMIC
+
+case method-and-a-static-duplicate
+index whole 29 27 79194d2d779975e57b6099f4d21bffa8
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method DUP_GUID
+g2-method-unusable DUP_GUID
+g2-edges WDG_DYNAMIC
+
+case method-buffer-missing
+index whole 25 23 e908b44e6249ba5e7f43cc2a51f74ed4
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-buffer-further-up
+index whole 26 24 842551e9dca730c42ea933ef82645899
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-buffer-twice
+index whole 27 25 86061a9fa8268997bb5788533f6b1e98
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-buffer-conditional
+index whole 26 24 5297c12c17ec62769ae8b151fd5ffafb
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-buffer-named-elsewhere
+index whole 27 25 368bd6bc28b02bb086eb9ab7d8f47861
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-of-other-code
+index whole 26 24 1a7ab9cd1c8247af80d0744b4fc7e808
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-and-another
+index whole 28 26 02ea7ca907d426c10f0f1fa15fefd549
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case method-after-another
+index whole 28 26 2dd47b16081bb37d24057e8728cbcc3d
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges WDG_DYNAMIC
+
+case handler-missing
+index whole 23 21 4dc88370011485a52ea2cb91d2ee4a47
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans NO_HANDLER
+g2-mixed NO_HANDLER
+g2-unusable NO_HANDLER
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges NO_HANDLER
+
+case handler-twice
+index whole 25 23 faacf32b1512b43144bc835c59664be3
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans CONDITIONAL
+g2-mixed CONDITIONAL
+g2-unusable CONDITIONAL
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges CONDITIONAL
+
+case handler-conditional
+index whole 24 22 e9d22ab8cd51899d0bbf987a76bde0ec
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans CONDITIONAL
+g2-mixed CONDITIONAL
+g2-unusable CONDITIONAL
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges CONDITIONAL
+
+case handler-not-a-method
+index whole 24 22 21ec90e8acc1db47a1164b397eea482d
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans NO_HANDLER
+g2-mixed NO_HANDLER
+g2-unusable NO_HANDLER
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges NO_HANDLER
+
+case handler-of-other-code
+index whole 24 22 67b734e8e7248740285933f3dbf8e478
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans DIGEST
+g2-mixed DIGEST
+g2-unusable DIGEST
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges DIGEST
+
+case handler-that-holds-a-mutex
+index whole 24 22 7dd19414d2d7802847deecc8252d9977
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans DIGEST
+g2-mixed DIGEST
+g2-unusable DIGEST
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges DIGEST
+
+case handler-in-an-ssdt
+index whole 24 22 663805140f59c0a5b521f0340be91529
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-moved
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-missing
+index whole 20 18 03345f996b5b60a8510f0b90be4424f9
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-conditional
+index whole 24 22 7eee08ced0344b764efdcc6187ae6a8b
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-twice
+index whole 25 23 08811e6e412597653659512a4fa770d1
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-a-name
+index whole 24 22 1db61394f96ac72b765bd4c939c55185
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case field-of-another-region
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-after-its-field
+index whole 25 23 fb508f4c3c469a25b47329f074af2491
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-in-a-later-table
+index whole 25 23 7e6bfe42ec5a7137e4a16d9d07f4fed4
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-in-an-earlier-table
+index whole 25 23 b164921f23464a7b79d3b69e3280c510
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-at-another-address
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-longer
+index whole 24 22 140325348c6a22c7dd75a9aea6a6cb91
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-of-another-encoding
+index whole 24 22 7dac379f60badc6a62dc00a2190a1117
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case region-of-another-space
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors RESOLVE
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case machine-address-elsewhere
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case machine-address-in-the-window
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case dynamic-offset-elsewhere
+index whole 24 22 53f2e6a7e6a553a93d2a6aad6205eed3
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case dynamic-length-elsewhere
+index whole 24 22 53f2e6a7e6a553a93d2a6aad6205eed3
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case mutex-of-another-level
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case name-of-another-value
+index whole 24 22 a2a8e73163d0125ad4ce2f772171f034
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case callee-of-other-code
+index whole 24 22 5b67915d84f836e07181190678d1a351
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case name-found-nearer
+index whole 25 23 4c502c9a0508ab9d096fb3624df95a58
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans RESOLVE
+g2-mixed RESOLVE
+g2-unusable RESOLVE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case callee-found-nearer
+index whole 25 23 554f143ab6853dadec30506059abd6ca
+g0-sensors RESOLVE
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans OK fan1 fan2
+g2-mixed OK fan1 temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-unusable
+index whole 26 24 77b290728538224104f9de39d51023b0
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable OK fan1 fan2
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-of-other-data
+index whole 26 24 77b290728538224104f9de39d51023b0
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable FANS_MAINLINE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-a-buffer
+index whole 26 24 ac0f02cfdf16ae9f9f188506b356d21c
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable FANS_MAINLINE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-of-other-code
+index whole 26 24 e165bc6dc9ed47cdf85908772a9e5a54
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable FANS_MAINLINE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-of-another-object
+index whole 26 24 77b290728538224104f9de39d51023b0
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable FANS_MAINLINE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-on-another-device
+index whole 29 27 d1c403727719659dc2afdf32430bc76b
+g0-sensors OK fan1 fan2 temp1
+g1-sensors OK fan1 fan2 temp1 temp2
+g2-fans FANS_MAINLINE
+g2-mixed OK temp1
+g2-unusable FANS_MAINLINE
+g2-method WDG_DYNAMIC
+g2-method-unusable WDG_DYNAMIC
+g2-edges RESOLVE
+
+case fan-test-in-one-buffer
+index whole 28 26 f5640f704392990d935ef2022571faca
+g0-sensors WDG_DYNAMIC
+g1-sensors WDG_DYNAMIC
+g2-fans WDG_DYNAMIC
+g2-mixed WDG_DYNAMIC
+g2-unusable WDG_DYNAMIC
+g2-method FANS_MAINLINE
+g2-method-unusable OK fan1 fan2
+g2-edges WDG_DYNAMIC

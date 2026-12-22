@@ -59,6 +59,12 @@ Environment:
                            switches), battery, custom, unknown, picked, mirrored,
                            just-changed, refused, not-running, other-desktop,
                            not-installed, old-service
+  LEGION_CONTROL_DEMO_SENSORS=<STATE>
+                           With --demo: another laptop, one the sensors module is for, with
+                           that module offered, unknown (a firmware it does not know),
+                           needs-linux-7, key or key-waits (Secure Boot), on, nothing (to
+                           show), stopped, lll (LenovoLegionLinux in use) or lll-loaded
+                           (LenovoLegionLinux in the way)
   LEGION_CONTROL_DEMO_DIALOG=gpu-mode
                            With --demo --screenshot graphics: draw the GPU mode dialog
                            over the page (hybrid, auto, igpu-only, dgpu: the dialog for that
@@ -73,7 +79,7 @@ Environment:
   LEGION_CONTROL_DEMO_DIALOG=firmware-test
                            With --screenshot system: draw the dialog 'Test my laptop'
                            over the page as it would open now (with --demo the
-                           reference laptop's result)
+                           sample laptop's result)
   LEGION_CONTROL_DEMO_DIALOG=<DIALOG>
                            With --demo --screenshot: draw a dialog of the new versions
                            over the page: check-new-versions (the question), whats-new,

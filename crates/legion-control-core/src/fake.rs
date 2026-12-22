@@ -388,6 +388,110 @@ impl FakeLaptop {
         bind_lll(&self.sysfs);
     }
 
+    /// The LenovoLegionLinux module lets go of the laptop ([`Self::bind_lll`]): loaded, bound to
+    /// nothing.
+    pub fn release_lll(&self) {
+        self.remove(&format!(
+            "{}/{}",
+            crate::paths::LLL_PLATFORM_DRIVER,
+            crate::paths::LLL_DEVICE_VIRTUAL
+        ));
+    }
+
+    /// Unloads the LenovoLegionLinux module that [`Self::bind_lll`] loaded.
+    pub fn unload_lll(&self) {
+        self.remove(crate::paths::LLL_PLATFORM_DRIVER);
+        self.remove("/sys/devices/platform/legion");
+        self.remove(&format!(
+            "{}/{}",
+            crate::paths::SYS_MODULE,
+            crate::lll::MODULE
+        ));
+    }
+
+    /// Loads the read-only sensors module, or loads it again: its folder below `/sys/module` (a
+    /// new one, with another inode than any before), its platform device with a `status`, and its
+    /// hwmon device, number 91, with `channels`, each a name and its raw value
+    /// (`("temp1", "48000")`), with the module's labels. Without channels it has no hwmon device.
+    pub fn bind_sensors_module(&self, channels: &[(&str, &str)]) {
+        self.begin_sensors_module();
+        let device = crate::paths::SENSORS_DEVICE;
+        if !channels.is_empty() {
+            let hwmon = format!("{device}/hwmon/hwmon91");
+            self.put(
+                &format!("{hwmon}/name"),
+                &format!("{}\n", crate::ids::SENSORS_MODULE),
+            );
+            for (channel, value) in channels {
+                let label = match *channel {
+                    "fan1" => "Fan 1",
+                    "fan2" => "Fan 2",
+                    "temp1" => "EC CPU",
+                    "temp2" => "EC GPU",
+                    other => panic!("{other} is no channel of the sensors module"),
+                };
+                self.put(&format!("{hwmon}/{channel}_input"), &format!("{value}\n"));
+                self.put(&format!("{hwmon}/{channel}_label"), &format!("{label}\n"));
+            }
+            let class = self.sysfs.path(crate::paths::HWMON_ROOT);
+            fs::create_dir_all(&class).unwrap();
+            std::os::unix::fs::symlink(
+                format!(
+                    "../../devices/platform/{}/hwmon/hwmon91",
+                    crate::ids::SENSORS_MODULE
+                ),
+                class.join("hwmon91"),
+            )
+            .unwrap();
+        }
+        self.sensors_status(if channels.is_empty() {
+            "g0-sensors-a NO_GUID\ng1-sensors-a DIGEST\n"
+        } else {
+            "g0-sensors-a NO_GUID\ng1-sensors-a OK\n"
+        });
+    }
+
+    /// The sensors module as it is while it loads: its folder below `/sys/module` is there, its
+    /// device is not yet. What an earlier load showed is gone.
+    pub fn begin_sensors_module(&self) {
+        self.unload_sensors_module();
+        self.put(
+            &format!(
+                "{}/{}/version",
+                crate::paths::SYS_MODULE,
+                crate::ids::SENSORS_MODULE
+            ),
+            "0.1.0\n",
+        );
+    }
+
+    /// Writes the `status` of the sensors module.
+    pub fn sensors_status(&self, status: &str) {
+        self.put(&format!("{}/status", crate::paths::SENSORS_DEVICE), status);
+    }
+
+    /// Unloads the sensors module, if it is loaded. Its folder is kept under another name, so
+    /// that no later one gets its inode, as sysfs gives none twice.
+    pub fn unload_sensors_module(&self) {
+        static UNLOADED: AtomicU32 = AtomicU32::new(0);
+        let module = self
+            .sysfs
+            .path(crate::paths::SYS_MODULE)
+            .join(crate::ids::SENSORS_MODULE);
+        if module.exists() {
+            let kept = self.root.join(format!(
+                "unloaded-{}",
+                UNLOADED.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::rename(&module, kept).unwrap();
+        }
+        let class = self.sysfs.path(crate::paths::HWMON_ROOT).join("hwmon91");
+        if class.is_symlink() {
+            fs::remove_file(class).unwrap();
+        }
+        let _ = fs::remove_dir_all(self.sysfs.path(crate::paths::SENSORS_DEVICE));
+    }
+
     /// Makes a file impossible to read, also for root: a directory takes its place.
     pub fn unreadable(&self, absolute: &str) {
         let path = self.sysfs.path(absolute);
@@ -749,6 +853,7 @@ impl SyntheticFirmware {
             let platform = format!("/sys/devices/platform/{acpi}");
             let node = format!("/sys/devices/LNXSYSTM:00/LNXSYBUS:00/{acpi}");
             laptop.put(&format!("{node}/path"), &format!("\\_SB_.{name}\n"));
+            laptop.put(&format!("{node}/uid"), &format!("{name}\n"));
             let link = laptop.sysfs().path(&format!("{platform}/firmware_node"));
             fs::create_dir_all(link.parent().unwrap()).unwrap();
             let _ = fs::remove_file(&link);

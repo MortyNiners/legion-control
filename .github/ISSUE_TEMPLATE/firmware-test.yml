@@ -22,7 +22,7 @@ body:
     id: readings-looked-right
     attributes:
       label: Did the readings look right?
-      description: The experimental fan speeds, if the app offered them and you turned them on. Do they rise under load and fall at rest?
+      description: The experimental fan speeds or the sensors module's readings, if you turned them on. Do they rise under load and fall at rest?
       options:
         - "Yes"
         - "No"

@@ -1,0 +1,62 @@
+# pacman scriptlets of legion-control-sensors-dkms (Legion Control, unofficial, not affiliated with
+# Lenovo). DKMS's own pacman hooks build the module after the transaction, for every installed
+# kernel with headers, and remove it before a removal or an upgrade. Nothing loads it until
+# "legion-control-sensors enable" (the command is in the package legion-control).
+
+# The machine types of the full kernel module, which this one refuses
+# (support::module_machine_types(); a test keeps them equal).
+_refused_machine_types="82RG"
+_opt_in=/etc/modules-load.d/legion-control-sensors.conf
+
+_refused_model() {
+  local product type
+  product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+  for type in $_refused_machine_types; do
+    case $product in "$type"*) return 0 ;; esac
+  done
+  return 1
+}
+
+_not_needed() {
+  echo "The sensors module is not needed on this laptop: the full kernel module of Legion"
+  echo "Control has its sensors. Remove it: sudo pacman -R legion-control-sensors-dkms"
+}
+
+# Without --purge: DKMS's hooks add and remove its builds themselves.
+_turn_off() {
+  if [ -e "$_opt_in" ] && [ -x /usr/bin/legion-control-sensors ]; then
+    /usr/bin/legion-control-sensors disable --quiet || true
+  fi
+}
+
+post_install() {
+  if _refused_model; then
+    _not_needed
+    return 0
+  fi
+  echo "DKMS builds the read-only sensors module right after this, for each kernel from Linux 7.0"
+  echo "on whose headers are installed (linux-headers for linux, ...). It stays off until you turn"
+  echo "it on:"
+  echo "  sudo legion-control-sensors enable"
+}
+
+post_upgrade() {
+  # A model that got the full kernel module since.
+  if _refused_model; then
+    _turn_off
+    _not_needed
+    return 0
+  fi
+  if [ -e "$_opt_in" ]; then
+    echo "The new sensors module of Legion Control loads at the next start."
+  fi
+}
+
+pre_remove() {
+  _turn_off
+  # The logs of builds that failed in "legion-control-sensors enable".
+  if [ -d /var/log/legion-control ]; then
+    rm -f /var/log/legion-control/dkms-sensors-*.log
+    rmdir --ignore-fail-on-non-empty /var/log/legion-control
+  fi
+}

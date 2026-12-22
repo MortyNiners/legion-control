@@ -934,8 +934,9 @@ pub enum ControlError {
 // The firmware test ([`crate::fwtest`], `GetFirmwareTest`). Every value is derived from the
 // firmware's code and is the same on every laptop with this BIOS and the same tables loaded (the
 // SSDTs the firmware loads at run time may depend on the BIOS settings): hashes of normalised
-// code, NameSegs of the fields that code uses, and values from fixed lists. No byte of a table,
-// no value of a `Name` and no memory address is in it. Like the rest of the model it is lenient:
+// code, NameSegs of the fields that code uses, and values from fixed lists; `kernel` adds digests
+// of whole methods where they hold no address of the machine, and the paths of those methods. No
+// byte of a table, no value of a `Name` and no memory address is in it. Like the rest of the model it is lenient:
 // a value of a newer service that this side does not know becomes `Unknown` (or its default).
 
 /// What the firmware test found.
@@ -956,6 +957,13 @@ pub struct FirmwareTest {
     /// The second fan's code is the first one's: the app shows one fan.
     #[serde(rename = "fans_mirrored", deserialize_with = "lenient")]
     pub mirrored_fans: bool,
+    /// What the sensors module would say of this firmware. Left out on a machine type the
+    /// project tested, where that module does not load; an older service does not give it.
+    #[serde(
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kernel: Option<KernelFacts>,
 }
 
 impl FirmwareTest {
@@ -1028,7 +1036,8 @@ pub struct InterfaceFacts {
     pub device: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub source: MapSource,
-    /// Declared more than once: the kernel cannot call it by GUID.
+    /// Declared more than once: the kernel's calls use the first device with it, so which handler
+    /// they run cannot be told.
     #[serde(deserialize_with = "lenient")]
     pub duplicated: bool,
     #[serde(deserialize_with = "lenient")]
@@ -1240,6 +1249,193 @@ pub struct KeyResult {
     /// The known table says getter, but the property check fails: a generator bug.
     #[serde(deserialize_with = "lenient")]
     pub known_but_unsafe: bool,
+}
+
+/// What the sensors module (`legion_control_sensors`) would find in this firmware, worked out from
+/// the tables by its own rules ([`crate::aml::raw`]) and from the kernel's WMI devices.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct KernelFacts {
+    #[serde(deserialize_with = "lenient")]
+    pub index: KernelIndex,
+    /// One for each firmware the module knows.
+    #[serde(deserialize_with = "lenient_list")]
+    pub codes: Vec<ManifestCode>,
+    /// The handlers of the recognised readings the module may make.
+    #[serde(deserialize_with = "lenient_list")]
+    pub handlers: Vec<KernelHandler>,
+}
+
+/// Whether the module reads the tables whole.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum KernelIndex {
+    Whole,
+    Incomplete,
+    /// A limit of the module, or (in a report) a list that was cut.
+    Limit,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The module's answer for one firmware it knows (`g2-fan-d`), as a line of its `status`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ManifestCode {
+    #[serde(deserialize_with = "lenient")]
+    pub id: String,
+    #[serde(deserialize_with = "lenient")]
+    pub code: KernelCode,
+}
+
+/// The codes of the module, in the order of its checks: the first that holds is the answer.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum KernelCode {
+    /// The tables are larger than the module reads.
+    Limit,
+    /// The tables hold something the module does not read.
+    Incomplete,
+    /// Which device and object a GUID means cannot be told from the tables.
+    WdgDynamic,
+    NoGuid,
+    DupGuid,
+    /// The GUID's record is not the reviewed one.
+    WdgMap,
+    NoHandler,
+    /// The handler is defined twice, or only under a condition.
+    Conditional,
+    /// The handler is other code.
+    Digest,
+    /// An object the handler uses is another one.
+    Resolve,
+    /// The mainline driver shows the fans, and the module has nothing else here.
+    FansMainline,
+    /// The kernel's WMI device is not the reviewed one.
+    NotLive,
+    Ok,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl KernelCode {
+    /// Every code the module gives, in the order of its checks.
+    pub const ALL: [Self; 13] = [
+        Self::Limit,
+        Self::Incomplete,
+        Self::WdgDynamic,
+        Self::NoGuid,
+        Self::DupGuid,
+        Self::WdgMap,
+        Self::NoHandler,
+        Self::Conditional,
+        Self::Digest,
+        Self::Resolve,
+        Self::FansMainline,
+        Self::NotLive,
+        Self::Ok,
+    ];
+
+    /// As the module's `status` and the report write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Limit => "LIMIT",
+            Self::Incomplete => "INCOMPLETE",
+            Self::WdgDynamic => "WDG_DYNAMIC",
+            Self::NoGuid => "NO_GUID",
+            Self::DupGuid => "DUP_GUID",
+            Self::WdgMap => "WDG_MAP",
+            Self::NoHandler => "NO_HANDLER",
+            Self::Conditional => "CONDITIONAL",
+            Self::Digest => "DIGEST",
+            Self::Resolve => "RESOLVE",
+            Self::FansMainline => "FANS_MAINLINE",
+            Self::NotLive => "NOT_LIVE",
+            Self::Ok => "OK",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// The handler of readings that are recognised.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct KernelHandler {
+    /// `GZ`, `FAN` or `OTHER`.
+    #[serde(deserialize_with = "lenient")]
+    pub interface: String,
+    /// The path of the ACPI device.
+    #[serde(deserialize_with = "lenient")]
+    pub device: String,
+    #[serde(deserialize_with = "lenient")]
+    pub object: String,
+    /// The path of the handler.
+    #[serde(deserialize_with = "lenient")]
+    pub handler: String,
+    /// The raw digest of the handler's bytes; left out when they may hold an address of this
+    /// machine ([`KernelHandler::machine_specific`]).
+    #[serde(
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub raw: Option<String>,
+    #[serde(deserialize_with = "lenient_u32")]
+    pub bytes: u32,
+    /// The recognised readings.
+    #[serde(deserialize_with = "lenient_list")]
+    pub keys: Vec<String>,
+    /// The code, or what it uses, may hold an address the firmware gives per machine.
+    #[serde(deserialize_with = "lenient")]
+    pub machine_specific: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub wdg: WdgFact,
+    /// Only for `OTHER`.
+    #[serde(
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fan_test_data: Option<FanTestData>,
+}
+
+/// What `_WDG` is on the handler's device.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct WdgFact {
+    #[serde(deserialize_with = "lenient")]
+    pub kind: WdgKind,
+    /// The raw digest of a method.
+    #[serde(
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub raw: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WdgKind {
+    Static,
+    Method,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the Fan Test Data of "Other" returns, by its code. The mainline driver takes a buffer.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FanTestData {
+    /// The firmware does not declare it.
+    Absent,
+    Buffer,
+    Package,
+    #[default]
+    #[serde(other)]
+    Unclear,
 }
 
 #[cfg(test)]

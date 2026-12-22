@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Removes what ./scripts/install.sh installed (paths recorded in the manifest) and the DKMS module.
+# Removes what ./scripts/install.sh installed (paths recorded in the manifest) and the DKMS modules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=keyboard-access.sh
 source scripts/keyboard-access.sh
 # shellcheck source=package.sh
 source scripts/package.sh
+# shellcheck source=sensors-module.sh
+source scripts/sensors-module.sh
 MANIFEST=/var/lib/legion-control/installed-files
 KVER_PKG=legion-control-wmi
 KVER_VER=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/dkms.conf)
@@ -40,6 +42,10 @@ sudo systemctl disable --now legion-control-gpu-auto.service 2>/dev/null || true
 sudo systemctl disable --now legion-control-gpu-boot.service 2>/dev/null || true
 sudo systemctl disable legion-control-power-modes.service 2>/dev/null || true
 sudo systemctl stop legion-controld.service 2>/dev/null || true
+# The sensors module, with the command that turned it on: before its files go.
+if [[ -x /usr/sbin/legion-control-sensors ]]; then
+  sudo /usr/sbin/legion-control-sensors disable --purge --quiet || true
+fi
 # Keyboard access of macros (installed only with ./scripts/install.sh --macros).
 HAD_MACROS=0
 if [[ -e /usr/lib/udev/rules.d/70-legion-control.rules ]]; then HAD_MACROS=1; fi
@@ -59,10 +65,17 @@ if sudo test -f "$MANIFEST"; then
       /usr/share/polkit-1/actions/io.github.legioncontrol.*|/usr/local/bin/legion-control|\
       /usr/local/share/applications/io.github.legioncontrol.*|/usr/local/share/icons/hicolor/*/apps/io.github.legioncontrol.*|\
       /usr/local/share/metainfo/io.github.legioncontrol.*|\
+      /usr/sbin/legion-control-sensors|/usr/share/legion-control/sensors-module.sh|\
+      "/usr/src/$SENSORS_DKMS-"*/*|\
       /usr/lib/udev/rules.d/70-legion-control.rules)
         sudo rm -f -- "$f" && echo "removed $f"
         # A drop-in directory of another package's unit goes too, unless something else uses it.
-        [[ $f != */*.service.d/* ]] || sudo rmdir --ignore-fail-on-non-empty "$(dirname "$f")" || true ;;
+        [[ $f != */*.service.d/* ]] || sudo rmdir --ignore-fail-on-non-empty "$(dirname "$f")" || true
+        # So do the folders that only the sensors module's files were in.
+        case "$f" in
+          /usr/share/legion-control/*|"/usr/src/$SENSORS_DKMS-"*)
+            sudo rmdir --ignore-fail-on-non-empty "$(dirname "$f")" || true ;;
+        esac ;;
       *) echo "skipping unexpected manifest entry: $f" ;;
     esac
   done < <(sudo cat "$MANIFEST")

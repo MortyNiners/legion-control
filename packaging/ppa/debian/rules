@@ -1,0 +1,38 @@
+#!/usr/bin/make -f
+# The package for the PPA: the same files and maintainer scripts as the .deb of the releases,
+# because packaging/deb/build.sh makes both. What differs is here: Launchpad builds without a
+# network, so the Rust crates come from vendor/ (make-source.sh puts them in the source package),
+# and the version is the one of debian/changelog.
+
+export LC_ALL := C.UTF-8
+unexport CARGO_TARGET_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+
+build: build-arch
+build-arch: debian/work/stamp
+build-indep:
+
+# The build has a home, a cargo home and a copy of the sources of its own in debian/work, so that
+# the source package's files stay as they are.
+debian/work/stamp:
+	mkdir -p debian/work/home debian/work/cargo/registry/src/vendor debian/work/legion-control
+	tar -c --exclude=./debian --exclude=./vendor . | tar -x -C debian/work/legion-control
+	cp debian/changelog debian/work/legion-control/packaging/deb/changelog
+	printf '[source.crates-io]\nreplace-with = "vendored"\n[source.vendored]\ndirectory = "%s"\n[net]\noffline = true\n' \
+	  "$$PWD/vendor" >debian/work/cargo/config.toml
+	python3 -I debian/link-crates.py vendor debian/work/cargo/registry/src/vendor
+	export HOME="$$PWD/debian/work/home" CARGO_HOME="$$PWD/debian/work/cargo" && \
+	  cd debian/work/legion-control && packaging/deb/build.sh "$$PWD/target/deb"
+	touch $@
+
+binary: binary-arch
+binary-arch: debian/work/stamp
+	set -e; for deb in debian/work/legion-control/target/deb/*.deb; do \
+	  cp "$$deb" ..; \
+	  dpkg-distaddfile "$$(basename "$$deb")" admin optional; \
+	done
+binary-indep:
+
+clean:
+	rm -rf debian/work debian/files
+
+.PHONY: build build-arch build-indep binary binary-arch binary-indep clean

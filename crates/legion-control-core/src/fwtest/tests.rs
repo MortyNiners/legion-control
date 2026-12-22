@@ -1077,7 +1077,7 @@ fn per_machine_values_do_not_change_the_result() {
             padding: 5,
             ..base.clone()
         };
-        let varied = run(with_firmware("82rg", &other).sysfs());
+        let varied = run(with_firmware("83ky-linux-6.17", &other).sysfs());
         assert_eq!(json(&varied), json(&reference), "{shape:?}");
         // An unrelated SSDT the firmware loaded at run time counts only as a table.
         let laptop = with_firmware("82rg", &other);

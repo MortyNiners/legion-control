@@ -1,0 +1,17 @@
+Source: legion-control
+Section: admin
+Priority: optional
+Maintainer: MortyNiners <94748118+MortyNiners@users.noreply.github.com>
+Build-Depends: cargo (>= 1.92), libadwaita-1-dev (>= 1.6), libgtk-4-dev (>= 4.16), pkg-config, python3, rustc (>= 1.92)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/MortyNiners/legion-control
+Vcs-Browser: https://github.com/MortyNiners/legion-control
+Vcs-Git: https://github.com/MortyNiners/legion-control.git
+
+Package: legion-control
+Architecture: amd64
+Description: unofficial control app for Lenovo Legion and LOQ laptops
+ Legion Control is an unofficial alternative to the gaming features of Lenovo
+ Vantage, a GTK 4 / libadwaita app with a small system service. The control
+ file of the package itself, with its Depends, is packaging/deb/control.

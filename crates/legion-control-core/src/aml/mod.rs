@@ -20,6 +20,8 @@
 //! * [`canon`]: the canonical, machine-independent form of that code and its hashes.
 //! * [`props`]: the property check of that code (read-only, mutexes balanced, locals assigned
 //!   before use, bounded loops and sleeps), and the facts the report shows.
+//! * [`raw`]: what the sensors module finds in the same tables, by its own stricter rules: which
+//!   objects there are, the digests of their bytes, and whether a reviewed firmware is there.
 //! * [`sha256`]: SHA-256 (FIPS 180-4), our own, so the root service needs no new crate.
 //! * `asm`, for the tests only: an assembler that writes synthetic tables.
 //!
@@ -38,6 +40,7 @@ pub mod cursor;
 pub mod namespace;
 pub mod parse;
 pub mod props;
+pub mod raw;
 pub mod sha256;
 pub mod specialise;
 pub mod table;

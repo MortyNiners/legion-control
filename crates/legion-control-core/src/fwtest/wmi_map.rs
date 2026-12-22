@@ -5,10 +5,12 @@
 //!   kernel, named after its GUID: `<GUID>` and `<GUID>-N` for the others of the same GUID with
 //!   the legacy names, `<GUID>-N` for every device without them. A device's GUID is its `guid`
 //!   file (else the folder name's first 36 characters); a GUID of more than one device is
-//!   duplicated: the kernel's GUID calls fail there, so every key of it is ambiguous. The ACPI
+//!   duplicated: the kernel's GUID calls do not fail there, they use the first device with that
+//!   GUID. Which handler that runs cannot be told, so every key of it is ambiguous. The ACPI
 //!   path of the device is `firmware_node/path` of the first folder up the link's real path
 //!   named `PNP0C14:*`, and the object id is `object_id` (an event has `notify_id` instead;
-//!   `instance_count` is not read: every key calls instance 0).
+//!   `instance_count` is not read: every key calls instance 0). `firmware_node/uid` is read for
+//!   the sensors module's check ([`super::kernel`]).
 //!   The kernel has run every `_WDG`, methods included: when its WMI bus is there and lists
 //!   devices, a GUID it does not list is not there, and one it lists without a device or an
 //!   object id cannot be told.
@@ -58,6 +60,8 @@ pub struct LiveEntry {
     pub object: Option<String>,
     /// The ACPI path of the device; `None` when it was not found.
     pub device: Option<Path>,
+    /// The `_UID` of that device, as the kernel gives it; `None` when it has none.
+    pub uid: Option<String>,
     /// More than one WMI device has this GUID.
     pub duplicated: bool,
     /// The kernel lists it as an event (`notify_id`): it has no handler.
@@ -71,13 +75,19 @@ pub struct LiveMap {
     /// The kernel's WMI bus was read and lists devices: a GUID it does not list is not there.
     /// Never set by [`LiveMap::add`].
     pub bus: bool,
+    /// Made by [`LiveMap::read`]: what it does not list is not live. A map of the maintainer tool,
+    /// for tables of another machine, cannot say.
+    pub machine: bool,
 }
 
 impl LiveMap {
     /// Reads `/sys/bus/wmi/devices` (world-readable files only).
     pub fn read(sysfs: &Sysfs) -> Self {
         let dir = sysfs.path(paths::WMI_DEVICES);
-        let mut map = Self::default();
+        let mut map = Self {
+            machine: true,
+            ..Self::default()
+        };
         let Ok(entries) = fs::read_dir(&dir) else {
             return map;
         };
@@ -101,9 +111,11 @@ impl LiveMap {
                 .unwrap_or(named);
             let object = read_trimmed(&device.join("object_id")).filter(|id| is_object_id(id));
             let event = object.is_none() && device.join("notify_id").exists();
+            let (path, uid) = acpi_device(&device).unwrap_or_default();
             devices.entry(guid).or_default().push(LiveEntry {
                 object,
-                device: acpi_device(&device),
+                device: path,
+                uid,
                 duplicated: false,
                 event,
             });
@@ -142,6 +154,7 @@ impl LiveMap {
             LiveEntry {
                 object: Some(object.to_owned()),
                 device: Some(device),
+                uid: None,
                 duplicated: false,
                 event: false,
             },
@@ -172,18 +185,21 @@ pub fn is_object_id(text: &str) -> bool {
 }
 
 /// The ACPI path of the PNP0C14 device above a WMI device: `firmware_node/path` of the first
-/// folder named `PNP0C14:*` up the real path of `device`.
-fn acpi_device(device: &FsPath) -> Option<Path> {
+/// folder named `PNP0C14:*` up the real path of `device`, and `firmware_node/uid` there.
+fn acpi_device(device: &FsPath) -> Option<(Option<Path>, Option<String>)> {
     let real = fs::canonicalize(device).ok()?;
     let parent = real.ancestors().skip(1).find(|dir| {
         dir.file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with(PNP0C14))
     })?;
-    let text = read_trimmed(&parent.join("firmware_node").join("path"))?;
-    NameString::parse(&text)
-        .filter(|name| name.root && !name.segs.is_empty())
-        .and_then(|name| name.absolute(&[]))
+    let node = parent.join("firmware_node");
+    let path = read_trimmed(&node.join("path")).and_then(|text| {
+        NameString::parse(&text)
+            .filter(|name| name.root && !name.segs.is_empty())
+            .and_then(|name| name.absolute(&[]))
+    });
+    Some((path, read_trimmed(&node.join("uid"))))
 }
 
 /// The 16 bytes of a GUID as `_WDG` stores them: the first three groups little-endian.

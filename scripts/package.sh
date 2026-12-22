@@ -21,10 +21,15 @@ package_installed() {
   [[ -n $status && $status != not-installed && $status != config-files ]]
 }
 
-# The command that removes the installed package.
+# The command that removes the installed package. On Arch Linux with the kernel modules' packages,
+# where they are installed: they need it, so pacman does not remove it alone.
 package_remove_command() {
+  local names=(legion-control) name
   if pacman_package; then
-    echo "sudo pacman -R legion-control-dkms legion-control    (without -dkms if it is not installed)"
+    for name in legion-control-dkms legion-control-sensors-dkms; do
+      if pacman -Qq "$name" >/dev/null 2>&1; then names+=("$name"); fi
+    done
+    echo "sudo pacman -R ${names[*]}"
   else
     echo "sudo apt remove legion-control"
   fi

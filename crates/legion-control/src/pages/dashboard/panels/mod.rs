@@ -555,7 +555,7 @@ impl LineView {
             self.value.remove_css_class("st-wait");
         }
         self.root
-            .set_tooltip_text(Some(line.tip).filter(|tip| !tip.is_empty()));
+            .set_tooltip_text(Some(line.tip.as_ref()).filter(|tip| !tip.is_empty()));
         // A blank line only keeps its place.
         self.root
             .set_opacity(if line.is_blank() { 0.0 } else { 1.0 });

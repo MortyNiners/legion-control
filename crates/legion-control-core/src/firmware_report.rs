@@ -12,14 +12,18 @@
 //!   service. A value without the format its field allows is [`OMITTED`], so a service that is
 //!   not ours cannot put free text in the report. The formats: the GUIDs and keys of the
 //!   catalogue; object ids of two capitals or digits; NameSegs; hashes of 32 lowercase hex
-//!   digits; the implementation ids of the known table; ports such as `0xB2`; small numbers; and
-//!   values from fixed lists.
-//! * A NameSeg or an object id that is the user's or the computer's name is omitted too.
+//!   digits; the ids of the known table; the calls of the sensors module; ACPI paths of at most
+//!   eight NameSegs; ports such as `0xB2`; small numbers; and values from fixed lists.
+//! * What the app itself saw of the sensors module (`sensors_module`: its version, its codes and
+//!   which readings it has, never their values) is checked the same way.
+//! * A NameSeg or an object id that is the user's or the computer's name is omitted too, and so is
+//!   a path with such a NameSeg.
 //! * Never in it from our service: serial numbers, UUIDs, asset tags, the host name, the user
 //!   name, MAC addresses, the machine id, a byte of a table, OEM table ids, memory addresses,
 //!   values of `Name`s. Our service gives only names and hashes of firmware code.
-//! * The only hashes are of firmware code, normalised so two laptops with the same BIOS give the
-//!   same values; never of a value that differs between them.
+//! * The only hashes are of firmware code, the same on every laptop with this BIOS: most are
+//!   normalised; the raw ones (`kernel`) are left out where the code holds an address of the
+//!   machine.
 //! * A service that is not ours can only give values of these formats. That still lets it give a
 //!   serial number cut into NameSegs or object ids, or a machine id as a hash: the checks stop
 //!   free text, not that. The user reads the report before posting it.
@@ -30,10 +34,12 @@ use serde::Serialize;
 use serde_json::ser::Formatter;
 
 use crate::{
-    fwtest::{catalogue, known},
+    aml::raw,
+    fwtest::{catalogue, kernel, known},
     model::{
-        FirmwareTest, FunctionResult, Generation, HandlerFact, Incomplete, InterfaceFacts,
-        KeyResult, MapSource, MutexFact, NotifyKind, TableFacts, UnparsedBytes, Verdict,
+        FanTestData, FirmwareTest, FunctionResult, Generation, HandlerFact, Incomplete,
+        InterfaceFacts, KernelCode, KernelFacts, KernelHandler, KernelIndex, KeyResult, MapSource,
+        MutexFact, NotifyKind, TableFacts, UnparsedBytes, Verdict, WdgFact, WdgKind,
     },
     read::Sysfs,
     report::{self, Number, OMITTED, Report, allowed, personal},
@@ -51,6 +57,14 @@ const MAX_TABLES: u32 = 4096;
 /// The longest sleep the report gives, in milliseconds (an hour). A longer sleep is given as this
 /// value, so `3600000` means an hour or more.
 const MAX_SLEEP_MS: u32 = 3_600_000;
+/// The most handlers of the sensors module's part; a firmware has its readings in one or two.
+const MAX_HANDLERS: usize = 2;
+/// The most codes of that part, one for each firmware the module knows.
+const MAX_CODES: usize = 32;
+/// The channels the sensors module can have, as hwmon names them.
+const SENSOR_CHANNELS: [&str; 4] = ["fan1", "fan2", "temp1", "temp2"];
+/// The largest handler whose size the report gives, in bytes.
+const MAX_HANDLER: u32 = 0xFFFF;
 
 /// The longest text of an issue on GitHub, in characters.
 pub const ISSUE_LIMIT: usize = 65_536;
@@ -163,6 +177,23 @@ pub struct Context {
     pub model: report::Context,
     /// The answer of the service's firmware test, once the user ran it.
     pub firmware_test: Option<Arc<FirmwareTest>>,
+    /// The sensors module, where it is turned on or loaded.
+    pub sensors_module: Option<SensorsModule>,
+}
+
+/// What the app sees of the sensors module (`legion_control_sensors`), as it found it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SensorsModule {
+    pub version: Option<String>,
+    /// The user turned it on: it is loaded at each start.
+    pub opted_in: bool,
+    pub loaded: bool,
+    /// It stopped asking the firmware, which answered too slowly.
+    pub stopped: bool,
+    /// The lines of its `status`: a firmware it knows, and the code for this laptop.
+    pub codes: Vec<(String, String)>,
+    /// The readings it has (`fan1`, `temp2`), not their values.
+    pub channels: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -173,6 +204,21 @@ pub struct FirmwareReport {
     /// The firmware part, at the top level next to `model`; left out before the test ran.
     #[serde(flatten)]
     pub test: Option<TestPart>,
+    /// Left out where the sensors module is neither turned on nor loaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensors_module: Option<SensorsPart>,
+}
+
+/// The sensors module as it is here: what it found in the firmware itself, next to what the
+/// firmware test expected of it ([`TestPart::kernel`]).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct SensorsPart {
+    pub version: Option<String>,
+    pub opted_in: bool,
+    pub loaded: bool,
+    pub stopped: bool,
+    pub manifests: Vec<Code>,
+    pub channels: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -184,6 +230,46 @@ pub struct TestPart {
     pub functions: Vec<Function>,
     pub keys: Vec<Key>,
     pub fans_mirrored: bool,
+    /// What the sensors module would find; left out where the service gives none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<Kernel>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Kernel {
+    pub index: KernelIndex,
+    pub codes: Vec<Code>,
+    pub handlers: Vec<Handler>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Code {
+    pub id: String,
+    pub code: KernelCode,
+}
+
+/// The code of recognised readings. Its digest tells which BIOS versions share it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Handler {
+    pub interface: String,
+    pub device: String,
+    pub object: String,
+    pub handler: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
+    pub bytes: Number,
+    pub keys: Vec<String>,
+    pub machine_specific: bool,
+    pub wdg: Wdg,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fan_test_data: Option<FanTestData>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Wdg {
+    pub kind: WdgKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -254,6 +340,7 @@ pub fn with_model(model: Report, ctx: &Context) -> FirmwareReport {
             .firmware_test
             .as_deref()
             .map(|test| test_part(test, &ctx.model.personal_names)),
+        sensors_module: ctx.sensors_module.as_ref().map(sensors_part),
     }
 }
 
@@ -311,7 +398,113 @@ fn test_part(test: &FirmwareTest, names: &[String]) -> TestPart {
             .map(|k| key(k, &keys, names))
             .collect(),
         fans_mirrored: test.mirrored_fans,
+        kernel: test.kernel.as_ref().map(|k| kernel_part(k, names)),
     }
+}
+
+fn sensors_part(module: &SensorsModule) -> SensorsPart {
+    SensorsPart {
+        version: module.version.as_deref().map(|v| allowed(v, is_version)),
+        opted_in: module.opted_in,
+        loaded: module.loaded,
+        stopped: module.stopped,
+        manifests: module
+            .codes
+            .iter()
+            .take(MAX_CODES)
+            .map(|(id, code)| Code {
+                id: manifest_id(id),
+                code: KernelCode::ALL
+                    .into_iter()
+                    .find(|known| known.as_str() == code)
+                    .unwrap_or_default(),
+            })
+            .collect(),
+        channels: module
+            .channels
+            .iter()
+            .take(SENSOR_CHANNELS.len())
+            .map(|channel| allowed(channel, |s| SENSOR_CHANNELS.contains(&s)))
+            .collect(),
+    }
+}
+
+/// The id of a firmware the sensors module knows (`g2-fan-d`), else [`OMITTED`].
+fn manifest_id(id: &str) -> String {
+    allowed(id, |s| known::KERNEL.iter().any(|m| m.id == s))
+}
+
+/// The version of the sensors module: `0.1.0`, three small numbers.
+fn is_version(s: &str) -> bool {
+    let part = |p: &str| (1..=3).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit());
+    s.split('.').count() == 3 && s.split('.').all(part)
+}
+
+fn kernel_part(k: &KernelFacts, names: &[String]) -> Kernel {
+    let cut = k.codes.len() > MAX_CODES || k.handlers.len() > MAX_HANDLERS;
+    Kernel {
+        index: if cut { KernelIndex::Limit } else { k.index },
+        codes: k
+            .codes
+            .iter()
+            .take(MAX_CODES)
+            .map(|c| Code {
+                id: manifest_id(&c.id),
+                code: c.code,
+            })
+            .collect(),
+        handlers: k
+            .handlers
+            .iter()
+            .take(MAX_HANDLERS)
+            .map(|h| kernel_handler(h, names))
+            .collect(),
+    }
+}
+
+fn kernel_handler(h: &KernelHandler, names: &[String]) -> Handler {
+    // Bytes that may hold an address of the machine have no digest, whatever the service says.
+    let digest = |raw: &Option<String>| -> Option<String> {
+        let raw = raw.as_deref().filter(|_| !h.machine_specific);
+        raw.map(|r| allowed(r, is_hash))
+    };
+    let WdgFact { kind, raw } = &h.wdg;
+    Handler {
+        interface: allowed(&h.interface, |s| {
+            known::SensorInterface::ALL
+                .iter()
+                .any(|i| i.interface().name == s)
+        }),
+        device: path(&h.device, names),
+        object: own(&h.object, is_object_id, names),
+        handler: path(&h.handler, names),
+        raw: digest(&h.raw),
+        bytes: small(h.bytes, MAX_HANDLER),
+        keys: h
+            .keys
+            .iter()
+            .take(kernel::GETTERS.len())
+            .map(|key| allowed(key, |s| kernel::GETTERS.iter().any(|k| k.to_string() == s)))
+            .collect(),
+        machine_specific: h.machine_specific,
+        wdg: Wdg {
+            kind: *kind,
+            raw: digest(raw).filter(|_| *kind == WdgKind::Method),
+        },
+        fan_test_data: h.fan_test_data,
+    }
+}
+
+/// An ACPI path (`\_SB_.GZFD`) of which no NameSeg is a personal name, else [`OMITTED`].
+fn path(text: &str, names: &[String]) -> String {
+    let plain = |s: &str| {
+        kernel::is_path(s)
+            && raw::parse_path(s).is_some_and(|path| {
+                path.iter()
+                    .all(|seg| own(seg.as_str(), is_name_seg, names) != OMITTED)
+            })
+    };
+    allowed(text, plain)
 }
 
 fn tables(t: &TableFacts) -> Tables {

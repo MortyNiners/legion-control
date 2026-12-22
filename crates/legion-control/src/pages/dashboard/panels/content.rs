@@ -1,6 +1,8 @@
 //! What the panel of a tile says, as plain data: columns of label/value lines. A value that the
 //! machine does not have leaves its line out; a list whose length changes keeps its height.
 
+use std::borrow::Cow;
+
 use legion_control_core::{DgpuPower, read};
 
 use super::strings as s;
@@ -67,7 +69,7 @@ pub struct Line {
     pub warn: bool,
     /// The label is a name, such as an app's: it is cut rather than wrapped.
     pub name: bool,
-    pub tip: &'static str,
+    pub tip: Cow<'static, str>,
 }
 
 impl Section {
@@ -151,8 +153,11 @@ impl Line {
         }
     }
 
-    fn tip(self, tip: &'static str) -> Self {
-        Self { tip, ..self }
+    fn tip(self, tip: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            tip: tip.into(),
+            ..self
+        }
     }
 
     fn named(label: &str, value: impl Into<String>) -> Self {
@@ -385,11 +390,15 @@ fn drive_section(m: &UiModel, d: &Drive) -> Section {
 
 fn fans(m: &UiModel, d: &FansDetail) -> Vec<Section> {
     if m.firmware_fans_offered() {
-        return firmware_fans(m);
+        let mut sections = firmware_fans(m);
+        sections.extend(module_temperatures(m));
+        return sections;
     }
     let Some(rpm) = m.fans else {
         let note = app::fan_driver_tooltip(m.fans_not_tested());
-        return vec![Section::new(WIDE, "").note(note)];
+        let mut sections = vec![Section::new(WIDE, "").note(note)];
+        sections.extend(module_temperatures(m));
+        return sections;
     };
     let fan = |label, i: usize| {
         let percent = d.percent(i, rpm[i]);
@@ -417,9 +426,30 @@ fn fans(m: &UiModel, d: &FansDetail) -> Vec<Section> {
     ]
 }
 
-/// The fans of `lenovo-wmi-other` or of the LenovoLegionLinux module: their speeds as the kernel
-/// numbers them. Neither a top speed of both nor what controls them, nor the EC's temperatures:
-/// those are our kernel module's.
+/// The EC's temperatures through the read-only sensors module, where it has any: also where the
+/// fan speeds come from elsewhere.
+fn module_temperatures(m: &UiModel) -> Option<Section> {
+    let used = m
+        .sensors_used()
+        .filter(|used| used.cpu_temp || used.gpu_temp)?;
+    let cpu = line(s::CPU_TEMPERATURE(), m.ec_cpu_temp.map(app::celsius))
+        .map(|l| l.tip(m.ec_cpu_temp_tip().unwrap_or_default()));
+    let gpu = line(s::GPU_TEMPERATURE(), m.gpu.temp_c.map(app::celsius))
+        .map(|l| l.tip(m.gpu_temp_tip().unwrap_or_default()))
+        .or_else(|| {
+            (m.gpu.power == DgpuPower::Suspended)
+                .then(|| Line::new(s::GPU_TEMPERATURE(), app::BADGE_SLEEPING()))
+        });
+    Some(
+        Section::new(STACK, s::TEMPERATURE())
+            .lines([cpu.filter(|_| used.cpu_temp), gpu.filter(|_| used.gpu_temp)]),
+    )
+}
+
+/// The fans of `lenovo-wmi-other`, of the LenovoLegionLinux module or of the read-only sensors
+/// module: their speeds as the kernel numbers them. Neither a top speed of both nor what controls
+/// them: those are our full kernel module's. The temperatures the sensors module has are a section
+/// of their own ([`module_temperatures`]).
 fn firmware_fans(m: &UiModel) -> Vec<Section> {
     let Some(fans) = m.firmware_fans.as_deref() else {
         // Before the first reading.
@@ -562,11 +592,11 @@ mod tests {
                 .lines
                 .iter()
                 .find(|l| l.label == s::PACKAGE_POWER())?;
-            Some((line.value.clone(), line.tip))
+            Some((line.value.clone(), line.tip.clone().into_owned()))
         };
         assert_eq!(
             power(&m),
-            Some(("38 W".to_owned(), s::PACKAGE_POWER_MEAN_TIP()))
+            Some(("38 W".to_owned(), s::PACKAGE_POWER_MEAN_TIP().to_owned()))
         );
         // Not yet one: no line, rather than the other source for 2 s.
         m.settings.cpu_power_watts = None;
@@ -576,7 +606,7 @@ mod tests {
         m.settings.cpu_power_watts = Some(38);
         assert_eq!(
             power(&m),
-            Some(("41.3 W".to_owned(), s::PACKAGE_POWER_TIP()))
+            Some(("41.3 W".to_owned(), s::PACKAGE_POWER_TIP().to_owned()))
         );
     }
 
@@ -629,6 +659,80 @@ mod tests {
         let none = fans(&m, &d).remove(0);
         assert!(none.lines.is_empty());
         assert_eq!(none.note, app::FIRMWARE_FANS_MISSING_TIP());
+    }
+
+    /// The sensors module's readings in the Fans panel: two fans and two temperatures, one
+    /// temperature, or none; the GPU's while it sleeps; and the temperatures alone where the fan
+    /// speeds come from elsewhere or not at all. The processor's tile keeps its own sensor.
+    #[test]
+    fn the_readings_of_the_sensors_module() {
+        use crate::data::{
+            firmware_fans::FirmwareFan,
+            sensors_module::testing::{G0, G1, G2, laptop},
+        };
+        let d = FansDetail::default();
+        let model = |channels: &[(&str, &str)]| {
+            let mut m = UiModel::of_sysfs(laptop(channels).sysfs());
+            let fan = |number, rpm| FirmwareFan {
+                number,
+                rpm: Some(rpm),
+                max: None,
+            };
+            m.firmware_fans = Some(vec![fan(1, 2200), fan(2, 2400)]);
+            m.cpu.temp_c = Some(58.0);
+            m
+        };
+        let labels = |section: &Section| -> Vec<String> {
+            section.lines.iter().map(|l| l.label.clone()).collect()
+        };
+        let mut g1 = model(&G1);
+        g1.ec_cpu_temp = Some(52.0);
+        g1.gpu.power = DgpuPower::Active;
+        g1.gpu.temp_c = Some(47.0);
+        let sections = fans(&g1, &d);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(value(&sections[0], "Fan 1"), Some("2 200 RPM"));
+        assert_eq!(value(&sections[0], "Fan 2"), Some("2 400 RPM"));
+        assert_eq!(sections[0].note, g1.other_fans_note());
+        let temps = &sections[1];
+        assert_eq!(temps.title, s::TEMPERATURE());
+        assert_eq!(value(temps, s::CPU_TEMPERATURE()), Some("52 °C"));
+        assert_eq!(value(temps, s::GPU_TEMPERATURE()), Some("47 °C"));
+        for line in &temps.lines {
+            assert!(
+                line.tip.starts_with(app::FAN_SPEEDS_EXPERIMENTAL_NOTE()),
+                "{}",
+                line.tip
+            );
+            assert_ne!(line.tip, app::EC_TIP());
+        }
+        // The processor's own sensor on its tile's panel.
+        let cpu = cpu(&g1, &CpuDetail::default());
+        assert_eq!(value(&cpu[0], s::TEMPERATURE()), Some("58 °C"));
+        // The GPU asleep.
+        g1.gpu.power = DgpuPower::Suspended;
+        g1.gpu.temp_c = None;
+        assert_eq!(
+            value(&fans(&g1, &d)[1], s::GPU_TEMPERATURE()),
+            Some(app::BADGE_SLEEPING())
+        );
+        // One temperature; none.
+        let mut g0 = model(&G0);
+        g0.ec_cpu_temp = Some(48.0);
+        assert_eq!(labels(&fans(&g0, &d)[1]), [s::CPU_TEMPERATURE()]);
+        assert_eq!(fans(&model(&G2), &d).len(), 1);
+        // The kernel's own driver has the fans: the temperatures stay, no fan is there twice.
+        g0.sensors.mainline_fans = true;
+        g0.device.wmi_other_fans = true;
+        assert!(!g0.firmware_fans_offered());
+        let sections = fans(&g0, &d);
+        assert_eq!(sections.len(), 2);
+        assert!(sections[0].lines.is_empty() && !sections[0].note.is_empty());
+        assert_eq!(labels(&sections[1]), [s::CPU_TEMPERATURE()]);
+        // Its fans are gone right now.
+        let mut gone = model(&G2);
+        gone.firmware_fans = Some(Vec::new());
+        assert_eq!(fans(&gone, &d)[0].note, app::SENSORS_FANS_MISSING_TIP());
     }
 
     #[test]

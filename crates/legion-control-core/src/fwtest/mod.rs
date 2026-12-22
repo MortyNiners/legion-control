@@ -7,20 +7,25 @@
 //! * [`wmi_map`] finds each GUID's handler (the kernel's WMI devices, else `_WDG`);
 //! * [`catalogue`] lists the functions, their keys and each key's input;
 //! * [`crate::aml`] specialises the handler on the call, hashes what is left and checks it;
-//! * [`verdict`] turns that into verdicts, with [`known`], the reviewed versions.
+//! * [`verdict`] turns that into verdicts, with [`known`], the reviewed versions;
+//! * [`kernel`] says what the sensors module would make of the same tables.
 //!
 //! The result is the same on every laptop with the same BIOS and the same tables loaded (which
 //! SSDTs the firmware loads at run time may depend on the BIOS settings and the operating
 //! system: the table counts and unparsed bytes say so, the keys only when the code they run is
 //! in such a table): it holds hashes of normalised code, the NameSegs of the fields that code
 //! uses, and values from fixed lists, and no byte of a table, value of a `Name` or memory
-//! address.
+//! address. The part for the sensors module ([`FirmwareTest::kernel`]) adds digests of whole
+//! methods, left out where they may hold an address of this machine, and the paths of these
+//! methods.
 //!
 //! The whole run spends one fuel budget ([`Limits::fuel`]): the namespace, then every key in
 //! turn. When it runs out, the whole test is unreadable (too complex), as a limit of the
-//! namespace makes it.
+//! namespace makes it. The sensors module's own reading of the tables is not part of it: it has
+//! limits and a budget of its own ([`raw`]), and never changes the rest of the answer.
 
 pub mod catalogue;
+pub mod kernel;
 pub mod known;
 pub mod sources;
 pub mod verdict;
@@ -31,6 +36,7 @@ use std::path::PathBuf;
 use crate::aml::canon::{self, Call, Form, Hashes, Input};
 use crate::aml::namespace::{ObjId, Path, Refusal, path_text};
 use crate::aml::props::{self, Check, Failure};
+use crate::aml::raw;
 use crate::aml::specialise::{self, Bounds, Callee, Gap, Term, Value};
 use crate::aml::{Budget, Limits, Namespace, ObjKind, Resolved, Seg};
 use crate::model::{
@@ -38,9 +44,11 @@ use crate::model::{
     KeyResult, MutexFact, NotifyKind, TableFacts, UnparsedBytes, Verdict,
 };
 use crate::read::Sysfs;
+use crate::support;
 
 use catalogue::{CATALOGUE, INTERFACES, Interface};
-use known::{KNOWN, Key, Known};
+use kernel::KernelDetail;
+use known::{KERNEL, KNOWN, Key, Known, Manifest};
 use sources::Sources;
 use wmi_map::{LiveMap, Location, Place, StaticMap, WDG_EXPENSIVE, WDG_STRING};
 
@@ -60,11 +68,13 @@ pub fn failed() -> FirmwareTest {
     unreadable(TableFacts::default(), None).result
 }
 
-/// [`run`], and every path it opened.
+/// [`run`], and every path it opened. On a machine type the project tested, the sensors module
+/// does not load, and nothing is worked out for it.
 pub fn run_recorded(sysfs: &Sysfs) -> (FirmwareTest, Vec<PathBuf>) {
     let sources = sources::read(sysfs);
     let live = LiveMap::read(sysfs);
-    let analysis = analyse(&sources, &live, KNOWN);
+    let manifests = (!support::module_known(sysfs)).then_some(KERNEL);
+    let analysis = analyse_for(&sources, &live, KNOWN, manifests, Limits::DEFAULT);
     (analysis.result, sources.opened)
 }
 
@@ -78,6 +88,8 @@ pub struct Analysis {
     pub interfaces: Vec<InterfaceDetail>,
     /// The bytes between declarations that could not be decoded, per table (in load order).
     pub unparsed: Vec<u64>,
+    /// What the sensors module would find.
+    pub kernel: Option<KernelDetail>,
 }
 
 /// One key, with what only maintainers see.
@@ -94,6 +106,8 @@ pub struct KeyDetail {
     /// What keeps the residual from being the whole code: each method call the closure may not
     /// include and each name not resolved, as the firmware writes it.
     pub gaps: Vec<String>,
+    /// The objects the code uses, for a recognised reading of the sensors module.
+    pub getter: Option<kernel::Getter>,
     pub result: KeyResult,
 }
 
@@ -117,6 +131,49 @@ pub fn analyse_with(
     live: &LiveMap,
     known: &[Known],
     limits: Limits,
+) -> Analysis {
+    analyse_for(sources, live, known, Some(KERNEL), limits)
+}
+
+/// [`analyse_with`] for a sensors module that knows `manifests`; `None` where it does not load.
+pub fn analyse_for(
+    sources: &Sources,
+    live: &LiveMap,
+    known: &[Known],
+    manifests: Option<&[Manifest]>,
+    limits: Limits,
+) -> Analysis {
+    let index = manifests.map(|_| {
+        // A table that could not be read is one the module would miss names of.
+        if sources.complete() {
+            raw::Index::read(&sources.tables)
+        } else {
+            Err(raw::Fault::Incomplete)
+        }
+    });
+    let mut kernel = match (&index, manifests) {
+        (Some(index), Some(manifests)) => Some(kernel::codes(
+            index.as_ref().map_err(|f| *f),
+            live,
+            manifests,
+        )),
+        _ => None,
+    };
+    let index = index.as_ref().and_then(|index| index.as_ref().ok());
+    let mut analysis = analyse_tables(sources, live, known, limits, index, kernel.as_mut());
+    analysis.result.kernel = kernel.as_ref().map(|kernel| kernel.facts.clone());
+    analysis.kernel = kernel;
+    analysis
+}
+
+/// Everything but the codes of the sensors module; adds its handlers to `kernel`.
+fn analyse_tables(
+    sources: &Sources,
+    live: &LiveMap,
+    known: &[Known],
+    limits: Limits,
+    index: Option<&raw::Index>,
+    kernel: Option<&mut KernelDetail>,
 ) -> Analysis {
     let mut tables = TableFacts {
         count: count(sources.tables.len()),
@@ -156,10 +213,13 @@ pub fn analyse_with(
         .collect();
     let mut keys: Vec<KeyDetail> = Vec::new();
     for key in catalogue::keys() {
-        keys.push(analyse_key(&ns, &interfaces, key, known, &budget));
+        keys.push(analyse_key(&ns, &interfaces, key, known, &budget, index));
         if budget.used() > limits.fuel {
             return unreadable(tables, Some(Incomplete::TooComplex));
         }
+    }
+    if let Some(kernel) = kernel {
+        kernel::add_handlers(kernel, &ns, index, &interfaces, &keys);
     }
     let interface_facts = interfaces
         .iter()
@@ -175,10 +235,12 @@ pub fn analyse_with(
             functions,
             keys: keys.iter().map(|detail| detail.result.clone()).collect(),
             mirrored_fans,
+            kernel: None,
         },
         keys,
         interfaces,
         unparsed,
+        kernel: None,
     }
 }
 
@@ -197,6 +259,7 @@ fn unreadable(tables: TableFacts, reason: Option<Incomplete>) -> Analysis {
             check: None,
             code: None,
             gaps: Vec::new(),
+            getter: None,
             result: KeyResult {
                 key: key.to_string(),
                 verdict: Verdict::Unreadable,
@@ -226,10 +289,12 @@ fn unreadable(tables: TableFacts, reason: Option<Incomplete>) -> Analysis {
             functions,
             keys: keys.iter().map(|detail| detail.result.clone()).collect(),
             mirrored_fans: false,
+            kernel: None,
         },
         keys,
         interfaces: Vec::new(),
         unparsed: Vec::new(),
+        kernel: None,
     }
 }
 
@@ -283,6 +348,7 @@ fn analyse_key(
     key: Key,
     known: &[Known],
     budget: &Budget,
+    index: Option<&raw::Index>,
 ) -> KeyDetail {
     let mut detail = KeyDetail {
         key,
@@ -291,6 +357,7 @@ fn analyse_key(
         check: None,
         code: None,
         gaps: Vec::new(),
+        getter: None,
         result: KeyResult {
             key: key.to_string(),
             ..KeyResult::default()
@@ -424,6 +491,9 @@ fn analyse_key(
         writes_arg: facts.writes_arg,
         known_but_unsafe,
     };
+    if kernel::is_getter(&key, verdict) {
+        detail.getter = Some(kernel::getter(ns, index, key, &hashes.path, &residual));
+    }
     detail.hashes = Some(hashes);
     detail.check = Some(check);
     detail.code = Some(canon::canonical(ns, &residual, Form::Path));

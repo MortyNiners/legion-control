@@ -5,9 +5,9 @@
 //!   later call gets the same answer. Calls that arrive while it runs wait for it, so it never
 //!   runs twice, and asking again and again costs nothing. A first call that is dropped while
 //!   the test runs does not stop it: the test still ends and keeps its answer for the next call.
-//! * It reads the tables and the kernel's WMI devices, and nothing else. It calls no firmware
-//!   function, writes nothing and never takes the hardware lock, so no setter or state read waits
-//!   for it.
+//! * It reads the tables, the kernel's WMI devices and the machine type, and nothing else. It calls
+//!   no firmware function, writes nothing and never takes the hardware lock, so no setter or
+//!   state read waits for it.
 //! * It runs on the blocking pool. A panic of the analysis is caught there: the answer is then
 //!   that every function is unreadable, and the service goes on. An analysis that runs out of its
 //!   budget says the same by itself.

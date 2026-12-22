@@ -8,7 +8,8 @@
 #    a folder of this computer or hold the fake laptops' support entries (feature fake-laptops).
 # 2. Lays out the package's files in OUTPUT_DIR/root, as scripts/install.sh installs them but
 #    under /usr: /usr/bin, /usr/libexec, the units, D-Bus and polkit files, the desktop entry, the
-#    AppStream metainfo and icons, the kernel module's source for DKMS, the inactive udev rule of
+#    AppStream metainfo and icons, the kernel module's source for DKMS, the source of the sensors
+#    module with its command (nothing builds it until that command is run), the inactive udev rule of
 #    macros with its command, documentation. Then DEBIAN/: control (the version is the first line of the changelog and has
 #    to match Cargo.toml's: 0.2.0-beta.1 there is 0.2.0~beta1 here), md5sums, maintainer scripts.
 # 3. Checks that the programs need no library the Depends do not name, and no newer C library.
@@ -53,6 +54,8 @@ SOURCE_DATE_EPOCH=$(date -d "$CHANGED" +%s)
 export SOURCE_DATE_EPOCH
 DKMS_VERSION=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/dkms.conf)
 [[ -n $DKMS_VERSION ]] || die "no PACKAGE_VERSION in kernel/dkms.conf"
+SENSORS_VERSION=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/sensors/dkms.conf)
+[[ -n $SENSORS_VERSION ]] || die "no PACKAGE_VERSION in kernel/sensors/dkms.conf"
 
 # ---- 1. programs -----------------------------------------------------------------------------
 # With the target named, cargo builds in a folder of its own (TARGET/x86_64-unknown-linux-gnu), so
@@ -132,6 +135,15 @@ for file in legion_control_wmi.c Makefile dkms.conf; do
   put 0644 kernel/$file "$SRC/$file"
 done
 
+# The read-only sensors module of other machine types: its source and the command that has DKMS
+# build it (opt-in; the postinst builds it again only where it is turned on).
+SRC=$ROOT/usr/src/legion-control-sensors-$SENSORS_VERSION
+for file in legion_control_sensors.c lcs_index.c lcs_index.h lcs_known.h Makefile dkms.conf; do
+  put 0644 kernel/sensors/$file "$SRC/$file"
+done
+put 0644 scripts/sensors-module.sh "$ROOT/usr/share/legion-control/sensors-module.sh"
+put 0755 packaging/deb/legion-control-sensors "$ROOT/usr/sbin/legion-control-sensors"
+
 DOC=$ROOT/usr/share/doc/$PACKAGE
 put 0644 $DEB/copyright "$DOC/copyright"
 # Over 4 kB, so compressed as Debian's policy (12.3) asks of the documentation.
@@ -145,6 +157,7 @@ mkdir -p "$ROOT/usr/share/man/man1" "$ROOT/usr/share/man/man8"
 gzip -9n <$DEB/legion-control.1 >"$ROOT/usr/share/man/man1/legion-control.1.gz"
 gzip -9n <$DEB/legion-control-keyboard-access.8 \
   >"$ROOT/usr/share/man/man8/legion-control-keyboard-access.8.gz"
+gzip -9n <$DEB/legion-control-sensors.8 >"$ROOT/usr/share/man/man8/legion-control-sensors.8.gz"
 chmod 0644 "$DOC"/*.gz "$ROOT"/usr/share/man/man*/*.gz
 
 # ---- 3. what the programs need ---------------------------------------------------------------
@@ -165,7 +178,8 @@ GLIBC=$(readelf -W --dyn-syms "$ROOT/usr/bin/legion-control" "$ROOT/usr/libexec/
 
 # ---- DEBIAN/ ---------------------------------------------------------------------------------
 for script in preinst postinst prerm postrm; do
-  sed "s/@DKMS_VERSION@/$DKMS_VERSION/g" $DEB/$script >"$ROOT/DEBIAN/$script"
+  sed -e "s/@DKMS_VERSION@/$DKMS_VERSION/g" -e "s/@SENSORS_VERSION@/$SENSORS_VERSION/g" \
+    $DEB/$script >"$ROOT/DEBIAN/$script"
   chmod 0755 "$ROOT/DEBIAN/$script"
 done
 # Before the times are set: dpkg-deb stores what it finds.

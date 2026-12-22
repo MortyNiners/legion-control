@@ -3,9 +3,10 @@
 # Lenovo).
 #
 # Run as your normal user from the repo root:
-#   ./scripts/install.sh [--no-kernel | --rebuild-kernel] [--macros | --no-macros]
-# The DKMS step is skipped when kernel/ matches the installed, loaded module. The programs are
-# built first, and refused if they hold the fake laptops' support entries (feature fake-laptops).
+#   ./scripts/install.sh [--no-kernel | --rebuild-kernel] [--macros | --no-macros] [--sensors]
+# The DKMS step is skipped when kernel/ matches the installed, loaded module; --no-kernel builds and
+# loads no kernel module at all, the sensors module (5.) neither. The programs are built first, and
+# refused if they hold the fake laptops' support entries (feature fake-laptops).
 # Builds as you, then uses sudo for the system parts. Every installed path is recorded in
 # /var/lib/legion-control/installed-files so ./scripts/uninstall.sh can remove exactly those.
 # Not next to the Debian package (packaging/deb): this script stops while the package is
@@ -28,14 +29,20 @@
 #      installed by default. Without either option an installed rule is kept (and updated);
 #      --no-macros removes it and has udev process the devices again, so nobody who logs in later
 #      gets the access (scripts/keyboard-access.sh); what was given ends with the next restart.
+#   5. On the machine types the kernel module is not for: the source of the read-only sensors module
+#      (kernel/sensors) and its command, /usr/sbin/legion-control-sensors, as the package has them.
+#      Nothing is built unless --sensors runs `legion-control-sensors enable` at the end, or the
+#      module is turned on already: then it is built again if its source changed. On a machine type
+#      that has got the kernel module since, the sensors module is turned off and removed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-REPO=$PWD
 # shellcheck source=keyboard-access.sh
 source scripts/keyboard-access.sh
 # shellcheck source=package.sh
 source scripts/package.sh
+# shellcheck source=sensors-module.sh
+source scripts/sensors-module.sh
 KVER_PKG=legion-control-wmi
 KVER_VER=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/dkms.conf)
 APP_ID=io.github.legioncontrol.LegionControl
@@ -47,17 +54,25 @@ WITH_KERNEL=1
 FORCE_KERNEL=0
 WITH_MACROS=0
 WITHOUT_MACROS=0
+WITH_SENSORS=0
+NO_KERNEL=0
 for arg in "$@"; do
   case $arg in
-    --no-kernel) WITH_KERNEL=0 ;;
+    --no-kernel) WITH_KERNEL=0; NO_KERNEL=1 ;;
     --rebuild-kernel) FORCE_KERNEL=1 ;;
     --macros) WITH_MACROS=1 ;;
     --no-macros) WITHOUT_MACROS=1 ;;
-    *) echo "Usage: $0 [--no-kernel | --rebuild-kernel] [--macros | --no-macros]"; exit 2 ;;
+    --sensors) WITH_SENSORS=1 ;;
+    *)
+      echo "Usage: $0 [--no-kernel | --rebuild-kernel] [--macros | --no-macros] [--sensors]"
+      exit 2 ;;
   esac
 done
 if (( !WITH_KERNEL && FORCE_KERNEL )); then
   echo "--no-kernel and --rebuild-kernel contradict each other."; exit 2
+fi
+if (( NO_KERNEL && WITH_SENSORS )); then
+  echo "--no-kernel and --sensors contradict each other."; exit 2
 fi
 if (( WITH_MACROS && WITHOUT_MACROS )); then
   echo "--macros and --no-macros contradict each other."; exit 2
@@ -251,6 +266,61 @@ case $MACROS in
   none)
     echo "==> Macros: keyboard access is not set up (./scripts/install.sh --macros sets it up)" ;;
 esac
+
+if (( MODULE_MODEL )); then
+  if (( WITH_SENSORS )); then
+    echo "==> Sensors module not needed on this model: the kernel module has its sensors"
+  fi
+  # An earlier installation's, from before this machine type got the kernel module.
+  if [[ -x /usr/sbin/legion-control-sensors ]]; then
+    echo "==> Removing the sensors module: the kernel module has its sensors now"
+    sudo /usr/sbin/legion-control-sensors disable --purge --quiet || true
+    for f in "/usr/src/$SENSORS_DKMS"-*/* /usr/share/legion-control/sensors-module.sh \
+      /usr/sbin/legion-control-sensors; do
+      [[ -e $f ]] || continue
+      unput "$f"
+    done
+    for dir in "/usr/src/$SENSORS_DKMS"-* /usr/share/legion-control; do
+      [[ -d $dir ]] || continue
+      sudo rmdir --ignore-fail-on-non-empty "$dir" || true
+    done
+  fi
+else
+  echo "==> Sensors module (read-only, experimental)"
+  SENSORS_VER=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/sensors/dkms.conf)
+  SRC=/usr/src/$SENSORS_DKMS-$SENSORS_VER
+  SENSORS_FILES=(legion_control_sensors.c lcs_index.c lcs_index.h lcs_known.h Makefile dkms.conf)
+  if (( NO_KERNEL )) && [[ -d /var/lib/dkms/$SENSORS_DKMS ]]; then
+    # A new source would need a new build.
+    echo "    DKMS keeps the module as it is (--no-kernel)"
+  else
+    # An older version's source, with its builds.
+    for dir in "/usr/src/$SENSORS_DKMS"-*; do
+      [[ -e $dir && $dir != "$SRC" ]] || continue
+      sudo dkms remove "$SENSORS_DKMS/${dir#"/usr/src/$SENSORS_DKMS-"}" --all >/dev/null 2>&1 || true
+      for f in "$dir"/*; do unput "$f"; done
+      sudo rm -rf "$dir"
+    done
+    # DKMS does not build a version it has built already, so it forgets one whose source changed.
+    for f in "${SENSORS_FILES[@]}"; do
+      cmp -s "kernel/sensors/$f" "$SRC/$f" && continue
+      sudo dkms remove "$SENSORS_DKMS/$SENSORS_VER" --all >/dev/null 2>&1 || true
+      break
+    done
+    for f in "${SENSORS_FILES[@]}"; do put 0644 "kernel/sensors/$f" "$SRC/$f"; done
+  fi
+  put 0644 scripts/sensors-module.sh /usr/share/legion-control/sensors-module.sh
+  put 0755 packaging/deb/legion-control-sensors /usr/sbin/legion-control-sensors
+  # Neither holds back the rest of the installation: the command says what is wrong. Its 2 is only
+  # a Secure Boot key that waits for a restart.
+  if (( WITH_SENSORS )); then
+    sudo /usr/sbin/legion-control-sensors enable || true
+  elif sensors_opted_in; then
+    if (( !NO_KERNEL )); then sudo /usr/sbin/legion-control-sensors upgrade || true; fi
+  else
+    echo "    It is off (sudo legion-control-sensors enable turns it on)"
+  fi
+fi
 
 echo "==> Checking the service over D-Bus"
 busctl --system call $BUS /io/github/legioncontrol/Daemon io.github.legioncontrol.Daemon1 GetCapabilities \

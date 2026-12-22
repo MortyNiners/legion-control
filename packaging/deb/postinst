@@ -316,4 +316,17 @@ case "$1" in
     *) ;;
 esac
 
+# The read-only sensors module of other models, only where "legion-control-sensors enable" turned
+# it on: built again from the source of this version, and loaded. Asks nothing; a failure is only
+# said.
+case "$1" in
+    configure | abort-upgrade | abort-deconfigure | abort-remove)
+        if [ -e /etc/modules-load.d/legion-control-sensors.conf ] &&
+            [ -x /usr/sbin/legion-control-sensors ]; then
+            /usr/sbin/legion-control-sensors upgrade || true
+        fi
+        ;;
+    *) ;;
+esac
+
 exit 0

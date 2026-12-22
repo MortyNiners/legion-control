@@ -19,9 +19,10 @@ mod demo;
 pub mod firmware_test;
 mod fwupd;
 mod hardware;
-mod module;
+pub mod module;
 pub mod report;
 mod sensors;
+mod sensors_module;
 mod strings;
 mod updater;
 
@@ -47,13 +48,16 @@ use self::{
     compat::Support,
     fwupd::{Report, Status},
     hardware::{GpuRole, HardwareInfo, Serial},
-    sensors::{Chip, Reading},
+    sensors::{Channel, Chip, Kind, Reading},
     strings as s,
     updater::Updater,
 };
 use super::{Navigate, PageId, on_screen, page_box, scroller, title_block};
 use crate::{
-    data::{Controller, ExperimentalFans, ServiceStatus, UiModel, due},
+    data::{
+        Controller, ExperimentalFans, SensorsUsed, ServiceStatus, UiModel, due,
+        sensors_module::GPU_TEMP_CHANNEL,
+    },
     i18n, strings as app,
     style::tokens,
     widgets::{
@@ -143,6 +147,8 @@ struct Context {
     /// The sensors of the LenovoLegionLinux module are read for the Dashboard and the Performance
     /// page (`UiModel::lll_sensors_read`).
     lll_sensors: bool,
+    /// The read-only sensors module, where it is loaded or turned on.
+    sensors_module: Option<sensors_module::State>,
 }
 
 impl Context {
@@ -152,6 +158,7 @@ impl Context {
             dgpu: m.gpu.power,
             fan_sensors: m.caps.fan_sensors,
             lll_sensors: m.lll_sensors_read().is_some(),
+            sensors_module: sensors_module::state(m),
         }
     }
 }
@@ -265,6 +272,7 @@ impl SystemPage {
         self.shown.set(shown);
         if shown && !self.demo {
             self.read_sensors();
+            self.ctrl.ask_why_sensors_are_missing(true);
             if !self.fw_started.get() {
                 self.start_firmware_query();
             }
@@ -274,12 +282,13 @@ impl SystemPage {
     /// Demo: fixtures right away. Live: the first reads.
     fn start(self: &Rc<Self>) {
         if self.demo {
-            let hw = demo::hardware();
+            let hw = self.ctrl.with_model(demo::hardware);
             self.firmware.set_bios(hw.bios_version.clone());
             self.info.set_hardware(hw);
             self.firmware.show(&FwState::Ready(demo::firmware()));
             self.firmware.set_updater(Some(Updater::Ubuntu));
-            self.sensors.show(&demo::sensors(), DgpuPower::Active);
+            let chips = self.ctrl.with_model(demo::sensors);
+            self.sensors.show(&chips, DgpuPower::Active);
             return;
         }
         let weak = Rc::downgrade(self);
@@ -380,24 +389,28 @@ impl SystemPage {
             .caption
             .set_text(&s::sensors_sub(m.sensor_refresh));
         self.info.set_context(Context::from_model(m));
+        if self.shown.get() {
+            self.ctrl.ask_why_sensors_are_missing(false);
+        }
         let lenovo = self.demo || self.info.is_lenovo();
         self.compat.send.set_visible(lenovo);
         self.compat.test.set_visible(lenovo);
         firmware_test::follow_service(&self.compat.test, m);
         self.firmware_test.update(m);
         if self.demo {
-            let reference = support::reference();
+            let support = m.device.support.as_ref();
             self.compat.show(
-                Some(&demo::capabilities()),
+                Some(&demo::capabilities(m)),
                 Laptop {
-                    profile: reference.profile,
-                    machine_type: Some("82RG"),
-                    case: Some(reference.case()),
+                    profile: m.profile(),
+                    machine_type: m.device.machine_type.as_deref(),
+                    case: support.map(support::Support::case),
                     has_dgpu: true,
                     firmware_fans: false,
                     fans_confirmed: None,
                     lll_sensors: None,
                     experimental_fans: false,
+                    sensors_module: m.sensors_used().unwrap_or_default(),
                 },
             );
         } else {
@@ -423,6 +436,7 @@ impl SystemPage {
                     // and while they are read (not after a reload of the module).
                     lll_sensors: m.lll_sensors_read().filter(|_| self.lll_fans.get()),
                     experimental_fans: matches!(m.experimental_fans(), ExperimentalFans::On(_)),
+                    sensors_module: m.sensors_used().unwrap_or_default(),
                 },
             );
         }
@@ -452,7 +466,7 @@ impl SystemPage {
         button.set_sensitive(false);
         button.set_label(s::EXPORTING());
         let chips = if self.demo {
-            demo::sensors()
+            self.ctrl.with_model(demo::sensors)
         } else {
             gio::spawn_blocking(sensors::read_all)
                 .await
@@ -988,9 +1002,17 @@ fn build_rows(
             } else if loaded {
                 s::MODULE_LOADED().to_owned()
             } else {
-                s::module_not_loaded(why)
+                s::module_not_loaded(why, &module::FULL)
             }),
     );
+    // The read-only sensors module, only while it is loaded or turned on, on a laptop it is for.
+    if let Some(state) = ctx.and_then(|c| c.sensors_module.as_ref()) {
+        software.push(
+            kv(s::SENSORS_MODULE(), ids::SENSORS_MODULE)
+                .mono()
+                .detail(state.text()),
+        );
+    }
     // The LenovoLegionLinux module, while it is loaded: whether it works with this laptop, and what
     // that keeps off. Loaded alone it is only this line.
     let support = hw
@@ -1365,6 +1387,21 @@ struct SensorCard {
 /// Devices and their channels, in display order: the grid is rebuilt only when this changes.
 type Layout = Vec<(String, Vec<(sensors::Kind, u32)>)>;
 
+/// Why a channel of `chip` has no reading. The GPU's sleep says it for our full kernel module, and
+/// of the sensors module only for the GPU's temperature, should the GPU fall asleep between the
+/// look at it and the reading: a fan or the processor's temperature fails for another reason.
+fn no_data_tip(chip: &Chip, ch: &Channel, dgpu: DgpuPower) -> &'static str {
+    let of_the_gpu = chip.name == ids::HWMON_NAME
+        || (chip.name == ids::SENSORS_MODULE
+            && ch.kind == Kind::Temp
+            && ch.index == GPU_TEMP_CHANNEL);
+    if of_the_gpu && dgpu != DgpuPower::Active {
+        s::GPU_SLEEPING_TIP()
+    } else {
+        s::NO_DATA_TIP()
+    }
+}
+
 struct SensorsPanel {
     root: gtk::Box,
     caption: gtk::Label,
@@ -1427,12 +1464,9 @@ impl SensorsPanel {
             for (value, ch) in card.values.iter().zip(chip.table_channels()) {
                 let (text, tip) = match &ch.reading {
                     Reading::Value(v) => (s::value(ch.kind, *v), None),
-                    Reading::NoData
-                        if chip.name == ids::HWMON_NAME && dgpu != DgpuPower::Active =>
-                    {
-                        (app::NO_VALUE.to_owned(), Some(s::GPU_SLEEPING_TIP()))
+                    Reading::NoData => {
+                        (app::NO_VALUE.to_owned(), Some(no_data_tip(chip, ch, dgpu)))
                     }
-                    Reading::NoData => (app::NO_VALUE.to_owned(), Some(s::NO_DATA_TIP())),
                     Reading::Sleeping => (app::NO_VALUE.to_owned(), Some(s::SLEEPING_TIP())),
                 };
                 value.set_text(&text);
@@ -1590,6 +1624,7 @@ impl CompatPanel {
                 laptop.fans_confirmed,
                 laptop.lll_sensors,
                 laptop.experimental_fans,
+                laptop.sensors_module,
             ),
             compat::model(caps, laptop.profile, laptop.has_dgpu),
         );
@@ -1629,6 +1664,8 @@ struct Laptop<'a> {
     lll_sensors: Option<&'static support::LllSensors>,
     /// The user turned on the experimental fan speeds, and every gate holds.
     experimental_fans: bool,
+    /// What the read-only sensors module gives.
+    sensors_module: SensorsUsed,
 }
 
 fn compat_row(r: &compat::Row) -> gtk::Box {
@@ -1787,6 +1824,99 @@ mod tests {
             let ctx = Context::from_model(&m);
             assert!(!ctx.lll_sensors, "{model}");
             assert_eq!(lll(Some(&ctx)), want, "{model}");
+        }
+    }
+
+    /// A reading that failed is not blamed on the sleeping GPU unless it is the GPU's: of the
+    /// sensors module only its temperature. Our full kernel module's keep the text they have.
+    #[test]
+    fn a_failed_reading_blames_the_gpu_only_for_its_own() {
+        use crate::data::sensors_module::testing::MODEL;
+        let laptop = FakeLaptop::new(MODEL);
+        let failing = ["fan1", "fan2", "temp1", "temp2"].map(|channel| (channel, ""));
+        laptop.bind_sensors_module(&failing);
+        let read = |laptop: &FakeLaptop| {
+            let chips = sensors::read_all_at(laptop.sysfs(), &mut core_read::read_trimmed);
+            let ours = |chip: &Chip| chip.name == ids::SENSORS_MODULE;
+            chips.into_iter().find(ours).unwrap()
+        };
+        let tips = |chip: &Chip, dgpu| -> Vec<(String, Option<&'static str>)> {
+            let tip =
+                |ch: &Channel| (ch.reading == Reading::NoData).then(|| no_data_tip(chip, ch, dgpu));
+            chip.channels
+                .iter()
+                .map(|ch| (ch.label(), tip(ch)))
+                .collect()
+        };
+        let row = |label: &str, tip| (label.to_owned(), tip);
+        let failed = Some(s::NO_DATA_TIP());
+        // Asleep before the look: the GPU's temperature is not even asked for.
+        assert_eq!(
+            tips(&read(&laptop), DgpuPower::Suspended),
+            [
+                row("EC CPU", failed),
+                row("EC GPU", None),
+                row("Fan 1", failed),
+                row("Fan 2", failed),
+            ]
+        );
+        // Asked for while it was awake; asleep by now.
+        laptop.put(crate::data::sensors_module::testing::GPU, "active\n");
+        let chip = read(&laptop);
+        for (dgpu, gpu) in [
+            (DgpuPower::Suspended, s::GPU_SLEEPING_TIP()),
+            (DgpuPower::Active, s::NO_DATA_TIP()),
+        ] {
+            assert_eq!(
+                tips(&chip, dgpu),
+                [
+                    row("EC CPU", failed),
+                    row("EC GPU", Some(gpu)),
+                    row("Fan 1", failed),
+                    row("Fan 2", failed),
+                ]
+            );
+        }
+        // On the 82RG as before.
+        let full = Chip {
+            name: ids::HWMON_NAME.to_owned(),
+            ..chip
+        };
+        let all = |dgpu| tips(&full, dgpu).into_iter().map(|(_, tip)| tip.unwrap());
+        assert!(all(DgpuPower::Suspended).all(|tip| tip == s::GPU_SLEEPING_TIP()));
+        assert!(all(DgpuPower::Active).all(|tip| tip == s::NO_DATA_TIP()));
+    }
+
+    /// The sensors module's row: only while it is loaded or turned on, never on the 82RG, whose list
+    /// stays as it was.
+    #[test]
+    fn the_sensors_module_row_only_where_there_is_something_to_say() {
+        use crate::data::sensors_module::testing::G1;
+        for model in Model::names() {
+            let laptop = FakeLaptop::new(&model);
+            let hw = HardwareInfo {
+                support: Some(laptop.sysfs().support()),
+                ..HardwareInfo::default()
+            };
+            let rows = |laptop: &FakeLaptop| {
+                let ctx = Context::from_model(&UiModel::of_sysfs(laptop.sysfs()));
+                build_rows(Some(&hw), Some(&ctx), false, false)
+            };
+            let before = rows(&laptop);
+            let row = |rows: &[Vec<KvRow>; 3]| {
+                let mut rows = rows[2].iter();
+                rows.find(|r| r.key == s::SENSORS_MODULE()).cloned()
+            };
+            assert_eq!(row(&before), None, "{model}");
+            laptop.bind_sensors_module(&G1);
+            let after = rows(&laptop);
+            if hw.support.as_ref().unwrap().module {
+                assert_eq!(after, before, "{model}");
+            } else {
+                let row = row(&after).unwrap();
+                assert_eq!(row.value, "legion_control_sensors");
+                assert!(row.detail.is_some(), "{model}");
+            }
         }
     }
 

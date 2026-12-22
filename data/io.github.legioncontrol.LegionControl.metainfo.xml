@@ -186,6 +186,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0~beta5" type="development" date="2026-12-21">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.5</url>
+      <description>
+        <p>The fifth beta, tested on the Legion 5 Pro 16ARH7H (82RG). A separate sensors module can show the fan speeds on 13 more Legion and LOQ models, and temperatures on four of them. It only reads, it is experimental, and it is off until you turn it on with a command. It needs Linux 7.0 or newer and a BIOS version whose firmware it knows; “Test my laptop” on the System page says whether it knows yours.</p>
+      </description>
+    </release>
     <release version="0.2.0~beta4" type="development" date="2026-12-18">
       <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.4</url>
       <description>

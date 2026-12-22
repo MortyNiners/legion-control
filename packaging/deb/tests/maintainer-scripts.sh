@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Runs the Debian package's maintainer scripts and its keyboard-access command as dpkg would call
-# them, on a pretend system, and checks what they do. Nothing is installed: each step runs in a
-# bubblewrap sandbox (bwrap; no root needed) in which
+# Runs the Debian package's maintainer scripts, its keyboard-access command and its sensors command
+# as dpkg and the user would call them, on a pretend system, and checks what they do. Nothing is
+# installed: each step runs in a bubblewrap sandbox (bwrap; no root needed) in which
 #   - /usr is the system's, read-only, with the package's files laid over it while the package is
 #     "installed" (from unpacking on, until its removal), and no Legion Control installed from
 #     the source code (/usr/local, the service in /usr/libexec and the udev rule are hidden);
-#   - /var/lib, /var/log, /run, /etc/systemd/system, /etc/udev, /usr/lib/modules and /sys are
-#     folders of the scenario that last from step to step (so is /usr/local, should the scenario
-#     make one). /sys has only the loaded modules, the EFI variables and a made-up DMI; the only
-#     kernel with headers is the running one, unless the scenario says otherwise. None of these
-#     has to exist on the system: the test also runs in a container without udev, kernel headers
-#     or EFI;
+#   - /var/lib, /var/log, /run, /etc/systemd/system, /etc/udev, /etc/modules-load.d,
+#     /usr/lib/modules and /sys are folders of the scenario that last from step to step (so is
+#     /usr/local, should the scenario make one). /sys has only the loaded modules, the sensors
+#     module's status, the EFI variables and a made-up DMI; the only kernel with headers is the
+#     running one, unless the scenario says otherwise. None of these has to exist on the system:
+#     the test also runs in a container without udev, kernel headers or EFI;
 #   - dkms, modprobe, systemctl, deb-systemd-invoke, udevadm, busctl, dpkg-query and sudo are
 #     stubs that write each call to a log (deb-systemd-helper is the real one, logged), and DKMS's
-#     real /usr/lib/dkms/common.postinst drives the dkms stub.
+#     real /usr/lib/dkms/common.postinst drives the dkms stub. uname -r gives the scenario's
+#     STUB_KERNEL, if it has one.
 #
 #   packaging/deb/tests/maintainer-scripts.sh PACKAGE.deb [WORK_DIR]
 #
@@ -43,6 +44,8 @@ stub() { # stub NAME BODY: logs "NAME ARGS" to $CALLS, then runs BODY
 # does, a build leaves its log in the build folder if it fails, and the next build removes it.
 stub dkms '
 action=$1; shift
+# In a file of its own: whether this call may ask questions (a Secure Boot key).
+echo "$action ${DEBIAN_FRONTEND:-asks}" >>"$CALLS-frontend"
 name= version= kernel=
 while (( $# )); do
   case $1 in -m) name=$2; shift ;; -v) version=$2; shift ;; -k) kernel=$2; shift ;; esac
@@ -76,11 +79,30 @@ case $action in
 esac
 exit 0'
 stub modprobe '
-if [[ $1 == -r ]]; then rmdir "/sys/module/$2" 2>/dev/null || true; exit 0; fi
+if [[ $1 == -r ]]; then
+  if [[ -n ${STUB_MODPROBE_IN_USE:-} || -e /sys/module/$2/initstate ]]; then echo "modprobe: FATAL: Module $2 is in use." >&2; exit 1; fi
+  rmdir "/sys/module/$2" 2>/dev/null || true
+  if [[ $2 == legion_control_sensors ]]; then rm -f "$SENSORS/status"; fi
+  exit 0
+fi
+if [[ $1 == legion_control_sensors && -e /etc/modules-load.d/legion-control-sensors.conf ]]; then
+  echo "the next start would load it too" >>"$CALLS-modprobe"
+fi
+# As a module that crashes while it is loaded: the kernel kills modprobe, and keeps the module half
+# loaded.
+if [[ -n ${STUB_MODPROBE_CRASH:-} ]]; then
+  mkdir -p "/sys/module/$1"; echo coming >"/sys/module/$1/initstate"
+  kill -KILL $$
+fi
 if [[ -n ${STUB_MODPROBE_FAIL:-} ]]; then
   echo "modprobe: ERROR: could not insert '\''$1'\'': $STUB_MODPROBE_FAIL" >&2; exit 1
 fi
-mkdir -p "/sys/module/$1"'
+mkdir -p "/sys/module/$1"
+# The sensors module says what it finds in the firmware.
+if [[ $1 == legion_control_sensors ]]; then
+  printf "g0-sensors-a NO_GUID\ng1-sensors-a %s\ng2-fan-d WDG_MAP\n" "${STUB_SENSORS_CODE:-OK}" \
+    >"$SENSORS/status"
+fi'
 stub systemctl '
 # Offline work on unit files (deb-systemd-helper enables with "systemctl --root=/ preset").
 if [[ $* == *--root=* ]]; then exec /usr/bin/systemctl "$@"; fi
@@ -97,17 +119,29 @@ stub deb-systemd-helper 'exec /usr/bin/deb-systemd-helper "$@"'
 stub udevadm 'exit 0'
 stub busctl 'exit 0'
 stub sudo 'exit 1'
+# Not for a module the scenario says is in use (the kernel refuses it).
+stub rmmod 'exit 1'
 stub dpkg-query 'echo -n "${STUB_PACKAGE_STATUS:-not-installed}"'
+# Not logged: every script asks it.
+# shellcheck disable=SC2016 # for the stub to expand
+printf '#!/bin/bash\nif [[ $* == -r && -n ${STUB_KERNEL:-} ]]; then echo "$STUB_KERNEL"; exit; fi
+exec /usr/bin/uname "$@"\n' >"$WORK/stubs/uname"
+chmod 0755 "$WORK/stubs/uname"
+
+# What a user has of them without /usr/sbin in the PATH, where Debian has dkms.
+mkdir -p "$WORK/stubs-user"
+cp "$WORK/stubs/uname" "$WORK/stubs-user/"
 
 # ---- the sandbox -----------------------------------------------------------------------------
 K=$(uname -r)
 # Laid over the system's /usr: the folders that the sandbox mounts something on, which a container
 # may not have (nothing can be made in a read-only /usr).
 mkdir -p "$WORK/points"/{lib/modules,lib/udev/rules.d,libexec,local}
-# /etc, entry by entry, for the same reason: the system's, but with the scenario's /etc/udev.
+# /etc, entry by entry, for the same reason: the system's, but with the scenario's /etc/udev and
+# /etc/modules-load.d.
 ETC=(--tmpfs /etc)
 for entry in /etc/*; do
-  if [[ $entry == /etc/udev ]]; then
+  if [[ $entry == /etc/udev || $entry == /etc/modules-load.d ]]; then
     continue
   elif [[ -L $entry ]]; then
     ETC+=(--symlink "$(readlink "$entry")" "$entry")
@@ -117,11 +151,11 @@ for entry in /etc/*; do
 done
 
 # begin NAME MACHINE_TYPE SECURE_BOOT(0/1/-) [VAR=VALUE...]: a new scenario. The variables go to
-# every step (the stubs read them).
+# every step (the stubs read them). BINDS is more for bwrap, in the steps after it is set.
 begin() {
   RUN=$WORK/runs/$1
   S=$RUN/state
-  mkdir -p "$RUN/dmi" "$S"/{var-lib,var-log,run/systemd/system,run/dbus,etc-systemd,etc-udev,modules,efivars}
+  mkdir -p "$RUN/dmi" "$S"/{var-lib,var-log,run/systemd/system,run/dbus,etc-systemd,etc-udev,etc-modules-load,modules,efivars,sensors}
   kernels "$K"
   : >"$RUN/calls"
   : >"$RUN/out"
@@ -136,6 +170,7 @@ begin() {
   shift 3
   ENV=()
   for kv in "$@"; do ENV+=(--setenv "${kv%%=*}" "${kv#*=}"); done
+  BINDS=()
   INSTALLED=0
   echo "---- $(basename "$RUN")"
 }
@@ -164,6 +199,10 @@ step() {
       *) hidden+=(--ro-bind "$entry" "$entry") ;;
     esac
   done
+  # Nor the source of the sensors module that the system has.
+  for entry in /usr/src/legion-control-sensors-*; do
+    if [[ -d $entry && ! -d $WORK/root$entry ]]; then hidden+=(--tmpfs "$entry"); fi
+  done
   if ((INSTALLED)); then
     hidden+=(--ro-bind "$WORK/root/usr/libexec/legion-controld" /usr/libexec/legion-controld)
   fi
@@ -188,11 +227,15 @@ step() {
     --bind "$S/lib-modules" /usr/lib/modules \
     --bind "$S/var-lib" /var/lib --bind "$S/var-log" /var/log --bind "$S/run" /run \
     --bind "$S/etc-systemd" /etc/systemd/system --bind "$S/etc-udev" /etc/udev/rules.d \
+    --bind "$S/etc-modules-load" /etc/modules-load.d \
+    --bind "$S/sensors" /sys/devices/platform/legion_control_sensors \
     --bind "$S/modules" /sys/module --bind "$S/efivars" /sys/firmware/efi/efivars \
     --ro-bind "$RUN/dmi" /sys/class/dmi/id \
     --ro-bind "$WORK/control" /tmp/t/control --ro-bind "$WORK/stubs" /tmp/t/stubs \
+    --ro-bind "$WORK/stubs-user" /tmp/t/stubs-user "${BINDS[@]}" \
     --ro-bind "$REPO" /tmp/t/repo --bind "$RUN" /tmp/t/run \
     --clearenv --setenv PATH /tmp/t/stubs:/usr/sbin:/usr/bin:/sbin:/bin \
+    --setenv SENSORS /sys/devices/platform/legion_control_sensors \
     --setenv CALLS /tmp/t/run/calls --setenv HOME /tmp --setenv LANG C.UTF-8 "${ENV[@]}" "${script[@]}" \
     "${command[@]}" >>"$RUN/out" 2>&1 || status=$?
   echo "### exit $status" | tee -a "$RUN/calls" >>"$RUN/out"
@@ -639,6 +682,466 @@ step --user bash /tmp/t/repo/scripts/install.sh --no-kernel
 check "removed but not purged: install.sh stops" ended "--user bash /tmp/t/repo/scripts/install.sh --no-kernel" 1
 check "  says to purge it first" said "  sudo apt purge legion-control"
 check "  without asking for sudo" not_called "sudo"
+
+# 11. The sensors module of other models, an opt-in (legion-control-sensors), on a kernel it is for
+#     whatever this computer runs. DKMS has nothing of it until "enable".
+SN=legion-control-sensors
+SM=legion_control_sensors
+SV=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' "$WORK/root/usr/src/$SN"-*/dkms.conf)
+SK=7.0.0-1-generic
+OPT_IN=etc-modules-load/legion-control-sensors.conf
+# A version after the first one with the sensors module, and the last one without it: the package
+# that is tested may have the number of either.
+NEXT=0.2.0~beta9-1
+BEFORE=0.2.0~beta4-1
+SB_REFUSED="Key was rejected by service"
+# begin_sensors NAME MACHINE_TYPE SECURE_BOOT [VAR=VALUE...]: the package is installed.
+begin_sensors() {
+  begin "$1" "$2" "$3" "STUB_KERNEL=$SK" "${@:4}"
+  kernels "$SK"
+  unpack
+}
+opted_in() { grep -qxF "$SM" "$S/$OPT_IN" 2>/dev/null; }
+opted_out() { missing "$OPT_IN"; }
+# The call came this many times, in all the steps so far.
+times() { test "$(grep -cxF -- "$2" "$RUN/calls")" = "$1"; } # times N CALL
+# No modprobe of it so far while the file was there that would load it at the next start too.
+file_after_load() { [[ ! -e $RUN/calls-modprobe ]]; }
+last_ended() { test "$(grep '^### exit' "$RUN/out" | tail -n 1)" = "### exit $1"; }
+no_sensors_calls() { not_called "legion[-_]control[-_]sensors -\|$SM"; }
+
+begin_sensors sensors-lifecycle 83DH 0
+kernels "$OLD" "$NEW"
+step postinst configure ''
+check "sensors module: the installation builds nothing of it" not_called "dkms"
+check "  loads nothing" not_called "modprobe"
+check "  and leaves it off" opted_out
+step --user legion-control-sensors status
+check "  status, as the user: off, not built, not loaded" \
+  bash -c "grep -qxF 'Turned on: no' '$RUN/out' && grep -qxF 'Built for Linux $SK: no' '$RUN/out' &&
+    grep -qxF 'Loaded: no' '$RUN/out'"
+step legion-control-sensors enable
+check "sensors enable: DKMS adds the source" called "dkms add -m $SN -v $SV"
+check "  builds it for the running kernel" called "dkms build -m $SN -v $SV -k $SK"
+check "  and installs it" called "dkms install -m $SN -v $SV -k $SK"
+check "  for a newer kernel too, which may be the next to start" \
+  called "dkms install -m $SN -v $SV -k $NEW"
+check "  not for one before Linux 7.0" not_called "$OLD"
+check "  the module is loaded" called "modprobe $SM"
+check "  now and at each start: the file is written" opted_in
+check "  for everybody to read" test "$(stat -c %a "$S/$OPT_IN")" = 644
+check "  with the command that made it" grep -q 'legion-control-sensors enable' "$S/$OPT_IN"
+check "  and nothing beside it" test "$(ls "$S/etc-modules-load")" = legion-control-sensors.conf
+check "  only once the module is loaded: after a crash the next start is without it" file_after_load
+check "  shows what the module finds in the firmware" said "  g1-sensors-a OK"
+check "  and how to turn it off" said "To turn it off: sudo legion-control-sensors disable"
+check "  no word of showing nothing" not_said "No line says OK"
+check "  ends with 0" ended "legion-control-sensors enable" 0
+check "  the full kernel module is left alone" not_called "legion[-_]control[-_]wmi"
+step --user legion-control-sensors status
+check "  status, as the user: on, built and loaded" \
+  bash -c "grep -qF 'Turned on: yes' '$RUN/out' && grep -qF 'Built for Linux $SK: yes' '$RUN/out' &&
+    grep -qxF 'Loaded: yes' '$RUN/out'"
+step legion-control-sensors enable
+check "  a second time it says that it is on" said "The sensors module is already on and loaded."
+BINDS=(--ro-bind "$WORK/stubs/dkms" /usr/sbin/dkms)
+: >"$RUN/out"
+step --user env PATH=/tmp/t/stubs-user:/usr/bin:/bin /usr/sbin/legion-control-sensors status
+check "  status, as a user without /usr/sbin in the PATH: built all the same" \
+  said "Built for Linux $SK: yes"
+BINDS=()
+check "  and builds and loads nothing again" \
+  bash -c "[[ \$(grep -cxF 'dkms build -m $SN -v $SV -k $SK' '$RUN/calls') == 1 &&
+    \$(grep -cxF 'modprobe $SM' '$RUN/calls') == 1 ]]"
+
+step preinst upgrade "$VERSION"
+step prerm upgrade "$NEXT"
+check "sensors module, upgrade: the old version leaves DKMS" \
+  step_called "prerm upgrade $NEXT" "dkms remove -m $SN -v $SV --all"
+check "  it stays turned on" opted_in
+check "  DKMS could ask about a key in enable" grep -qx "build asks" "$RUN/calls-frontend"
+: >"$RUN/calls-frontend"
+step postinst configure "$VERSION"
+check "  the new version is built" \
+  step_called "postinst configure $VERSION" "dkms install -m $SN -v $SV -k $SK"
+check "  for the newer kernel too" \
+  step_called "postinst configure $VERSION" "dkms install -m $SN -v $SV -k $NEW"
+check "  and replaces the loaded one" \
+  bash -c "awk '/^### postinst configure $VERSION/,/^### exit/' '$RUN/calls' | grep '^modprobe' |
+    tr '\n' , | grep -qxF 'modprobe -r $SM,modprobe $SM,'"
+check "  and it says so" said "The sensors module is built and loaded."
+check "  it stays turned on for the next start" opted_in
+check "  written again only once the module is loaded" file_after_load
+check "  DKMS is told to ask nothing" \
+  bash -c "grep -qx 'build noninteractive' '$RUN/calls-frontend' && ! grep -q asks '$RUN/calls-frontend'"
+
+step prerm remove
+check "sensors module, remove: unloaded" step_called "prerm remove" "modprobe -r $SM"
+check "  DKMS forgets it" step_called "prerm remove" "dkms remove -m $SN -v $SV --all"
+check "  with its builds" missing "var-lib/dkms/$SN/$SV"
+check "  it is turned off" opted_out
+unpacked_away
+step postrm remove
+step postrm purge
+check "  every step ended with 0" bash -c "! grep '^### exit' '$RUN/calls' | grep -qv 'exit 0'"
+
+# 11a. Turned off again, with and without DKMS's part.
+begin_sensors sensors-disable 83DH 0
+step legion-control-sensors enable
+step legion-control-sensors disable
+check "sensors disable: the module is unloaded" called "modprobe -r $SM"
+check "  the file is gone" opted_out
+check "  DKMS keeps the build" not_called "dkms remove"
+check "  and it says how to end that" said "  sudo legion-control-sensors disable --purge"
+check "  ends with 0" ended "legion-control-sensors disable" 0
+step prerm upgrade "$NEXT"
+step postinst configure "$VERSION"
+check "  an upgrade then takes it from DKMS" \
+  step_called "prerm upgrade $NEXT" "dkms remove -m $SN -v $SV --all"
+check "  and does not build it again" times 1 "dkms build -m $SN -v $SV -k $SK"
+step legion-control-sensors disable
+check "  off already: says so" said "The sensors module is not turned on."
+step legion-control-sensors enable
+step legion-control-sensors disable --purge
+check "sensors disable --purge: DKMS forgets it" \
+  step_called "legion-control-sensors disable --purge" "dkms remove -m $SN -v $SV --all"
+check "  the file is gone" opted_out
+check "  ends with 0" ended "legion-control-sensors disable --purge" 0
+
+# As the package's downgrade to a version that knows nothing of the module.
+begin_sensors sensors-downgrade 83DH 0
+step legion-control-sensors enable
+mkdir -p "$S/var-log/legion-control" && touch "$S/var-log/legion-control/dkms-sensors-$SK.log"
+step prerm upgrade "$BEFORE"
+check "downgrade to a version without the sensors module: the file is gone" opted_out
+check "  the module is unloaded" step_called "prerm upgrade $BEFORE" "modprobe -r $SM"
+check "  DKMS forgets it" missing "var-lib/dkms/$SN/$SV"
+check "  the log of a failed build goes too" missing var-log/legion-control
+check "  prerm ends with 0" ended "prerm upgrade $BEFORE" 0
+
+# 11b. Refused: nothing is built, nothing is written.
+for refused in "82rg 82RG" "82rg-longer 82RGX" "not-lenovo 83DH" "old-kernel 83DH" "lll 83DH"; do
+  read -r why type <<<"$refused"
+  begin_sensors "sensors-refused-$why" "$type" 0
+  case $why in
+    82rg*) text="Not needed on this model" ;;
+    not-lenovo) echo ASUS >"$RUN/dmi/sys_vendor"; text="This is not a Lenovo laptop" ;;
+    old-kernel) ENV+=(--setenv STUB_KERNEL "$OLD"); kernels "$OLD"; text="needs Linux 7.0 or newer; this is Linux $OLD." ;;
+    lll) mkdir -p "$S/modules/legion_laptop"; text="LenovoLegionLinux's module (legion_laptop) is loaded" ;;
+  esac
+  step legion-control-sensors enable
+  check "sensors enable refused ($why): says why" said "$text"
+  check "  ends with 1" ended "legion-control-sensors enable" 1
+  check "  DKMS builds nothing" not_called "dkms"
+  check "  nothing is loaded" not_called "modprobe"
+  check "  nothing is written" opted_out
+done
+
+# 11c. Nothing of it on the tested laptop, from the installation to the purge.
+begin sensors-nothing-on-82rg 82RG 0
+step preinst install
+unpack
+step postinst configure ''
+step prerm upgrade "$NEXT"
+step postinst configure "$VERSION"
+step prerm upgrade "$BEFORE"
+step postinst configure "$VERSION"
+step prerm remove
+unpacked_away
+step postrm remove
+step postrm purge
+check "82RG: no step does anything about the sensors module" no_sensors_calls
+check "  nor says a word of it" bash -c "! grep -qi 'sensors module\|$SN' '$RUN/out'"
+
+# 11d. A file of that name that somebody else made.
+begin_sensors sensors-foreign-file 83DH 0
+echo "# mine" >"$S/$OPT_IN"
+step legion-control-sensors enable
+step legion-control-sensors disable
+step --user legion-control-sensors status
+check "sensors module, a file that is not ours: enable refuses" ended "legion-control-sensors enable" 1
+check "  disable ends with 1" ended "legion-control-sensors disable" 1
+check "  both say why" test "$(grep -c "is not Legion Control's: left as it is." "$RUN/out")" = 2
+check "  status says it too" said "(/etc/modules-load.d/legion-control-sensors.conf is not Legion Control's)"
+step postinst configure "$VERSION"
+step prerm remove
+unpacked_away
+step postrm remove
+step postrm purge
+check "  nothing is built or loaded, in an upgrade neither" bash -c "! grep -q '^dkms [^s]\|^modprobe $SM' '$RUN/calls'"
+check "  the file outlives the package" grep -qxF "# mine" "$S/$OPT_IN"
+
+# 11e. Secure Boot on. The certificate has bytes that a text tool would stumble over.
+certificate() { printf '\x30\x82\x0a\x00\x05\n%s\xff\x00\n' "$1"; } # certificate NAME
+enroll() { # enroll NAME: shim's list has another key, then this one
+  { printf '\x06\x00\x00\x00'; certificate other; printf 'owner'; certificate "$1"; } \
+    >"$S/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23"
+}
+begin_sensors sensors-secure-boot 83DH 1
+mkdir -p "$S/var-lib/shim-signed/mok" && certificate ubuntu >"$S/var-lib/shim-signed/mok/MOK.der"
+enroll another
+step legion-control-sensors enable
+check "sensors enable, Secure Boot, key not enrolled: ends with 2" ended "legion-control-sensors enable" 2
+check "  says what to run" said "  sudo update-secureboot-policy --enroll-key"
+check "  and what the blue screen asks" said "Choose \"Enroll MOK\", \"Continue\", \"Yes\", type that"
+check "  the module is built" called "dkms install -m $SN -v $SV -k $SK"
+check "  the file is written, for after the restart" opted_in
+check "  and it says that enable need not run again" said "there is no need to run this again."
+check "  the module is not loaded" not_called "modprobe"
+step --user legion-control-sensors status
+check "  status says the same" test "$(grep -c 'sudo update-secureboot-policy --enroll-key' "$RUN/out")" = 2
+enroll ubuntu
+step legion-control-sensors enable
+check "  with the key enrolled it is loaded" called "modprobe $SM"
+check "  which ends with 0" last_ended 0
+begin_sensors sensors-key-waits 83DH 1
+mkdir -p "$S/var-lib/shim-signed/mok" && certificate ubuntu >"$S/var-lib/shim-signed/mok/MOK.der"
+touch "$S/efivars/MokNew-605dab50-e046-4300-abb6-3dd810dd8b23"
+step legion-control-sensors enable
+check "sensors enable, a key waits for the next start: ends with 2" ended "legion-control-sensors enable" 2
+check "  says to restart" said "A key waits to be enrolled. Restart the laptop"
+check "  no command to enroll it again" not_said "--enroll-key"
+check "  the file is written" opted_in
+check "  the module is not loaded" not_called "modprobe"
+mkdir -p "$S/modules" && enroll ubuntu
+step legion-control-sensors enable
+check "  when it is another key that waits, and DKMS's is enrolled: loaded" called "modprobe $SM"
+check "  which ends with 0" last_ended 0
+begin_sensors sensors-debian-key 83DH 1
+mkdir -p "$S/var-lib/dkms" && certificate debian >"$S/var-lib/dkms/mok.pub"
+step legion-control-sensors enable
+check "sensors enable, Debian's key: ends with 2" ended "legion-control-sensors enable" 2
+check "  says to import it with mokutil" said "  sudo mokutil --import /var/lib/dkms/mok.pub"
+check "  only says that the key is not in the list: the kernel may accept it all the same" \
+  said "That key is not in the list of enrolled keys. Unless your kernel accepts it"
+check "  and how to load the module then" said "  sudo modprobe $SM"
+begin_sensors sensors-no-key 83DH 1 "STUB_MODPROBE_FAIL=$SB_REFUSED"
+step legion-control-sensors enable
+check "sensors enable, no key of DKMS: the kernel decides" called "modprobe $SM"
+check "  says how to make one and build again" \
+  bash -c "grep -qxF '  sudo apt install shim-signed' '$RUN/out' &&
+    grep -qxF '  sudo legion-control-sensors disable --purge' '$RUN/out'"
+check "  ends with 1" ended "legion-control-sensors enable" 1
+
+# 11f. It cannot be built: nothing is turned on.
+begin_sensors sensors-build-fails 83DH 0 STUB_DKMS_BUILD_FAIL=1
+step legion-control-sensors enable
+check "sensors enable, the build fails: ends with 1" ended "legion-control-sensors enable" 1
+check "  no file is written" opted_out
+check "  nothing is loaded" not_called "modprobe"
+check "  names the log" said "/var/log/legion-control/dkms-sensors-$SK.log"
+check "  which is kept" grep -q "for kernel $SK " "$S/var-log/legion-control/dkms-sensors-$SK.log"
+check "  DKMS forgets it, so no new kernel tries it again" called "dkms remove -m $SN -v $SV --all"
+step prerm remove
+unpacked_away
+step postrm remove
+step postrm purge
+check "  the purge removes the log" missing var-log/legion-control
+begin_sensors sensors-log-purge 83DH 0 STUB_DKMS_BUILD_FAIL=1
+step legion-control-sensors enable
+touch "$S/var-log/legion-control/dkms-$SK.log"
+step legion-control-sensors disable
+check "sensors disable keeps the log of a failed build" exists "var-log/legion-control/dkms-sensors-$SK.log"
+step legion-control-sensors disable --purge
+check "  with --purge it goes" missing "var-log/legion-control/dkms-sensors-$SK.log"
+check "  but not the full module's" exists "var-log/legion-control/dkms-$SK.log"
+begin_sensors sensors-second-build-fails 83DH 0
+step legion-control-sensors enable
+kernels 7.0.0-2-generic
+ENV+=(--setenv STUB_KERNEL 7.0.0-2-generic --setenv STUB_DKMS_BUILD_FAIL 1)
+step legion-control-sensors enable
+check "sensors enable while it is on, the build for a new kernel fails: ends with 1" last_ended 1
+check "  DKMS keeps the module" not_called "dkms remove"
+check "  it stays turned on" opted_in
+check "  and nothing says that it is not" not_said "It was not turned on."
+begin_sensors sensors-no-headers 83DH 0
+rm -r "$S/lib-modules/$SK/build"
+step legion-control-sensors enable
+check "sensors enable without headers: ends with 1" ended "legion-control-sensors enable" 1
+check "  says which to install" said "sudo apt install linux-headers-$SK"
+check "  DKMS is told nothing" not_called "dkms \(add\|build\|install\)"
+check "  no file is written" opted_out
+begin_sensors sensors-other-kernel-fails 83DH 0 "STUB_DKMS_BUILD_FAIL_KERNELS=$NEW"
+kernels "$NEW"
+step legion-control-sensors enable
+check "sensors enable, another kernel fails: says which" said "could not build the module for Linux $NEW"
+check "  the running one has it" called "modprobe $SM"
+check "  ends with 0" ended "legion-control-sensors enable" 0
+
+# 11g. Built, but the kernel does not load it; loaded, but on another firmware.
+begin_sensors sensors-load-fails 83DH 0 "STUB_MODPROBE_FAIL=Invalid argument"
+step legion-control-sensors enable
+check "sensors enable, modprobe fails: ends with 1" ended "legion-control-sensors enable" 1
+check "  shows its error" said "Invalid argument"
+check "  the file stays" opted_in
+check "  and it names the command that turns it off" said "To turn it off: sudo legion-control-sensors disable"
+check "  nothing about a key" not_said "key"
+check "  it is written after modprobe" file_after_load
+begin_sensors sensors-crash 83DH 0 STUB_MODPROBE_CRASH=1
+step legion-control-sensors enable
+check "sensors enable, the module crashes: ends with 1" ended "legion-control-sensors enable" 1
+check "  the next start is without it" opted_out
+check "  and it was never otherwise" file_after_load
+check "  says so, and to restart and report it" \
+  bash -c "grep -qF 'crashed while the kernel loaded it. It is turned off' '$RUN/out' &&
+    grep -qF 'Restart the laptop now.' '$RUN/out' && grep -qxF '  journalctl -k -b -1' '$RUN/out'"
+step legion-control-sensors enable
+check "  again before the restart: refused" last_ended 1
+check "  says to restart first" said "crashed while the kernel loaded it: restart the laptop first."
+check "  nothing turned it on" opted_out
+check "  nor loaded it again" times 1 "modprobe $SM"
+step --user legion-control-sensors status
+check "  status says it too" said "Loaded: no (it crashed while the kernel loaded it; restart the laptop)"
+check "  the next start is without it, so neither names the command for that" not_said "Turn it off before"
+# At the laptop's start, after a restart that enrolled the key, the file is there already.
+begin_sensors sensors-crash-at-start 83DH 0
+step legion-control-sensors enable
+echo coming >"$S/modules/$SM/initstate"
+step legion-control-sensors enable
+check "sensors module crashed at the start: enable is refused" last_ended 1
+check "  nothing is loaded again" times 1 "modprobe $SM"
+check "  says to turn it off before the restart" said "The next start loads it again. Turn it off before you restart:"
+step --user legion-control-sensors status
+check "  status says it too" test "$(grep -cxF '  sudo legion-control-sensors disable' "$RUN/out")" = 2
+step legion-control-sensors disable
+check "  disable: the next start is without it" opted_out
+begin_sensors sensors-unknown-firmware 83DH 0 STUB_SENSORS_CODE=DIGEST
+step legion-control-sensors enable
+check "sensors enable, another firmware: shows what the module says" said "  g1-sensors-a DIGEST"
+check "  and that it shows nothing here" said "No line says OK: on this firmware it shows nothing."
+check "  and how to turn it off" said "To turn it off: sudo legion-control-sensors disable"
+check "  ends with 0" ended "legion-control-sensors enable" 0
+
+# 11h. Upgrades where something is in the way: they go on.
+begin_sensors sensors-upgrade-fails 83DH 0
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+ENV+=(--setenv STUB_DKMS_BUILD_FAIL 1)
+step postinst configure "$VERSION"
+check "upgrade, the sensors module does not build: postinst ends with 0" ended "postinst configure $VERSION" 0
+check "  says so" said "DKMS could not build the sensors module for the running kernel, Linux $SK."
+check "  it stays turned on" opted_in
+begin_sensors sensors-upgrade-refused 83DH 1
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+ENV+=(--setenv STUB_MODPROBE_FAIL "$SB_REFUSED")
+step postinst configure "$VERSION"
+check "upgrade, the kernel refuses the sensors module: postinst ends with 0" \
+  ended "postinst configure $VERSION" 0
+check "  shows its error, and where to look" \
+  bash -c "grep -qF '$SB_REFUSED' '$RUN/out' && grep -qxF 'To see why: legion-control-sensors status' '$RUN/out'"
+begin_sensors sensors-upgrade-old-kernel 83DH 0
+kernels "$OLD"
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+ENV+=(--setenv STUB_KERNEL "$OLD")
+step postinst configure "$VERSION"
+check "upgrade while an old kernel runs: built for the new one" \
+  step_called "postinst configure $VERSION" "dkms install -m $SN -v $SV -k $SK"
+check "  not for the old one" not_called "dkms [^s].* -k $OLD"
+check "  not loaded now" bash -c "! awk '/^### postinst/,/^### exit/' '$RUN/calls' | grep -q '^modprobe'"
+check "  postinst ends with 0" ended "postinst configure $VERSION" 0
+begin_sensors sensors-upgrade-crash 83DH 0
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+ENV+=(--setenv STUB_MODPROBE_CRASH 1)
+step postinst configure "$VERSION"
+check "upgrade, the new sensors module crashes: the next start is without it" opted_out
+check "  already when it was loaded" file_after_load
+check "  says so" said "The sensors module crashed while the kernel loaded it. It is turned off"
+check "  postinst ends with 0" ended "postinst configure $VERSION" 0
+# At the laptop's start this time: the file is there, and stays.
+begin_sensors sensors-upgrade-crashed-before 83DH 0
+step legion-control-sensors enable
+echo coming >"$S/modules/$SM/initstate"
+step prerm upgrade "$NEXT"
+step postinst configure "$VERSION"
+check "upgrade after the sensors module crashed at the start: says so, and to restart" \
+  said "The sensors module crashed while the kernel loaded it: restart the laptop."
+check "  and that the next start loads it again, with the command that turns it off" \
+  bash -c "grep -qxF 'The next start loads it again. Turn it off before you restart:' '$RUN/out' &&
+    grep -qxF '  sudo legion-control-sensors disable' '$RUN/out'"
+check "  not that it is in use" not_said "The sensors module is in use"
+check "  the new version is built" \
+  step_called "postinst configure $VERSION" "dkms install -m $SN -v $SV -k $SK"
+check "  nothing is loaded again" times 1 "modprobe $SM"
+check "  it stays turned on" opted_in
+check "  postinst ends with 0" ended "postinst configure $VERSION" 0
+begin_sensors sensors-upgrade-lll 83DH 0
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+mkdir -p "$S/modules/legion_laptop"
+step postinst configure "$VERSION"
+check "upgrade while LenovoLegionLinux's module is loaded: built" \
+  step_called "postinst configure $VERSION" "dkms install -m $SN -v $SV -k $SK"
+check "  not loaded" times 1 "modprobe $SM"
+check "  says why" said "The sensors module is built, but not loaded while LenovoLegionLinux's is."
+check "  it stays turned on" opted_in
+begin_sensors sensors-upgrade-no-headers 83DH 0
+step legion-control-sensors enable
+step prerm upgrade "$NEXT"
+rm -r "$S/lib-modules/$SK/build"
+step postinst configure "$VERSION"
+check "upgrade without the running kernel's headers: says which to install" \
+  said "sudo apt install linux-headers-$SK"
+check "  not built for it" times 1 "dkms build -m $SN -v $SV -k $SK"
+check "  it stays turned on" opted_in
+check "  postinst ends with 0" ended "postinst configure $VERSION" 0
+begin_sensors sensors-upgrade-now-tested 83DH 0
+step legion-control-sensors enable
+echo 82RG >"$RUN/dmi/product_name" # as if the new version's full module were for this model
+step prerm upgrade "$NEXT"
+step postinst configure "$VERSION"
+check "upgrade, the model got the full kernel module: the sensors module is turned off" opted_out
+check "  and unloaded" step_called "postinst configure $VERSION" "modprobe -r $SM"
+check "  and not built" times 1 "dkms build -m $SN -v $SV -k $SK"
+check "  says why" said "The sensors module is not needed on this model any more"
+
+# 11i. In use: gone after the next start.
+begin_sensors sensors-in-use 83DH 0
+step legion-control-sensors enable
+ENV+=(--setenv STUB_MODPROBE_IN_USE 1)
+step legion-control-sensors disable
+check "sensors disable while it is in use: the file is gone" opted_out
+check "  says when the module goes" said "The sensors module is in use: it is gone after the next start."
+check "  ends with 1" ended "legion-control-sensors disable" 1
+
+# 11j. The file is still there after a removal whose prerm could not run the command.
+begin_sensors sensors-left-behind 83DH 0
+step legion-control-sensors enable
+cp "$S/$OPT_IN" "$RUN/opt-in"
+unpacked_away
+step postrm remove
+check "sensors module, left behind: the postrm removes the file" opted_out
+# An installation from the source code has one of its own.
+mkdir -p "$S/var-lib/legion-control"
+echo /usr/libexec/legion-controld >"$S/var-lib/legion-control/installed-files"
+cp "$RUN/opt-in" "$S/$OPT_IN"
+step postrm purge
+check "  not at the purge, when Legion Control is there from its source code" opted_in
+rm -r "$S/var-lib/legion-control"
+step postrm purge
+check "  else also at the purge" opted_out
+
+# 11k. Wrong use of the command.
+begin_sensors sensors-wrong-use 83DH 0
+step legion-control-sensors
+step legion-control-sensors enable --purge
+step legion-control-sensors disable now
+step legion-control-sensors --help
+step --user legion-control-sensors enable
+step --user legion-control-sensors disable
+check "sensors command without an action: ends with 64" ended "legion-control-sensors" 64
+check "  with an option of another action" ended "legion-control-sensors enable --purge" 64
+check "  with a word it does not know" ended "legion-control-sensors disable now" 64
+check "  --help ends with 0" ended "legion-control-sensors --help" 0
+check "  as the user, enable and disable say to use sudo" \
+  bash -c "grep -qxF 'Run it as root: sudo legion-control-sensors enable' '$RUN/out' &&
+    grep -qxF 'Run it as root: sudo legion-control-sensors disable' '$RUN/out'"
+check "  and fail" ended "--user legion-control-sensors enable" 1
+check "  nothing was called" bash -c "! grep -qv '^###' '$RUN/calls'"
+check "  no line wider than 100 columns" \
+  bash -c "! cat '$WORK'/runs/sensors-*/out | awk 'length > 100 && !/^Created symlink/' | grep -q ."
 
 echo
 echo "$PASSED of $TOTAL checks passed (logs in $WORK/runs)"

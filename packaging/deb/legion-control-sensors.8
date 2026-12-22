@@ -1,0 +1,87 @@
+.TH LEGION-CONTROL-SENSORS 8 2026-12-21 "Legion Control 0.2.0~beta5" "System Administration"
+.SH NAME
+legion-control-sensors \- the read-only sensors module of Legion Control
+.SH SYNOPSIS
+.B legion-control-sensors enable
+.br
+.B legion-control-sensors disable
+.RB [ \-\-purge ]
+.br
+.B legion-control-sensors status
+.SH DESCRIPTION
+On Lenovo Legion and LOQ laptops that the full kernel module of Legion Control
+is not for, a small separate module, legion_control_sensors, can show the fan
+speeds, and on some models the temperatures of the embedded controller.
+It is experimental.
+It only reads, and only on a laptop whose firmware is one of those it was
+reviewed for: it compares the firmware's own tables with them each time it is
+loaded, and shows nothing if they differ.
+.PP
+The module is off until this command turns it on.
+It needs Linux 7.0 or newer.
+.TP
+.B enable
+Build the module with DKMS for the running kernel and the other installed ones
+that have headers, have it loaded at each start, load it, and show what it
+finds.
+Needs root.
+Refused on a laptop with the full kernel module (machine type 82RG), on one that
+is not a Lenovo, and while the module of LenovoLegionLinux is loaded.
+.IP
+With Secure Boot on, the kernel loads the module only once the key that DKMS
+signs it with is enrolled.
+If it does not find that key enrolled, the command says how to enroll it and
+ends with 2.
+The module then loads by itself after the restart.
+.TP
+.B disable
+Unload the module, and do not load it at the next starts.
+Needs root.
+With
+.BR \-\-purge ,
+DKMS also forgets its builds and does not build it for new kernels, and the logs
+of builds that failed are deleted.
+.TP
+.B status
+Say whether the module is turned on, built for the running kernel and loaded.
+While it is loaded, one line for each firmware it knows follows, with OK for
+this laptop's, or the reason why it is not.
+.PP
+An update of the package builds the module again where it is turned on.
+Removing the package turns it off.
+.SH IF LINUX DOES NOT START
+Should the module crash while this command loads it, it is not loaded again at
+the next start.
+Should it keep Linux from starting later, add
+.B module_blacklist=legion_control_sensors
+to the kernel command line for one start (in GRUB's menu: press e, add it at the
+end of the line that begins with linux, then Ctrl+X), and turn the module off
+with
+.BR "sudo \%legion-control-sensors disable" .
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Refused, not run as root, or failed.
+.TP
+.B 2
+Turned on, but Secure Boot needs a restart first
+.RB ( enable ).
+.TP
+.B 64
+Wrong use.
+.SH FILES
+.TP
+.I /etc/modules-load.d/legion-control-sensors.conf
+Has the module loaded at each start; there only while it is turned on.
+A file of that name that this command did not make is left alone.
+.TP
+.I /var/log/legion-control/dkms-sensors-<kernel>.log
+The log of a build that failed.
+.SH SEE ALSO
+.BR legion-control (1),
+.BR dkms (8),
+.BR modules-load.d (5),
+.I /usr/share/doc/legion-control/README.Debian.gz

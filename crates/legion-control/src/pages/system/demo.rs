@@ -2,13 +2,16 @@
 //! in a typical state (Performance, dGPU awake, plugged in) and with the one firmware update the
 //! dashboard's shortcut announces. Values shown on other pages too are taken from there: battery
 //! capacity and cycles from the Battery page's demo, fan speeds in the EC's 100 rpm steps
-//! (2 900 / 3 100 rpm).
+//! (2 900 / 3 100 rpm). With `LEGION_CONTROL_DEMO_SENSORS` the laptop is the other one that the
+//! demo's model then holds, with what differs there.
 
 use legion_control_core::{
     Capabilities, FirmwareFunction, FirmwareTest, FunctionResult, Generation, HandlerFact,
-    InterfaceFacts, KeyResult, MapSource, TableFacts, UnparsedBytes, Verdict,
+    InterfaceFacts, KernelCode, KernelFacts, KernelIndex, KeyResult, ManifestCode, MapSource,
+    TableFacts, UnparsedBytes, Verdict,
     firmware_report::{self, FirmwareReport},
     fwtest::{catalogue, known},
+    ids::SENSORS_MODULE,
     report::{self, Report as ModelReport},
 };
 
@@ -18,20 +21,51 @@ use super::{
     sensors::{Channel, Chip, Kind, Reading, What},
 };
 
+use crate::data::{
+    UiModel,
+    demo::{SENSORS_BIOS, SENSORS_FIRMWARE},
+};
+
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// What the daemon reports on the 82RG: the firmware features of the app's demo model, plus the
-/// keyboard and charging rows the System page lists as detected.
-pub fn capabilities() -> Capabilities {
+/// keyboard and charging rows the System page lists as detected; on the demo's other laptop what
+/// its model holds.
+pub fn capabilities(m: &UiModel) -> Capabilities {
     Capabilities {
         fn_lock: true,
         usb_charging: true,
         keyboard_backlight_max: Some(2),
-        ..crate::data::demo::model(false).caps
+        ..if m.sensors_here() {
+            m.caps.clone()
+        } else {
+            crate::data::demo::model(false).caps
+        }
     }
 }
 
-pub fn hardware() -> HardwareInfo {
+/// The laptop of the demo's model.
+pub fn hardware(m: &UiModel) -> HardwareInfo {
+    let mut hw = reference_hardware();
+    if m.sensors_here() {
+        hw.model = Some(m.device.model.clone());
+        hw.machine_type.clone_from(&m.device.machine_type);
+        hw.bios_version.clone_from(&m.device.bios);
+        if let Some(cpu) = &mut hw.cpu {
+            cpu.name = "AMD Ryzen 7 6800H with Radeon Graphics".into();
+            cpu.max_mhz = Some(4785);
+        }
+        hw.gpus[0].name = "NVIDIA GeForce RTX 3060 Laptop GPU".into();
+        if m.device.linux_before_7 {
+            hw.kernel = Some("6.17.0-5-generic".into());
+        }
+        hw.module_loaded = false;
+        hw.support.clone_from(&m.device.support);
+    }
+    hw
+}
+
+fn reference_hardware() -> HardwareInfo {
     HardwareInfo {
         vendor: Some("Lenovo".into()),
         model: Some("Legion 5 Pro 16ARH7H".into()),
@@ -279,8 +313,28 @@ fn chip(name: &str, node: &str, what: What, channels: Vec<Channel>) -> Chip {
 }
 
 /// Readings consistent with the Dashboard's sample data (CPU 54 °C, GPU 61 °C; fan RPM in the
-/// EC's 100 rpm steps).
-pub fn sensors() -> Vec<Chip> {
+/// EC's 100 rpm steps). On the demo's other laptop the sensors module's device takes the place of our
+/// full kernel module's, where it has readings.
+pub fn sensors(m: &UiModel) -> Vec<Chip> {
+    let mut chips = reference_sensors();
+    if m.sensors_here() {
+        chips.remove(0);
+        if let Some(fans) = &m.firmware_fans {
+            let temps = [(1, "EC CPU", m.ec_cpu_temp), (2, "EC GPU", m.gpu.temp_c)];
+            let temps = temps
+                .into_iter()
+                .filter_map(|(index, label, value)| Some(ch(Kind::Temp, index, label, value?)));
+            let fans = fans
+                .iter()
+                .filter_map(|fan| Some(ch(Kind::Fan, fan.number, "", f64::from(fan.rpm?))));
+            let channels = temps.chain(fans).collect();
+            chips.insert(0, chip(SENSORS_MODULE, "hwmon10", What::Nothing, channels));
+        }
+    }
+    chips
+}
+
+fn reference_sensors() -> Vec<Chip> {
     let nvme = |label: &str, index: u32, v: f64| Channel {
         max: (index == 1).then_some(75.85),
         crit: (index == 1).then_some(86.85),
@@ -462,8 +516,39 @@ pub fn model_report(ctx: report::Context) -> ModelReport {
 
 /// The firmware test of the reference laptop for `--demo`: the verdict of every function as the
 /// test gives it on the 82RG, and its keys that the known table lists, with the known table's
-/// hashes and ids. No other value of its tables: the facts of the keys stay empty.
-pub fn firmware_test() -> FirmwareTest {
+/// hashes and ids. No other value of its tables: the facts of the keys stay empty. On the demo's
+/// other laptop, whose firmware has the same functions, with what the sensors module would say; with
+/// another BIOS than the one it knows, other code for the fans.
+pub fn firmware_test(m: &UiModel) -> FirmwareTest {
+    let mut test = reference_firmware_test();
+    if m.sensors_here() {
+        let known = m.device.bios.as_deref() == Some(SENSORS_BIOS);
+        let code = |ours| match (ours, known) {
+            (true, true) => KernelCode::Ok,
+            (true, false) => KernelCode::Digest,
+            (false, _) => KernelCode::NoGuid,
+        };
+        test.kernel = Some(KernelFacts {
+            index: KernelIndex::Whole,
+            codes: known::KERNEL
+                .iter()
+                .map(|manifest| ManifestCode {
+                    id: manifest.id.to_owned(),
+                    code: code(manifest.id == SENSORS_FIRMWARE),
+                })
+                .collect(),
+            handlers: Vec::new(),
+        });
+        if !known {
+            test.functions[0].verdict = Verdict::Different;
+            test.functions[0].implementation = None;
+            test.keys.retain(|key| !key.key.starts_with("FAN.7."));
+        }
+    }
+    test
+}
+
+fn reference_firmware_test() -> FirmwareTest {
     use FirmwareFunction as F;
     use Verdict as V;
     let function = |function, verdict, generation, implementation: Option<&str>| FunctionResult {
@@ -535,6 +620,7 @@ pub fn firmware_test() -> FirmwareTest {
         functions,
         keys,
         mirrored_fans: false,
+        kernel: None,
     }
 }
 

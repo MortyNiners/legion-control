@@ -1,3 +1,18 @@
+legion-control (0.2.0~beta5-1) unstable; urgency=medium
+
+  * Fifth beta, tested on the Legion 5 Pro 16ARH7H (82RG), where nothing
+    changes.
+  * A separate sensors module, legion_control_sensors, can show the fan
+    speeds on 13 more Legion and LOQ models, and temperatures on four of
+    them. It only reads, is experimental, and is off until
+    "sudo legion-control-sensors enable" turns it on. It needs Linux 7.0 or
+    newer and a BIOS version whose firmware it knows.
+  * "Test my laptop" says whether the module knows the laptop's firmware,
+    and its result helps add new BIOS versions.
+  * A PPA for Ubuntu 26.04 (packaging/ppa).
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Mon, 21 Dec 2026 12:00:00 +0000
+
 legion-control (0.2.0~beta4-1) unstable; urgency=medium
 
   * Fourth beta, tested on the Legion 5 Pro 16ARH7H (82RG).

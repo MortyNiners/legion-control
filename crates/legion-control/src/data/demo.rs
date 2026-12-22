@@ -6,7 +6,7 @@ use legion_control_core::{
     BatteryInfo, BatteryMode, Capabilities, CustomLimit, DgpuPower, FanCurve, FanCurveLimits,
     Feature, GpuAutoHolder, GpuAutoReason, GpuAutoState, GpuAutoStatus, GpuBootReason, GpuMode,
     GpuOcLimits, GpuOverclock, LimitRange, LimitValue, PowerSource, PowerSourceModes, ThermalMode,
-    Unavailable, profile::PROFILE_82RG, read,
+    Unavailable, profile::PROFILE_82RG, read, support,
 };
 
 use super::{
@@ -18,9 +18,13 @@ use super::{
         GpuDetail, HeldBack, Igpu, MemoryDetail, MemoryModule, PowerDetail, StorageDetail, Thread,
         Tile, Usage,
     },
+    firmware_fans::{FanSet, FirmwareFan},
     gpu_awake::DgpuAwake,
+    sensors_module::{SensorsModule, SensorsState},
 };
 use crate::{
+    i18n::verbatim,
+    pages::system::module::NotLoaded,
     refresh::{Reason, Status, layout::Rates},
     strings,
 };
@@ -565,7 +569,133 @@ pub fn start(service_down: bool) -> UiModel {
             }
         }
     }
+    if let Ok(value) = std::env::var(SENSORS_ENV)
+        && !sensors_module(&mut m, &value)
+    {
+        tracing::warn!("{SENSORS_ENV}: {value:?} is not a state");
+    }
     m
+}
+
+/// Shows a laptop the read-only sensors module is for, a Legion 5 the project did not test, in
+/// place of the reference laptop, with that module in the state of this name (see
+/// [`sensors_module`]).
+pub const SENSORS_ENV: &str = "LEGION_CONTROL_DEMO_SENSORS";
+/// The states of [`SENSORS_ENV`].
+pub const SENSORS_STATES: [&str; 10] = [
+    "offered",
+    "unknown",
+    "needs-linux-7",
+    "key",
+    "key-waits",
+    "on",
+    "nothing",
+    "stopped",
+    "lll",
+    "lll-loaded",
+];
+
+/// The firmware of the sensors module's list that the demo's other laptop has, with this BIOS.
+pub const SENSORS_FIRMWARE: &str = "g1-sensors-a";
+pub const SENSORS_BIOS: &str = "JUCN63WW";
+
+/// Puts the demo on the other laptop, with the sensors module in the state `word`; false if there
+/// is none by that name.
+pub fn sensors_module(m: &mut UiModel, word: &str) -> bool {
+    if !SENSORS_STATES.contains(&word) {
+        return false;
+    }
+    m.device = DeviceInfo {
+        model: "Legion 5 15ARH7H".into(),
+        cpu_name: "Ryzen 7 6800H".into(),
+        gpu_name: Some("RTX 3060 Laptop".into()),
+        machine_type: Some("82RE".into()),
+        // A BIOS with other code, which the module does not know.
+        bios: Some(
+            if ["unknown", "nothing"].contains(&word) {
+                "JUCN99WW"
+            } else {
+                SENSORS_BIOS
+            }
+            .into(),
+        ),
+        linux_before_7: word == "needs-linux-7",
+        // No laptop is there: the answer for one that no list names.
+        support: Some(support::of(&read::Sysfs::new("/dev/null"))),
+        ..m.device.clone()
+    };
+    if let Some(support) = &m.device.support {
+        support.restrict(&mut m.caps);
+    }
+    // What only our full kernel module gives.
+    m.fans = None;
+    m.gpu.temp_c = None;
+    m.gpu.reading = None;
+    m.history.gpu.values.clear();
+    m.settings.display_overdrive = None;
+    m.settings.touchpad_lock = None;
+    m.settings.win_key_lock = None;
+    m.settings.fan_full_speed = None;
+    m.settings.fan_curve = None;
+    m.settings.gpu_mode_active = None;
+    m.settings.gpu_overclock = None;
+
+    let loaded = ["on", "nothing", "stopped", "lll"].contains(&word);
+    let knows = word != "nothing";
+    m.sensors = SensorsState {
+        module: loaded.then(|| SensorsModule {
+            instance: 1,
+            version: Some("0.1.0".into()),
+            stopped: word == "stopped",
+            codes: vec![(
+                SENSORS_FIRMWARE.into(),
+                if knows { "OK" } else { "DIGEST" }.into(),
+            )],
+            fans: if knows {
+                FanSet::NONE.with(1).with(2)
+            } else {
+                FanSet::NONE
+            },
+            cpu_temp: knows,
+            gpu_temp: knows,
+        }),
+        present: loaded,
+        opted_in: loaded || word.starts_with("key"),
+        mainline_fans: false,
+        lll_bound: word == "lll",
+        lll_loaded: word.starts_with("lll"),
+    };
+    m.sensors_not_loaded = match word {
+        "key" => Some(NotLoaded::KeyNotEnrolled {
+            command: verbatim!("sudo update-secureboot-policy --enroll-key"),
+        }),
+        "key-waits" => Some(NotLoaded::KeyPending),
+        _ => None,
+    };
+    if word == "on" {
+        let fan = |number, rpm| FirmwareFan {
+            number,
+            rpm: Some(rpm),
+            max: None,
+        };
+        m.firmware_fans = Some(vec![fan(1, 2300), fan(2, 2500)]);
+        let trace = |rpm: [f64; 8]| Trace {
+            values: rpm.into(),
+            range: None,
+        };
+        m.history.firmware_fans = [
+            trace([
+                1900.0, 1900.0, 2000.0, 2100.0, 2100.0, 2200.0, 2300.0, 2300.0,
+            ]),
+            trace([
+                2000.0, 2100.0, 2100.0, 2200.0, 2300.0, 2300.0, 2400.0, 2500.0,
+            ]),
+        ];
+        m.ec_cpu_temp = Some(52.0);
+        m.gpu.temp_c = Some(49.0);
+        m.history.gpu = trace([44.0, 44.0, 45.0, 46.0, 46.0, 47.0, 48.0, 49.0]);
+    }
+    true
 }
 
 /// What the charger changes by itself, as words separated by `:`, applied in order (see

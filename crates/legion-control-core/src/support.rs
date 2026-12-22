@@ -13,6 +13,7 @@
 //! | Tested by its owner with the standard drivers (`MAINLINE_TESTED`, also Tested by users) | yes | no; lenovo-wmi-other's fan speeds per entry (app only) | per entry: Hybrid, Hybrid-Auto and iGPU only with its tested GPU, without the LenovoLegionLinux module; no dGPU only, no overclock | per entry: Custom and its CPU limits through lenovo-wmi-other with its tested GPU and BIOS, without the LenovoLegionLinux module; no GPU limits, no fan curve |
 //! | Basic, fan readings confirmed by another project or person (`FAN_READINGS_CONFIRMED`) | yes | no; lenovo-wmi-other's fan speeds (app only, read only) | no | no |
 //! | Basic, sensors confirmed by LenovoLegionLinux (`LLL_CONFIRMED`) | yes | no; that module's sensors (app only, read only, while it is bound and ours is not) | no | no |
+//! | Basic, the sensors module turned on by its user (not in this list: `legion-control-sensors enable`; the module itself compares the firmware with those it knows, and refuses the tested machine types) | yes | no; that module's fan speeds, where lenovo-wmi-other shows none, and temperatures (app only, read only, experimental, while the LenovoLegionLinux module is not bound) | no | no |
 //! | Basic, no fan speeds from a row above, the experimental fan speeds turned on in the app (not in this list: the user's choice per machine type, kept while the app's firmware test recognises the code of every fan call, with the BIOS and code it was turned on for, and while the LenovoLegionLinux module is not bound) | yes | no; lenovo-wmi-other's fan speeds (app only, read only, experimental) | no | no |
 //!
 //! "Tested by users" changes the words only; an entry of `MAINLINE_TESTED` adds what its owner
@@ -23,6 +24,14 @@
 //! [`crate::lll::Lll::bound`]), Custom and the fan curve stay off everywhere: both modules change
 //! the same settings. So do the GPU modes, of the tested machine types and of an entry of
 //! `MAINLINE_TESTED`: that module can move the MUX while the system runs.
+//!
+//! The files of the sensors module (`legion_control_sensors`) are read by the app alone, and only
+//! where all of this holds: the laptop is a Lenovo whose machine type is not a tested one (there
+//! its files are not even looked for); the LenovoLegionLinux module is not bound; the module's
+//! `status` says `OK` for a firmware and not `stopped`; and the module is still the load whose
+//! `status` was read (the inode of its folder below `/sys/module`). A fan is read only while
+//! lenovo-wmi-other shows none, and the GPU's temperature only while the GPU is awake. Like the
+//! experimental fan speeds, it changes nothing in this list.
 //!
 //! [`of`] reads only DMI, the PCI ids the kernel caches, the list of loaded modules and which
 //! devices the LenovoLegionLinux module's drivers hold (links, [`crate::lll`]): it calls no
@@ -1754,6 +1763,124 @@ mod tests {
         assert!(caps.gpu_overclock.is_none());
         assert!(!caps.thermal_modes.contains(&ThermalMode::Custom));
         assert!(caps.thermal_modes.contains(&ThermalMode::Performance));
+    }
+
+    /// The read-only sensors module is for other machine types: it refuses these, and so do the
+    /// command that turns it on and what its Arch Linux package says.
+    #[test]
+    fn the_sensors_module_refuses_the_tested_machine_types() {
+        let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let module =
+            std::fs::read_to_string(format!("{repo}/kernel/sensors/legion_control_sensors.c"))
+                .unwrap();
+        let start = module.find("lcs_refused[] = {").unwrap();
+        let end = start + module[start..].find("};").unwrap();
+        let mut refused: Vec<&str> = module[start..end].split('"').skip(1).step_by(2).collect();
+        refused.sort_unstable();
+        let mut ours = module_machine_types();
+        ours.sort_unstable();
+        assert_eq!(refused, ours, "kernel/sensors/legion_control_sensors.c");
+        for (file, name) in [
+            ("scripts/sensors-module.sh", "SENSORS_REFUSED_TYPES"),
+            (
+                "packaging/arch/legion-control-sensors-dkms.install",
+                "_refused_machine_types",
+            ),
+        ] {
+            let text = std::fs::read_to_string(format!("{repo}/{file}")).unwrap();
+            let mut listed: Vec<&str> = text
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix("=\""))
+                .and_then(|l| l.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("{name} in {file}"))
+                .split_whitespace()
+                .collect();
+            listed.sort_unstable();
+            assert_eq!(listed, ours, "{file}");
+        }
+    }
+
+    /// The command that turns the sensors module on names the module as DKMS and the kernel do,
+    /// and every way of installing it brings all of the module's source.
+    #[test]
+    fn the_sensors_module_is_packaged_as_its_command_expects() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap();
+        let command = read("scripts/sensors-module.sh");
+        let value = |name: &str| -> String {
+            command
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or_else(|| panic!("{name}"))
+                .to_owned()
+        };
+        let dkms = read("kernel/sensors/dkms.conf");
+        let name = value("SENSORS_DKMS");
+        let module = value("SENSORS_MODULE");
+        assert!(dkms.contains(&format!("\nPACKAGE_NAME=\"{name}\"\n")));
+        assert!(dkms.contains(&format!("\nBUILT_MODULE_NAME[0]=\"{module}\"\n")));
+        assert_eq!(module, crate::ids::SENSORS_MODULE);
+        assert_eq!(
+            value("SENSORS_STATUS"),
+            format!("{}/status", paths::SENSORS_DEVICE)
+        );
+        assert_eq!(value("SENSORS_OPT_IN"), paths::SENSORS_OPT_IN);
+
+        let mut sources: Vec<String> = std::fs::read_dir(repo.join("kernel/sensors"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_file())
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        sources.sort_unstable();
+        for (file, start) in [
+            (
+                "packaging/deb/build.sh",
+                "for file in legion_control_sensors.c",
+            ),
+            (
+                "packaging/arch/PKGBUILD",
+                "for file in legion_control_sensors.c",
+            ),
+            (
+                "scripts/install.sh",
+                "SENSORS_FILES=(legion_control_sensors.c",
+            ),
+        ] {
+            let text = read(file);
+            let line = text
+                .lines()
+                .find(|l| l.trim_start().starts_with(start))
+                .unwrap_or_else(|| panic!("{start} in {file}"));
+            let mut installed: Vec<&str> = line
+                .split([' ', '(', ')', ';'])
+                .filter(|word| word.contains('.') || *word == "Makefile")
+                .collect();
+            installed.sort_unstable();
+            assert_eq!(installed, sources, "{file}");
+            assert!(text.contains("/usr/share/legion-control/sensors-module.sh"));
+        }
+        assert!(
+            read("packaging/deb/legion-control-sensors")
+                .contains("\nsource /usr/share/legion-control/sensors-module.sh\n")
+        );
+
+        // What the command writes is what the package's scripts look for.
+        let opt_in = value("SENSORS_OPT_IN");
+        for file in [
+            "packaging/deb/postinst",
+            "packaging/deb/postrm",
+            "packaging/arch/legion-control-sensors-dkms.install",
+        ] {
+            assert!(read(file).contains(&opt_in), "{file}");
+        }
+        let postrm = read("packaging/deb/postrm");
+        let mark = postrm
+            .lines()
+            .find_map(|l| l.strip_prefix("SENSORS_MARK='")?.strip_suffix('\''))
+            .unwrap();
+        let written = value("SENSORS_MARK").replace("\\\"", "\"");
+        assert!(written.trim_matches('"').starts_with(mark), "{written}");
     }
 
     /// The kernel module's DMI allowlist and the install script's list are this one.

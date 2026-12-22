@@ -135,6 +135,7 @@ texts! {
     pub const GPU_ACTIVE_NO_SENSOR: &str = "Awake · no temperature reading";
     /// On the GPU’s tile: it does not sleep. EC: embedded controller, a chip of the laptop. It stays “EC”. At
     /// most about 30 letters, the rest is cut off.
+    // Also where the sensors module reads it.
     pub const GPU_ACTIVE_EC: &str = "Awake · temperature from the EC";
     /// On the GPU’s tile: it does not sleep, and its temperature is read through LenovoLegionLinux,
     /// the name of another program; keep it. At most about 30 letters, the rest is cut off.
@@ -230,10 +231,15 @@ texts! {
     pub const FIRMWARE_FANS_MISSING_TIP: &str = "Fan speeds come from the kernel’s lenovo-wmi-other \
          driver (Linux 7.0 and newer), which reports none on this laptop";
     /// Tooltip of fan speeds that the user turned on as experimental (in the dialog “Test my
-    /// laptop”), and the note under them in the Dashboard's Fans panel; how often they are read
-    /// follows on its own line. Legion Control is the name of this app.
+    /// laptop”) or that the app's sensors module reads, also of temperatures it reads, and the note
+    /// under them in the Dashboard's Fans panel; how often they are read follows on its own line.
+    /// Legion Control is the name of this app.
     pub const FAN_SPEEDS_EXPERIMENTAL_NOTE: &str = "Experimental: recognised in this laptop’s \
          firmware, not tested with Legion Control on this model.";
+    /// Tooltip where there are no fan speeds right now, and the note of the Dashboard's Fans panel
+    /// then. The sensors module is a separate driver of this app; Legion Control is the app's name.
+    pub const SENSORS_FANS_MISSING_TIP: &str = "Fan speeds come from Legion Control’s sensors \
+         module, which shows none right now";
 }
 
 /// A fan by the number the kernel gives it, which does not say what it cools: above its speed,

@@ -14,7 +14,7 @@ use std::{
 use legion_control_core::read::{self as core_read, GpuKind, Sysfs};
 use legion_control_core::support::{self, Support};
 
-use super::module::NotLoaded;
+use super::module::{FULL, NotLoaded};
 use crate::data::metrics;
 
 const DMI: &str = "/sys/class/dmi/id";
@@ -139,7 +139,8 @@ pub fn read() -> HardwareInfo {
         .path(&format!("/sys/module/{}", core_read::KERNEL_MODULE_NAME))
         .exists();
     let support = support::of(&sysfs);
-    let module_not_loaded = (!module_loaded && support.module).then(|| NotLoaded::read(&sysfs));
+    let module_not_loaded =
+        (!module_loaded && support.module).then(|| NotLoaded::read(&sysfs, &FULL));
     HardwareInfo {
         vendor: dmi("sys_vendor").map(|v| vendor_name(&v)),
         model: dmi("product_version").or_else(|| dmi("product_family")),

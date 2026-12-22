@@ -1,17 +1,19 @@
 # Maintainer: MortyNiners <94748118+MortyNiners@users.noreply.github.com>
 #
 # Legion Control (unofficial, not affiliated with Lenovo) for Arch Linux, built from the source
-# code of a release. Two packages:
+# code of a release. Three packages:
 #   legion-control        the app and its system service, for every Lenovo Legion and LOQ laptop
 #   legion-control-dkms   the kernel module of the tested laptop (Legion 5 Pro 16ARH7H, 82RG):
 #                         fan speeds, EC temperatures, fan curve, power limits, GPU overclocking
+#   legion-control-sensors-dkms  the read-only sensors module of some other models (experimental),
+#                         off until `sudo legion-control-sensors enable`
 # They lay out the same files as the Debian package (packaging/deb/build.sh), with the commands in
 # /usr/bin as Arch Linux has them.
 
 pkgbase=legion-control
-pkgname=(legion-control legion-control-dkms)
-_tag=v0.2.0-beta.4
-pkgver=0.2.0beta4
+pkgname=(legion-control legion-control-dkms legion-control-sensors-dkms)
+_tag=v0.2.0-beta.5
+pkgver=0.2.0beta5
 pkgrel=1
 pkgdesc='Unofficial control app for Lenovo Legion and LOQ laptops'
 arch=(x86_64)
@@ -52,6 +54,7 @@ check() {
 package_legion-control() {
   depends=("${_depends[@]}")
   optdepends=('legion-control-dkms: fans, EC temperatures, Custom mode and GPU overclocking on the 82RG'
+    'legion-control-sensors-dkms: fan speeds on some other models (read-only, experimental)'
     'gnome-shell-extension-appindicator: the menu in the top bar on GNOME'
     'gvfs: notices of new versions, if allowed')
   license=(GPL-3.0-or-later ISC MIT)
@@ -112,9 +115,15 @@ package_legion-control() {
   install -Dm755 packaging/deb/legion-control-keyboard-access \
     "$pkgdir/usr/bin/legion-control-keyboard-access"
 
+  # The command that turns the sensors module on and off (its source: legion-control-sensors-dkms).
+  install -Dm644 scripts/sensors-module.sh "$pkgdir/usr/share/legion-control/sensors-module.sh"
+  install -Dm755 packaging/deb/legion-control-sensors "$pkgdir/usr/bin/legion-control-sensors"
+
   install -Dm644 packaging/deb/legion-control.1 "$pkgdir/usr/share/man/man1/legion-control.1"
   install -Dm644 packaging/deb/legion-control-keyboard-access.8 \
     "$pkgdir/usr/share/man/man8/legion-control-keyboard-access.8"
+  install -Dm644 packaging/deb/legion-control-sensors.8 \
+    "$pkgdir/usr/share/man/man8/legion-control-sensors.8"
 
   # The icons' licence (ISC, parts MIT), and those of the Rust crates linked into the programs.
   install -Dm644 crates/legion-control/resources/icons/LICENSE.lucide \
@@ -138,5 +147,21 @@ package_legion-control-dkms() {
   # DKMS's pacman hooks build it for every installed kernel with headers.
   for file in legion_control_wmi.c Makefile dkms.conf; do
     install -Dm644 kernel/$file "$pkgdir/usr/src/legion-control-wmi-$version/$file"
+  done
+}
+
+package_legion-control-sensors-dkms() {
+  pkgdesc='Legion Control read-only sensors module for some Legion and LOQ laptops (DKMS)'
+  arch=(any)
+  depends=(dkms legion-control)
+  license=(GPL-2.0-only)
+  install=legion-control-sensors-dkms.install
+
+  cd "$(_srcdir)"
+  local version file
+  version=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' kernel/sensors/dkms.conf)
+  # DKMS's pacman hooks build it for every installed kernel with headers it is for.
+  for file in legion_control_sensors.c lcs_index.c lcs_index.h lcs_known.h Makefile dkms.conf; do
+    install -Dm644 kernel/sensors/$file "$pkgdir/usr/src/legion-control-sensors-$version/$file"
   done
 }

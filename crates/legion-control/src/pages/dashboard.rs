@@ -770,8 +770,8 @@ impl StatusCards {
         }
     }
 
-    /// The fans of `lenovo-wmi-other` or of the LenovoLegionLinux module, as the kernel numbers
-    /// them.
+    /// The fans of `lenovo-wmi-other`, of the LenovoLegionLinux module or of the read-only sensors
+    /// module, as the kernel numbers them.
     fn update_firmware_fans(&self, m: &UiModel) {
         let tile = firmware_tile(m);
         let columns = [

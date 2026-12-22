@@ -40,6 +40,10 @@
 
 /* "Send my model's data": the report in a box, the buttons under it (dialog and its preview). */
 .sys-report { padding: 24px; color: @ink; }
+/* What scrolls in a low window. Wider than its content by the focus ring of the buttons at its
+ * edges, which it would cut. */
+.sys-report scrolledwindow.sys-report-body { margin: -4px; }
+.sys-report scrolledwindow.sys-report-body > viewport > box { padding: 4px; }
 .sys-report scrolledwindow.sys-report-scroller {
   border: 1px solid @border;
   border-radius: 10px;

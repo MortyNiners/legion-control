@@ -7,8 +7,9 @@ use super::*;
 use crate::aml::asm;
 use crate::fake::{FakeLaptop, Model, Shape, SyntheticFirmware, synthetic_firmware};
 use crate::fwtest;
+use crate::fwtest::kernel::tests::recognised;
 use crate::ids;
-use crate::model::FirmwareFunction;
+use crate::model::{FirmwareFunction, ManifestCode};
 use crate::paths;
 
 const USER: &str = "jdoe";
@@ -21,7 +22,9 @@ const MACHINE_ID: &str = "0123456789abcdef0123456789abcdef";
 
 /// The report kept for [`the_report_of_a_g1_firmware_stays_as_it_was`].
 const GOLDEN: &str = "src/firmware_report/g1.json";
-/// Set to `1`, it writes [`GOLDEN`] again.
+/// The report kept for [`the_report_of_an_untested_model_stays_as_it_was`].
+const GOLDEN_KERNEL: &str = "src/firmware_report/g2.json";
+/// Set to `1`, it writes [`GOLDEN`] and [`GOLDEN_KERNEL`] again.
 const BLESS: &str = "LEGION_CONTROL_BLESS_FIRMWARE_REPORT";
 
 fn context(test: Option<FirmwareTest>) -> Context {
@@ -33,6 +36,19 @@ fn context(test: Option<FirmwareTest>) -> Context {
             unavailable: Vec::new(),
         },
         firmware_test: test.map(Arc::new),
+        sensors_module: None,
+    }
+}
+
+/// The sensors module loaded, with as much to say as it can have.
+fn longest_sensors() -> SensorsModule {
+    SensorsModule {
+        version: Some("100.100.100".into()),
+        opted_in: false,
+        loaded: false,
+        stopped: false,
+        codes: vec![("g1-sensors-a".into(), "FANS_MAINLINE".into()); MAX_CODES],
+        channels: SENSOR_CHANNELS.map(str::to_owned).to_vec(),
     }
 }
 
@@ -205,6 +221,52 @@ fn forged() -> FirmwareTest {
             },
         ],
         mirrored_fans: true,
+        kernel: Some(KernelFacts {
+            index: KernelIndex::Whole,
+            codes: vec![
+                ManifestCode {
+                    id: SERIAL.to_lowercase(),
+                    code: KernelCode::Ok,
+                },
+                ManifestCode {
+                    id: "g2-fan-d".into(),
+                    code: KernelCode::Digest,
+                },
+            ],
+            handlers: vec![
+                KernelHandler {
+                    interface: USER.into(),
+                    device: format!("\\_SB_.{}", HOST.to_uppercase()),
+                    object: SERIAL.into(),
+                    handler: format!("\\_SB_.{}.WMAE", USER.to_uppercase()),
+                    raw: Some(UUID.into()),
+                    bytes: u32::MAX,
+                    keys: vec![USER.into(), "GZ.45".into(), "OTHER.17.04030001".into()],
+                    machine_specific: false,
+                    wdg: WdgFact {
+                        kind: WdgKind::Method,
+                        raw: Some(MAC.into()),
+                    },
+                    fan_test_data: Some(FanTestData::Package),
+                },
+                // A digest of bytes that may hold an address of the machine.
+                KernelHandler {
+                    interface: "OTHER".into(),
+                    device: "\\_SB_.GZFD".into(),
+                    object: "AE".into(),
+                    handler: "\\_SB_.GZFD.WMAE".into(),
+                    raw: Some(MACHINE_ID.into()),
+                    bytes: 7772,
+                    keys: vec!["OTHER.17.04030002".into()],
+                    machine_specific: true,
+                    wdg: WdgFact {
+                        kind: WdgKind::Method,
+                        raw: Some(MACHINE_ID.into()),
+                    },
+                    fan_test_data: None,
+                },
+            ],
+        }),
     }
 }
 
@@ -296,6 +358,15 @@ fn nothing_personal_comes_out() {
         let r = collect(laptop.sysfs(), &context(Some(test)));
         let text = r.text();
         assert_nothing_planted(&text, &name);
+        // Nor with its readings recognised, which adds the paths of their handlers.
+        let test = recognised(&laptop);
+        let device = &test.kernel.as_ref().unwrap().handlers[0].device;
+        assert_eq!(device, "\\_SB_.JDOE");
+        let recognised = collect(laptop.sysfs(), &context(Some(test)));
+        assert_nothing_planted(&recognised.text(), &name);
+        let kernel = recognised.test.unwrap().kernel.unwrap();
+        assert_eq!(kernel.handlers[0].device, OMITTED);
+        assert_eq!(kernel.handlers[0].handler, OMITTED);
         let part = r.test.as_ref().unwrap();
         assert!(
             part.interfaces
@@ -354,6 +425,21 @@ fn nothing_personal_comes_out() {
     assert_eq!(good.io_ports, ["0xB2", "0x3F8"]);
     assert_eq!(good.sleeps_ms, Number::Value(50));
     assert!(part.fans_mirrored);
+    let kernel = part.kernel.unwrap();
+    let ids: Vec<&str> = kernel.codes.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, [OMITTED, "g2-fan-d"]);
+    let bad = &kernel.handlers[0];
+    assert_eq!(
+        [&bad.interface, &bad.device, &bad.object, &bad.handler],
+        [OMITTED; 4]
+    );
+    assert_eq!((&bad.raw, &bad.wdg.raw), (&omitted(), &omitted()));
+    assert_eq!(bad.bytes, Number::Omitted(OMITTED));
+    assert_eq!(bad.keys, [OMITTED, OMITTED, "OTHER.17.04030001"]);
+    let good = &kernel.handlers[1];
+    assert_eq!(good.handler, "\\_SB_.GZFD.WMAE");
+    assert_eq!(good.bytes, Number::Value(7772));
+    assert_eq!((&good.raw, &good.wdg.raw), (&None, &None));
 }
 
 /// No run of 8 bytes of any table the fake laptop has, read by the test or not, is in the report:
@@ -361,14 +447,17 @@ fn nothing_personal_comes_out() {
 #[test]
 fn the_report_has_no_raw_bytes() {
     for shape in [Shape::G0, Shape::G1, Shape::G2] {
-        let laptop = FakeLaptop::new("82rg");
+        let laptop = FakeLaptop::new("83f5-linux-7.2");
         let firmware = SyntheticFirmware {
             oem_table_id: "SECRETID",
             ..SyntheticFirmware::new(shape)
         };
         firmware.install(&laptop);
         plant_tables(&laptop);
-        let text = tested(&laptop).text();
+        // With the part for the sensors module, its raw digests and paths included.
+        let test = recognised(&laptop);
+        assert!(!test.kernel.as_ref().unwrap().handlers.is_empty());
+        let text = collect(laptop.sysfs(), &context(Some(test))).text();
         let mut tables = Vec::new();
         files(&laptop.sysfs().path(paths::ACPI_TABLES), &mut tables);
         assert!(tables.len() >= 8, "{tables:?}");
@@ -431,9 +520,14 @@ fn the_report_of_a_g1_firmware_stays_as_it_was() {
     assert_eq!(fan.reads, ["FAN1"]);
     assert!(fan.path.as_deref().is_some_and(is_hash));
 
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN);
+    assert_golden(GOLDEN, &text);
+}
+
+/// `text` is the file `golden`, which is written first when [`BLESS`] says so.
+fn assert_golden(golden: &str, text: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(golden);
     if std::env::var_os(BLESS).is_some_and(|v| v == "1") {
-        fs::write(&path, &text).unwrap();
+        fs::write(&path, text).unwrap();
         return;
     }
     let kept = fs::read_to_string(&path)
@@ -445,10 +539,217 @@ fn the_report_of_a_g1_firmware_stays_as_it_was() {
             .position(|(a, b)| a != b)
             .unwrap_or_else(|| kept.lines().count().min(text.lines().count()));
         panic!(
-            "{GOLDEN} changed from line {}; compare with {BLESS}=1 and git diff",
+            "{golden} changed from line {}; compare with {BLESS}=1 and git diff",
             line + 1
         );
     }
+}
+
+/// The report of a machine type nobody tested, with the synthetic G2 firmware and its fans
+/// recognised: the part for the sensors module is there, and comes out whole (`g2.json`).
+#[test]
+fn the_report_of_an_untested_model_stays_as_it_was() {
+    let laptop = FakeLaptop::new("83f5-linux-7.2");
+    synthetic_firmware(&laptop, Shape::G2);
+    let test = recognised(&laptop);
+    let r = collect(laptop.sysfs(), &context(Some(test.clone())));
+    let text = r.text();
+    let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let kernel = serde_json::to_value(&test.kernel).unwrap();
+    assert_eq!(parsed["kernel"], kernel);
+    assert_eq!(kernel["index"], "whole");
+    assert_eq!(kernel["codes"].as_array().unwrap().len(), 9);
+    let handler = &kernel["handlers"][0];
+    assert_eq!(handler["handler"], "\\_SB_.WMI1.WMO1");
+    assert!(handler["raw"].as_str().is_some_and(is_hash));
+    // One line for each entry of its lists.
+    assert_eq!(text.matches("\n      {\"id\": \"g").count(), 9);
+    assert_eq!(text.matches("\n      {\"interface\": ").count(), 1);
+    assert_golden(GOLDEN_KERNEL, &text);
+}
+
+/// A part for the sensors module as long as its limits allow.
+fn longest_kernel() -> KernelFacts {
+    let digest = || Some("a".repeat(32));
+    let path = |last: &str| format!("\\{}{last}", "ABCD.".repeat(7));
+    KernelFacts {
+        index: KernelIndex::Incomplete,
+        codes: vec![
+            ManifestCode {
+                // The longest id of the known table.
+                id: "g1-sensors-a".into(),
+                code: KernelCode::FansMainline,
+            };
+            MAX_CODES
+        ],
+        handlers: vec![
+            KernelHandler {
+                interface: "OTHER".into(),
+                device: path("DEVC"),
+                object: "AE".into(),
+                handler: path("WMAE"),
+                raw: digest(),
+                bytes: MAX_HANDLER,
+                keys: vec!["OTHER.17.04030001".into(); kernel::GETTERS.len()],
+                machine_specific: false,
+                wdg: WdgFact {
+                    kind: WdgKind::Method,
+                    raw: digest(),
+                },
+                fan_test_data: Some(FanTestData::Package),
+            };
+            MAX_HANDLERS
+        ],
+    }
+}
+
+/// How many characters the part for the sensors module adds to a report.
+fn kernel_length(part: KernelFacts) -> usize {
+    let laptop = FakeLaptop::new("83f5-linux-7.2");
+    let with = |kernel: Option<KernelFacts>| {
+        let test = FirmwareTest {
+            kernel,
+            ..FirmwareTest::default()
+        };
+        collect(laptop.sysfs(), &context(Some(test))).text().len()
+    };
+    with(Some(part)) - with(None)
+}
+
+#[test]
+fn the_part_for_the_sensors_module_is_small() {
+    let longest = known::KERNEL.iter().map(|m| m.id.len()).max();
+    assert_eq!(longest, Some("g1-sensors-a".len()));
+    let full = longest_kernel();
+    let part = kernel_part(&full, &[]);
+    assert_eq!(part.index, KernelIndex::Incomplete);
+    let text = serde_json::to_string(&part).unwrap();
+    assert!(!text.contains(OMITTED), "{text}");
+    let length = kernel_length(full.clone());
+    assert!((2_000..=4_608).contains(&length), "{length}");
+
+    // A longer one is cut, and says so.
+    let mut longer = full.clone();
+    longer.codes.push(full.codes[0].clone());
+    let part = kernel_part(&longer, &[]);
+    assert_eq!((part.index, part.codes.len()), (KernelIndex::Limit, 32));
+    let mut longer = full.clone();
+    longer.handlers.push(full.handlers[0].clone());
+    longer.handlers[0].keys.push("GZ.8".into());
+    let part = kernel_part(&longer, &[]);
+    assert_eq!((part.index, part.handlers.len()), (KernelIndex::Limit, 2));
+    assert_eq!(part.handlers[0].keys.len(), 9);
+    assert!(kernel_length(longer) <= length + "limit".len());
+}
+
+#[test]
+fn every_value_for_the_sensors_module_is_checked() {
+    let names = ["abcd".to_owned(), "gz".to_owned()];
+    let handler = |change: &dyn Fn(&mut KernelHandler)| {
+        let mut facts = longest_kernel();
+        facts.handlers.truncate(1);
+        facts.handlers[0].device = "\\_SB_.GZFD".into();
+        facts.handlers[0].handler = "\\_SB_.GZFD.WMAE".into();
+        change(&mut facts.handlers[0]);
+        kernel_part(&facts, &names).handlers.remove(0)
+    };
+    let plain = handler(&|_| {});
+    assert!(!serde_json::to_string(&plain).unwrap().contains(OMITTED));
+    for bad in [
+        "_SB_.GZFD",
+        "\\_SB.GZFD",
+        "\\_SB_.GZFD ",
+        "\\_SB_..GZFD",
+        "\\",
+        "",
+        "\\_SB_.gzfd",
+        "^GZFD",
+        // Nine NameSegs, and a personal one.
+        "\\AAAA.AAAA.AAAA.AAAA.AAAA.AAAA.AAAA.AAAA.AAAA",
+        "\\_SB_.ABCD.WMAE",
+    ] {
+        assert_eq!(handler(&|h| h.device = bad.into()).device, OMITTED, "{bad}");
+        let found = handler(&|h| h.handler = bad.into());
+        assert_eq!(found.handler, OMITTED, "{bad}");
+    }
+    assert_eq!(handler(&|h| h.interface = "CPU".into()).interface, OMITTED);
+    for bad in ["ae", "GZ", "AEF"] {
+        assert_eq!(handler(&|h| h.object = bad.into()).object, OMITTED);
+    }
+    let omitted = Some(OMITTED.to_owned());
+    assert_eq!(handler(&|h| h.raw = Some("AB".repeat(16))).raw, omitted);
+    assert_eq!(handler(&|h| h.wdg.raw = Some("x".into())).wdg.raw, omitted);
+    // A buffer has no digest.
+    let fixed = handler(&|h| h.wdg.kind = WdgKind::Static);
+    assert_eq!(fixed.wdg.raw, None);
+    let large = handler(&|h| h.bytes = 65_536);
+    assert_eq!(large.bytes, Number::Omitted(OMITTED));
+    for bad in ["GZ.19", "OTHER.17.05040000", "FAN.2", "gz.8"] {
+        assert_eq!(handler(&|h| h.keys = vec![bad.into()]).keys, [OMITTED]);
+    }
+    let facts = KernelFacts {
+        codes: vec![ManifestCode {
+            id: "g2-fan-zz".into(),
+            code: KernelCode::Ok,
+        }],
+        ..KernelFacts::default()
+    };
+    assert_eq!(kernel_part(&facts, &[]).codes[0].id, OMITTED);
+}
+
+/// What the app saw of the sensors module: only where it is turned on or loaded, next to the
+/// firmware part, and every value of a fixed format.
+#[test]
+fn the_sensors_module_is_in_the_report_where_it_is_on() {
+    let laptop = FakeLaptop::new("83f5-linux-7.2");
+    let text = |module: Option<SensorsModule>| {
+        let ctx = Context {
+            sensors_module: module,
+            ..context(Some(fwtest::run(laptop.sysfs())))
+        };
+        collect(laptop.sysfs(), &ctx).text()
+    };
+    assert!(!text(None).contains("sensors_module"));
+    let module = SensorsModule {
+        version: Some("0.1.0".into()),
+        opted_in: true,
+        loaded: true,
+        stopped: false,
+        codes: vec![
+            ("g0-sensors-a".into(), "NO_GUID".into()),
+            ("g1-sensors-a".into(), "OK".into()),
+        ],
+        channels: vec!["fan1".into(), "temp1".into()],
+    };
+    let read: serde_json::Value = serde_json::from_str(&text(Some(module))).unwrap();
+    assert_eq!(
+        read["sensors_module"],
+        serde_json::json!({
+            "version": "0.1.0", "opted_in": true, "loaded": true, "stopped": false,
+            "manifests": [
+                {"id": "g0-sensors-a", "code": "NO_GUID"},
+                {"id": "g1-sensors-a", "code": "OK"},
+            ],
+            "channels": ["fan1", "temp1"],
+        })
+    );
+    // Anything else is left out, or an unknown code.
+    let part = sensors_part(&SensorsModule {
+        version: Some("jdoe".into()),
+        codes: vec![("jdoe".into(), "jdoe".into())],
+        channels: vec!["jdoe".into()],
+        ..SensorsModule::default()
+    });
+    assert!(!serde_json::to_string(&part).unwrap().contains("jdoe"));
+    assert_eq!(part.version.as_deref(), Some(OMITTED));
+    assert_eq!(part.manifests[0].id, OMITTED);
+    assert_eq!(part.manifests[0].code, KernelCode::Unknown);
+    assert_eq!(part.channels, [OMITTED]);
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "1..2", "1.2.3000"] {
+        assert!(!is_version(bad), "{bad}");
+    }
+    let longest = sensors_part(&longest_sensors());
+    assert!(!serde_json::to_string(&longest).unwrap().contains(OMITTED));
 }
 
 /// The model part is the model report as [`report::collect`] makes it; before the test ran, the
@@ -545,7 +846,13 @@ fn the_text_fits_in_an_issue() {
         key.writes = fields;
         key.io_ports = vec!["0x68".into(), "0x6C".into(), "0x72".into(), "0x73".into()];
     }
-    let long = collect(laptop.sysfs(), &context(Some(test))).text();
-    assert!(long.contains("FL11"));
+    test.kernel = Some(longest_kernel());
+    let ctx = Context {
+        sensors_module: Some(longest_sensors()),
+        ..context(Some(test))
+    };
+    let long = collect(laptop.sysfs(), &ctx).text();
+    assert!(long.contains("FL11") && long.contains("\"kernel\": {"));
+    assert!(long.contains("\"sensors_module\": {"));
     assert!(long.len() < ISSUE_LIMIT * 9 / 10, "{}", long.len());
 }

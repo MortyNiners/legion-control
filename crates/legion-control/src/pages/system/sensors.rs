@@ -10,7 +10,11 @@
 //! whose readings may be a firmware call (on its WMI models): of it only the `_input` and `_label`
 //! of `temp1` to `temp3` and `fan1` to `fan4` are read ([`lll::is_sensor_file`]; never
 //! `fanN_max`, `fanN_target` or a file of its fan curve), and its GPU temperature only while the
-//! GPU is awake. `yogafan` (Linux 7.1 and later) is left out on every Lenovo Legion and LOQ
+//! GPU is awake. So is the read-only sensors module's `legion_control_sensors`, under the rules of
+//! [`crate::data::sensors_module`]: only its `_input` and `_label` files, only where it knows the
+//! firmware and did not stop, not while the LenovoLegionLinux module is bound, its fans only while
+//! `lenovo_wmi_other` shows none, its GPU temperature only while the GPU is awake; otherwise the
+//! device is left out. `yogafan` (Linux 7.1 and later) is left out on every Lenovo Legion and LOQ
 //! ([`yogafan_left_out`]): its entry for the whole Legion family reads the 8-bit fan values of the
 //! 82RG as plain RPM (100 times too small), and its entries for single models ("LOQ 15IAX9",
 //! "Legion Pro 7 16AFR10H") match DMI by substring, so they may catch other models too.
@@ -28,14 +32,17 @@ use legion_control_core::{
 
 use super::strings as s;
 use crate::{
-    data::firmware_fans::{self, parent_suspended},
+    data::{
+        firmware_fans::{self, parent_suspended},
+        sensors_module::{self, SensorsModule},
+    },
     i18n::verbatim,
     strings as app,
 };
 
 const HWMON: &str = "/sys/class/hwmon";
 /// Chips each reading of which is, or may be, a firmware call.
-const FIRMWARE_CHIPS: [&str; 2] = [firmware_fans::CHIP, lll::HWMON_NAME];
+const FIRMWARE_CHIPS: [&str; 3] = [firmware_fans::CHIP, lll::HWMON_NAME, ids::SENSORS_MODULE];
 /// The fan driver of Lenovo laptops whose entry for every Legion does not fit the 82RG.
 const YOGAFAN: &str = "yogafan";
 /// DMI machine types (`product_name`, e.g. `"83GS"`) of Legion and LOQ laptops on which `yogafan`
@@ -177,7 +184,10 @@ pub fn read_all() -> Vec<Chip> {
 }
 
 /// Reads every hwmon device, the files of the [`FIRMWARE_CHIPS`] through `firmware`.
-fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>) -> Vec<Chip> {
+pub(super) fn read_all_at(
+    sysfs: &Sysfs,
+    firmware: &mut impl FnMut(&Path) -> Option<String>,
+) -> Vec<Chip> {
     let Ok(entries) = fs::read_dir(sysfs.path(HWMON)) else {
         return Vec::new();
     };
@@ -190,6 +200,7 @@ fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>
     let gpus = sysfs.gpus();
     // Read right before; the LenovoLegionLinux module's GPU temperature only while it is awake.
     let gpu_awake = sysfs.dgpu_power() == DgpuPower::Active;
+    let sensors = sensors_module(sysfs);
     let mut chips: Vec<Chip> = dirs
         .iter()
         .filter_map(|dir| {
@@ -197,11 +208,37 @@ fn read_all_at(sysfs: &Sysfs, firmware: &mut impl FnMut(&Path) -> Option<String>
             if (no_yogafan && name == YOGAFAN) || (!module && name == ids::HWMON_NAME) {
                 return None;
             }
-            read_chip(dir, &gpus, gpu_awake, &mut *firmware)
+            let mut access = Access::Any;
+            if name == lll::HWMON_NAME {
+                access = Access::Lll;
+            } else if name == ids::SENSORS_MODULE {
+                let (ours, _) = sensors.as_ref().filter(|(_, place)| place == dir)?;
+                sensors_module::begin_reading(ours.instance, dir);
+                let fans = !sensors_module::mainline_fans(sysfs);
+                access = Access::Sensors { fans };
+            }
+            read_chip(dir, &gpus, gpu_awake, access, &mut *firmware)
         })
         .collect();
+    // Loaded again meanwhile: nothing of either load.
+    if let Some((ours, _)) = &sensors
+        && sensors_module::instance(sysfs) != Some(ours.instance)
+    {
+        chips.retain(|chip| chip.name != ids::SENSORS_MODULE);
+    }
     chips.sort_by_key(|c| priority(&c.name));
     chips
+}
+
+/// The sensors module and the folder of its hwmon device, where its files may be read at all: on a
+/// laptop it is for, while the LenovoLegionLinux module is not bound, and while it knows the
+/// firmware and did not stop. On any other laptop nothing of it is looked at.
+fn sensors_module(sysfs: &Sysfs) -> Option<(SensorsModule, PathBuf)> {
+    if !sensors_module::may_be_here(sysfs) || lll::Lll::detect(sysfs).bound() {
+        return None;
+    }
+    let (module, dir) = sensors_module::look(sysfs)?;
+    Some((module, dir?)).filter(|(module, _)| module.readable())
 }
 
 /// `yogafan` is not shown: a Lenovo Legion or LOQ (DMI family or name), whatever entry of the driver
@@ -233,12 +270,51 @@ fn hwmon_index(dir: &Path) -> u32 {
 
 fn priority(name: &str) -> u8 {
     match name {
-        n if n == ids::HWMON_NAME => 0,
+        n if n == ids::HWMON_NAME || n == ids::SENSORS_MODULE => 0,
         "k10temp" | "coretemp" => 1,
         "amdgpu" | "nouveau" => 2,
         "nvme" | "drivetemp" => 3,
         "acpitz" => 4,
         _ => 5,
+    }
+}
+
+/// Which files of a device may be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Any,
+    /// The LenovoLegionLinux module: its sensor files alone ([`lll::is_sensor_file`]).
+    Lll,
+    /// The sensors module: `_input` and `_label` of its temperatures, and of its fans where
+    /// `lenovo_wmi_other` shows none.
+    Sensors {
+        fans: bool,
+    },
+}
+
+impl Access {
+    /// The channel may be read at all.
+    fn allows(self, kind: Kind, prefix: &str, index: u32) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Lll => lll::is_sensor_file(&format!("{prefix}{index}_input")),
+            Self::Sensors { fans } => kind == Kind::Temp || (kind == Kind::Fan && fans),
+        }
+    }
+
+    /// The channel is the GPU's temperature, read only while the GPU is awake.
+    fn is_gpu_temp(self, kind: Kind, index: u32) -> bool {
+        let gpu = match self {
+            Self::Any => return false,
+            Self::Lll => lll::GPU_TEMP_CHANNEL,
+            Self::Sensors { .. } => sensors_module::GPU_TEMP_CHANNEL,
+        };
+        kind == Kind::Temp && index == gpu
+    }
+
+    /// Its limits are read too.
+    fn limits(self) -> bool {
+        self == Self::Any
     }
 }
 
@@ -248,6 +324,7 @@ fn read_chip(
     dir: &Path,
     gpus: &[PciGpu],
     gpu_awake: bool,
+    access: Access,
     firmware: &mut impl FnMut(&Path) -> Option<String>,
 ) -> Option<Chip> {
     let name = core_read::read_trimmed(&dir.join("name"))?;
@@ -255,8 +332,6 @@ fn read_chip(
     let device = fs::canonicalize(dir).ok();
     let sleeping = device.as_deref().is_some_and(parent_suspended);
     let of_firmware = FIRMWARE_CHIPS.contains(&name.as_str());
-    // The LenovoLegionLinux module: its sensor files alone.
-    let of_lll = name == lll::HWMON_NAME;
     let mut read = |path: &Path| {
         if of_firmware {
             firmware(path)
@@ -267,7 +342,7 @@ fn read_chip(
     let mut channels = Vec::new();
     for (kind, prefix, divisor) in KINDS {
         for index in channel_indices(dir, prefix) {
-            if of_lll && !lll::is_sensor_file(&format!("{prefix}{index}_input")) {
+            if !access.allows(kind, prefix, index) {
                 continue;
             }
             let attr = |suffix: &str| dir.join(format!("{prefix}{index}_{suffix}"));
@@ -275,8 +350,7 @@ fn read_chip(
                 read.and_then(|v| v.parse::<f64>().ok())
                     .map(|v| v / divisor)
             };
-            let gpu_asleep =
-                of_lll && kind == Kind::Temp && index == lll::GPU_TEMP_CHANNEL && !gpu_awake;
+            let gpu_asleep = access.is_gpu_temp(kind, index) && !gpu_awake;
             let reading = if sleeping || gpu_asleep {
                 Reading::Sleeping
             } else {
@@ -291,13 +365,14 @@ fn read_chip(
                 label: read(&attr("label"))
                     .filter(|l| !l.is_empty() && *l != format!(verbatim!("Fan {}"), index)),
                 reading,
-                // Not the module's: its `fanN_max` is a firmware call on its WMI models.
-                max: if sleeping || of_lll {
+                // Not the LenovoLegionLinux module's: its `fanN_max` is a firmware call on its
+                // WMI models.
+                max: if sleeping || !access.limits() {
                     None
                 } else {
                     sane(value(read(&attr("max"))))
                 },
-                crit: if sleeping || of_lll {
+                crit: if sleeping || !access.limits() {
                     None
                 } else {
                     sane(value(read(&attr("crit"))))
@@ -737,6 +812,108 @@ mod tests {
     fn thousands_like(n: u32) -> String {
         let text = n.to_string();
         format!("{} {}", &text[..text.len() - 3], &text[text.len() - 3..])
+    }
+
+    /// The read-only sensors module's device: with the module's labels, every 5 s, and only the
+    /// `_input` and `_label` of what it may show: the GPU's temperature while the GPU is awake, the
+    /// fans while `lenovo-wmi-other` shows none, so no fan is there twice. Left out altogether where
+    /// it does not know the firmware or stopped, while LenovoLegionLinux is in use, and on the 82RG.
+    #[test]
+    fn the_sensors_module_is_read_only_as_it_may_be() {
+        use crate::data::sensors_module::testing::{G1, GPU, add_mainline_fans, laptop};
+        let read = |laptop: &FakeLaptop| {
+            let mut files = Vec::new();
+            let chips = read_all_at(laptop.sysfs(), &mut |path: &Path| {
+                if path.starts_with(laptop.sysfs().path("/sys/class/hwmon/hwmon91")) {
+                    files.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                }
+                core_read::read_trimmed(path)
+            });
+            (chip(&chips, ids::SENSORS_MODULE).cloned(), files)
+        };
+        let laptop = laptop(&G1);
+        let (chip, files) = read(&laptop);
+        let chip = chip.unwrap();
+        assert_eq!(chip.description().as_deref(), Some(s::SENSORS_MODULE()));
+        assert_eq!(chip.read_every(), Some(firmware_fans::EVERY));
+        assert_eq!(
+            chip.read_every_note().as_deref(),
+            Some("Updates every 5 seconds: each reading asks the firmware")
+        );
+        let shown: Vec<_> = chip
+            .channels
+            .iter()
+            .map(|c| (c.label(), c.reading.clone(), c.max, c.crit))
+            .collect();
+        let row = |label: &str, reading| (label.to_owned(), reading, None, None);
+        assert_eq!(
+            shown,
+            [
+                row("EC CPU", Reading::Value(52.0)),
+                row("EC GPU", Reading::Sleeping),
+                row("Fan 1", Reading::Value(2200.0)),
+                row("Fan 2", Reading::Value(2400.0)),
+            ]
+        );
+        for file in &files {
+            assert!(
+                file.ends_with("_input") || file.ends_with("_label"),
+                "{file}"
+            );
+        }
+        assert!(!files.contains(&"temp2_input".to_owned()), "asleep");
+        laptop.put(GPU, "active\n");
+        assert!(read(&laptop).1.contains(&"temp2_input".to_owned()));
+        // The kernel's own driver shows its fans: ours are not read, the temperatures are.
+        add_mainline_fans(&laptop);
+        let (chip, files) = read(&laptop);
+        assert!(chip.unwrap().channels.iter().all(|c| c.kind == Kind::Temp));
+        assert!(
+            files.iter().all(|file| file.starts_with("temp")),
+            "{files:?}"
+        );
+        let chips = read_now(laptop.sysfs());
+        let fans = chips.iter().flat_map(|c| &c.channels);
+        assert_eq!(fans.filter(|c| c.kind == Kind::Fan).count(), 2);
+        let nothing = (None, Vec::<String>::new());
+        laptop.sensors_status("g1-sensors-a OK\nstopped\n");
+        assert_eq!(read(&laptop), nothing);
+        laptop.sensors_status("g1-sensors-a DIGEST\n");
+        assert_eq!(read(&laptop), nothing);
+        laptop.sensors_status("g1-sensors-a OK\n");
+        assert!(read(&laptop).0.is_some());
+        laptop.bind_lll();
+        assert_eq!(read(&laptop), nothing);
+        let tested = FakeLaptop::new("82rg");
+        let before = read_now(tested.sysfs());
+        tested.bind_sensors_module(&G1);
+        assert_eq!(read(&tested), nothing);
+        assert_eq!(read_now(tested.sysfs()), before);
+    }
+
+    /// The module loaded again while this page reads it: nothing of either load is shown, though
+    /// every file gave a value.
+    #[test]
+    fn a_reload_during_the_reading_shows_nothing_of_the_sensors_module() {
+        use crate::data::sensors_module::testing::{G1, laptop};
+        let laptop = laptop(&G1);
+        let mut given = 0;
+        let mut read = |reload: bool| {
+            let mut reload = reload;
+            let chips = read_all_at(laptop.sysfs(), &mut |path: &Path| {
+                if path.starts_with(laptop.sysfs().path("/sys/class/hwmon/hwmon91")) {
+                    if std::mem::take(&mut reload) {
+                        laptop.bind_sensors_module(&G1);
+                    }
+                    given += usize::from(core_read::read_trimmed(path).is_some());
+                }
+                core_read::read_trimmed(path)
+            });
+            chip(&chips, ids::SENSORS_MODULE).is_some()
+        };
+        assert!(!read(true), "loaded again at its first file");
+        assert!(read(false));
+        assert!(given > 10, "every file of both loads was there: {given}");
     }
 
     /// This page and the fans of the Dashboard and the Performance page go through one cache: each

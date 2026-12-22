@@ -1,17 +1,20 @@
 #!/bin/sh
 # prerm of legion-control (Legion Control, unofficial, not affiliated with Lenovo). build.sh puts
-# the kernel module's DKMS version in place of @DKMS_VERSION@.
+# the kernel modules' DKMS versions in place of @DKMS_VERSION@ and @SENSORS_VERSION@.
 #
 # remove: what scripts/uninstall.sh does before it deletes the files: ends the keyboard access of
 # macros, stops the services (Hybrid-Auto's lock first, which unlocks the NVIDIA GPU) and unloads
 # the kernel module. remove and upgrade: DKMS forgets this version of the module; the new
-# version's postinst builds it again.
+# version's postinst builds it again. The sensors module, where it is turned on: a removal, and the
+# return to a version without that module, turn it off; an upgrade has DKMS forget this version too.
 set -e
 
 DKMS_NAME=legion-control-wmi
 DKMS_VERSION=@DKMS_VERSION@
 MODULE=legion_control_wmi
 KEYBOARD_RULE=/etc/udev/rules.d/70-legion-control.rules
+# Versions before this one have neither the sensors module nor anything that turns it off.
+SENSORS_SINCE=0.2.0~beta5
 
 case "$1" in
     remove | deconfigure)
@@ -44,6 +47,30 @@ case "$1" in
         if command -v dkms >/dev/null 2>&1 &&
             [ -n "$(dkms status -m "$DKMS_NAME" -v "$DKMS_VERSION" 2>/dev/null)" ]; then
             dkms remove -m "$DKMS_NAME" -v "$DKMS_VERSION" --all || true
+        fi
+        ;;
+esac
+
+# Nothing of the sensors module is there where "legion-control-sensors enable" was never run.
+sensors_off=
+case "$1" in
+    remove) sensors_off=1 ;;
+    upgrade)
+        if dpkg --compare-versions "$2" lt-nl "$SENSORS_SINCE"; then
+            sensors_off=1
+        fi
+        ;;
+esac
+if [ -n "$sensors_off" ] && [ -x /usr/sbin/legion-control-sensors ]; then
+    /usr/sbin/legion-control-sensors disable --purge --quiet || true
+fi
+# While the package is only upgraded or deconfigured it stays turned on: the next postinst builds
+# it again.
+case "$1" in
+    upgrade | deconfigure)
+        if [ -d "/var/lib/dkms/legion-control-sensors/@SENSORS_VERSION@" ] &&
+            command -v dkms >/dev/null 2>&1; then
+            dkms remove -m legion-control-sensors -v "@SENSORS_VERSION@" --all || true
         fi
         ;;
 esac

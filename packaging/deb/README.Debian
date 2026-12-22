@@ -9,7 +9,8 @@ The kernel module and Secure Boot
 
 On the tested laptop (machine type 82RG) the package builds the kernel module
 legion_control_wmi with DKMS, for every kernel with headers, and again for each
-new kernel. Other models do not use it, and nothing is built there.
+new kernel. Other models do not use it, and nothing is built there unless you
+turn on the sensors module below.
 
 With Secure Boot on, the kernel loads the module only once the key DKMS signs
 it with is enrolled (MOK, Machine Owner Key). On Ubuntu that key is
@@ -39,6 +40,40 @@ installation keeps the log of each kernel it failed for in
 failed is /var/lib/dkms/legion-control-wmi/<version>/build/make.log. A module
 loaded by hand (sudo modprobe legion_control_wmi) needs the service restarted
 too: sudo systemctl restart legion-controld.
+
+The sensors module of other models
+----------------------------------
+
+On some other Legion and LOQ models a second, much smaller kernel module,
+legion_control_sensors, can show the fan speeds, and on a few of them the
+temperatures of the embedded controller. It is experimental. It only reads, and
+only on a laptop whose firmware is one of those it was reviewed for: it compares
+the firmware's tables with them each time it is loaded, and shows nothing if
+they differ. "Test my laptop", on the System page of the app, says whether it
+knows yours.
+
+The package brings its source and builds nothing. To turn it on and off:
+
+    sudo legion-control-sensors enable
+    sudo legion-control-sensors disable
+
+"enable" builds it with DKMS, loads it, and has it loaded at each start
+(/etc/modules-load.d/legion-control-sensors.conf). It needs Linux 7.0 or newer.
+With Secure Boot on, the key DKMS signs with has to be enrolled, as above: the
+command says what to run if it does not find it enrolled, and after the restart
+the module loads by itself. Until then systemd-modules-load.service may show as
+failed at the start.
+"legion-control-sensors status" shows what the module makes of the firmware. An
+update of the package builds it again where it is turned on. "disable --purge"
+also has DKMS forget it, and removing the package does the same.
+
+If the module ever keeps Linux from starting, start once without it: in GRUB's
+menu press e, add module_blacklist=legion_control_sensors at the end of the line
+that begins with "linux", then Ctrl+X, and turn it off with "disable".
+
+A fan that the laptop does not have may appear as 0 or with a false value. The
+command refuses on the 82RG, which has these sensors through its own module,
+and while the module of LenovoLegionLinux is loaded.
 
 LenovoLegionLinux
 -----------------
@@ -99,7 +134,7 @@ Removing the package
 --------------------
 
 "sudo apt remove legion-control" removes the app, the service, the kernel
-module and the keyboard access of macros. The service's settings stay in
+modules and the keyboard access of macros. The service's settings stay in
 /var/lib/legion-controld until "sudo apt purge legion-control". The laptop may
 keep the last thermal mode, charging mode, Fn lock and GPU mode: set them back
 in the app before you remove it. The GPU mode can also be set in BIOS setup

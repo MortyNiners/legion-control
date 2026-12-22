@@ -20,4 +20,8 @@ Description: unofficial control app for Lenovo Legion and LOQ laptops
  module loads only once the key DKMS signs it with is enrolled; see
  /usr/share/doc/legion-control/README.Debian.gz.
  .
+ For some other models there is a separate sensors module, read-only and
+ experimental, which shows their fan speeds. It is off, and not even built,
+ until the command legion-control-sensors turns it on.
+ .
  Not affiliated with, endorsed or sponsored by Lenovo.

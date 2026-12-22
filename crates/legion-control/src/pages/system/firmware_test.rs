@@ -25,6 +25,10 @@
 //! turned on, or is not there at all. The choice is stored with the BIOS and that code, and goes off
 //! by itself when either changes.
 //!
+//! Below it, on a laptop the read-only sensors module is for, what that module shows or could show
+//! here, with the command that turns it on or off ([`sensors_module::section`]). Where that module is
+//! turned on or loaded, the result says so too ([`sensors_seen`]), and the text above names it.
+//!
 //! The screenshot mode has no dialog host, so [`preview`] puts the same content on a dimmed stage
 //! (`LEGION_CONTROL_DEMO_DIALOG=firmware-test` with `--screenshot system`), in the demo with the
 //! reference laptop's result.
@@ -40,7 +44,7 @@ use legion_control_core::{
     support::Case,
 };
 
-use super::{demo, report, strings as s};
+use super::{demo, report, sensors_module, strings as s};
 use crate::{
     data::{Command, Controller, ExperimentalFans, FirmwareTestRun, UiModel},
     strings as app,
@@ -58,6 +62,10 @@ const WIDTH: i32 = 640;
 /// the catalogue, the display overdrive included, show without scrolling, and the cut row shows
 /// that more follow. A smaller window gives less.
 const RESULTS_HEIGHT: i32 = 468;
+/// With the section of the sensors module below them they do not get lower than this, about one and
+/// a half rows (the cut row shows that more follow); then the whole text of the dialog scrolls. Not
+/// more, so that at 540 px (a 1080p screen at 200%) that section still begins in sight.
+const RESULTS_MIN_HEIGHT: i32 = 84;
 /// The report's text scrolls inside this height, as in "Send my model's data".
 const REPORT_HEIGHT: i32 = 300;
 /// The issue form in the repository (`.github/ISSUE_TEMPLATE/firmware-test.yml`).
@@ -120,6 +128,7 @@ impl Opener {
                 slot.replace(None);
             }
         });
+        ctrl.ask_why_sensors_are_missing(true);
         ctrl.with_model(|m| view.update(m));
         // The primary button: "Run the test", or "Send the result…" once there is one.
         let done = matches!(view.drawn.borrow().as_ref(), Some(Stage::Done(_)));
@@ -145,8 +154,9 @@ pub fn preview(ctrl: &Controller) -> gtk::Widget {
     view.root.add_css_class("sys-report-card");
     view.root.add_css_class("shadow-pop");
     if view.demo {
-        ctrl.with_model(|m| view.show_tested(m));
-        view.draw(&Stage::Done(Arc::new(demo::firmware_test())));
+        let mut m = ctrl.with_model(UiModel::clone);
+        m.firmware_test = FirmwareTestRun::Done(Arc::new(demo::firmware_test(&m)));
+        view.update(&m);
     } else {
         ctrl.with_model(|m| view.update(m));
     }
@@ -383,11 +393,15 @@ struct View {
     spinner: Spinner,
     note: gtk::Label,
     reset: gtk::Label,
+    /// That the result also says what there is of the sensors module.
+    sensors_note: gtk::Label,
     results: gtk::Box,
     /// [`tested_note`], above the results.
     tested: gtk::Label,
     list: gtk::Box,
+    list_scroller: gtk::ScrolledWindow,
     fans: FansRow,
+    sensors: sensors_module::SectionView,
     send: gtk::Button,
     close: gtk::Button,
     report: ReportPage,
@@ -404,14 +418,19 @@ impl View {
         root.append(&title);
 
         let test = vbox(16);
+        let body = vbox(16);
         let head = vbox(8);
         head.append(&wrapping(s::FWTEST_INTRO(), Type::Label));
         head.append(&wrapping(s::FWTEST_PRIVACY(), Type::Caption));
+        // Only where the result has that part.
+        let sensors_note = wrapping(s::FWTEST_SENSORS_PRIVACY(), Type::Caption);
+        sensors_note.set_visible(false);
+        head.append(&sensors_note);
         // Before a result: why the experimental fan speeds are off after a BIOS update.
         let reset = wrapping(s::EXPERIMENTAL_FANS_RESET(), Type::Caption);
         reset.set_visible(false);
         head.append(&reset);
-        test.append(&head);
+        body.append(&head);
 
         let run_row = FlexWrap::new(12).align(CrossAlign::Center);
         let run = button(s::FWTEST_RUN(), &["sys-report-primary"]);
@@ -424,7 +443,7 @@ impl View {
         note.set_hexpand(true);
         status.append(&note);
         run_row.push_flex(&status, Some(200), 1.0);
-        test.append(&run_row);
+        body.append(&run_row);
 
         let results = vbox(8);
         let tested = wrapping(s::FWTEST_TESTED_MODEL(), Type::Caption);
@@ -432,18 +451,30 @@ impl View {
         results.append(&tested);
         let list = vbox(0);
         list.add_css_class("sys-compat-list");
-        let scroller = gtk::ScrolledWindow::builder()
+        let list_scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .max_content_height(RESULTS_HEIGHT)
             .propagate_natural_height(true)
             .child(&list)
             .build();
-        results.append(&scroller);
+        results.append(&list_scroller);
         results.append(&wrapping(s::FWTEST_NOTHING_CHANGES(), Type::Caption));
         let fans = FansRow::new(ctrl);
         fans.root.set_visible(false);
         results.append(&fans.root);
-        test.append(&results);
+        body.append(&results);
+        // On its own: with the module loaded it needs no result.
+        let sensors = sensors_module::SectionView::new();
+        body.append(&sensors.root);
+        // In a low window the list of the results shrinks first, then all of this scrolls: the
+        // buttons below it always stay in sight.
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&body)
+            .build();
+        scroller.add_css_class("sys-report-body");
+        test.append(&scroller);
 
         let footer = FlexWrap::new(8).align(CrossAlign::Center);
         footer.add_css_class("sys-report-footer");
@@ -472,10 +503,13 @@ impl View {
             spinner,
             note,
             reset,
+            sensors_note,
             results,
             tested,
             list,
+            list_scroller,
             fans,
+            sensors,
             send,
             close,
             report,
@@ -500,6 +534,11 @@ impl View {
         self.show_tested(m);
         // The switch follows the model on its own: the stage may stay as it was.
         self.fans.show(&m.experimental_fans());
+        let section = self.sensors.show(m);
+        self.list_scroller
+            .set_min_content_height(if section { RESULTS_MIN_HEIGHT } else { -1 });
+        self.sensors_note.set_visible(sensors_seen(m).is_some());
+        self.ctrl.ask_why_sensors_are_missing(false);
         let done = matches!(m.firmware_test, FirmwareTestRun::Done(_));
         self.reset.set_visible(m.experimental_fans_reset() && !done);
         let stage = stage(m);
@@ -549,7 +588,7 @@ impl View {
     /// laptop's result.
     fn run(&self) {
         if self.demo {
-            let test = Arc::new(demo::firmware_test());
+            let test = Arc::new(self.ctrl.with_model(demo::firmware_test));
             self.ctrl
                 .update_demo(|m| m.firmware_test = FirmwareTestRun::Done(test));
         } else {
@@ -569,6 +608,7 @@ impl View {
         let mut ctx = firmware_report::Context {
             model,
             firmware_test: Some(test),
+            sensors_module: self.ctrl.with_model(sensors_seen),
         };
         if demo {
             self.report.show(demo::firmware_report(ctx));
@@ -585,6 +625,23 @@ impl View {
             }
         });
     }
+}
+
+/// The sensors module for the report, where it is turned on or loaded; the dialog then says that the
+/// result holds it.
+fn sensors_seen(m: &UiModel) -> Option<firmware_report::SensorsModule> {
+    let sensors = Some(&m.sensors).filter(|s| m.sensors_here() && (s.opted_in || s.present))?;
+    let module = sensors.module.as_ref();
+    Some(firmware_report::SensorsModule {
+        version: module.and_then(|module| module.version.clone()),
+        opted_in: sensors.opted_in,
+        loaded: module.is_some(),
+        stopped: module.is_some_and(|module| module.stopped),
+        codes: module
+            .map(|module| module.codes.clone())
+            .unwrap_or_default(),
+        channels: module.map(|module| module.channels()).unwrap_or_default(),
+    })
 }
 
 /// One function: its name, and under it the verdict in words, as the rows of the Compatibility card.
@@ -736,7 +793,7 @@ mod tests {
     #[test]
     fn the_dialog_follows_the_test() {
         let mut m = crate::data::demo::model(false);
-        let test = Arc::new(demo::firmware_test());
+        let test = Arc::new(demo::firmware_test(&m));
         let cases = [
             (FirmwareTestRun::NotRun, running(), Stage::Ready),
             (FirmwareTestRun::Running, running(), Stage::Running),
@@ -860,7 +917,7 @@ mod tests {
     /// it names is in the known table.
     #[test]
     fn the_demo_has_the_reference_laptops_result() {
-        let test = demo::firmware_test();
+        let test = demo::firmware_test(&crate::data::demo::model(false));
         assert_eq!(rows(&test).len(), catalogue::CATALOGUE.len());
         assert_eq!(test.keys.len(), 7, "a key of the demo left the known table");
         assert_eq!(
@@ -926,6 +983,29 @@ mod tests {
         assert_eq!(tested_note(&demo), None);
     }
 
+    /// What the report says of the sensors module: nothing where it is neither loaded nor turned
+    /// on, and nothing on the 82RG; else what the app sees of it.
+    #[test]
+    fn the_report_says_what_the_app_sees_of_the_sensors_module() {
+        use legion_control_core::paths;
+
+        use crate::data::sensors_module::testing::{G1, MODEL, laptop};
+        let of = |laptop: &FakeLaptop| sensors_seen(&UiModel::of_sysfs(laptop.sysfs()));
+        let plain = FakeLaptop::new(MODEL);
+        assert_eq!(of(&plain), None);
+        plain.put(paths::SENSORS_OPT_IN, "legion_control_sensors\n");
+        let waits = of(&plain).unwrap();
+        assert!(waits.opted_in && !waits.loaded && waits.codes.is_empty());
+        let loaded = of(&laptop(&G1)).unwrap();
+        assert!(loaded.loaded && !loaded.opted_in && !loaded.stopped);
+        assert_eq!(loaded.version.as_deref(), Some("0.1.0"));
+        assert_eq!(loaded.channels, ["fan1", "fan2", "temp1", "temp2"]);
+        assert!(loaded.codes.contains(&("g1-sensors-a".into(), "OK".into())));
+        let tested = FakeLaptop::new("82rg");
+        tested.bind_sensors_module(&G1);
+        assert_eq!(of(&tested), None);
+    }
+
     /// The switch of the experimental fan speeds: none where they are not for this laptop or
     /// before a result; off, with the reason and no way to turn it on, where the driver shows no
     /// fan or the firmware does not match; usable once every gate but the user's choice holds; on
@@ -963,7 +1043,7 @@ mod tests {
         );
         // The demo's laptop is the 82RG: no switch there.
         let mut m = crate::data::demo::model(false);
-        m.firmware_test = FirmwareTestRun::Done(Arc::new(demo::firmware_test()));
+        m.firmware_test = FirmwareTestRun::Done(Arc::new(demo::firmware_test(&m)));
         assert_eq!(fans_switch(&m.experimental_fans()), None);
     }
 }

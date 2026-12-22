@@ -5,7 +5,8 @@
 # systemd and D-Bus forget the removed units and policy. purge: also the units' enabled state and
 # the service's stored settings (/var/lib/legion-controld), as scripts/uninstall.sh removes them,
 # unless an installation from the source code uses them now, and the logs of failed builds of the
-# kernel module.
+# kernel module. Both: the file that turns the sensors module on, which the prerm's command
+# removed already unless that failed.
 set -e
 
 UNITS="legion-control-power-modes.service legion-control-gpu-boot.service legion-control-gpu-auto.service"
@@ -15,6 +16,17 @@ KEYBOARD_RULE=/etc/udev/rules.d/70-legion-control.rules
 IGPU_ONLY_BLOCK=/run/modprobe.d/legion-control-igpu-only.conf
 # The list of files of an installation from the source code (./scripts/install.sh).
 MANIFEST=/var/lib/legion-control/installed-files
+# What "legion-control-sensors enable" wrote, and the start of its first line (SENSORS_MARK in
+# scripts/sensors-module.sh).
+SENSORS_OPT_IN=/etc/modules-load.d/legion-control-sensors.conf
+SENSORS_MARK='# Made by "legion-control-sensors enable"'
+
+# Only that file: one that somebody else made stays.
+forget_sensors_module() {
+    if [ -f "$SENSORS_OPT_IN" ] && grep -q "^$SENSORS_MARK" "$SENSORS_OPT_IN"; then
+        rm -f "$SENSORS_OPT_IN"
+    fi
+}
 
 case "$1" in
     remove)
@@ -31,6 +43,7 @@ case "$1" in
             busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
                 ReloadConfig >/dev/null 2>&1 || true
         fi
+        forget_sensors_module
         # Also on the way to a purge, which dpkg does not tell this step.
         echo "Legion Control is removed."
         if [ -d /var/lib/legion-controld ]; then
@@ -82,8 +95,9 @@ case "$1" in
             # the helper applied to it, in /run/modprobe.d and /run/udev, stays until the next
             # start).
             rm -rf /var/lib/legion-controld /run/legion-controld /run/legion-control-gpu-boot
+            forget_sensors_module
         fi
-        # The logs of the kernel module's failed builds (the postinst's).
+        # The logs of the kernel modules' failed builds (the postinst's, legion-control-sensors's).
         rm -rf /var/log/legion-control
         # A link of the keyboard access that a failed removal left behind (it points nowhere now).
         if [ -L "$KEYBOARD_RULE" ] &&

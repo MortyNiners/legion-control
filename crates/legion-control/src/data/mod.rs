@@ -26,6 +26,7 @@ pub mod firmware_fans;
 pub mod gpu_awake;
 pub mod lll_sensors;
 pub mod metrics;
+pub mod sensors_module;
 pub mod undo;
 
 use std::{
@@ -57,10 +58,14 @@ use desktop::{AdaptiveRefresh, ChargeLimit, DesktopEvent, ProfileSync};
 use details::{Detail, FanControl, FansDetail, Tile};
 use firmware_fans::{FanSet, FanView, FanViews, FirmwareFan};
 use metrics::MetricsEvent;
+use sensors_module::SensorsState;
 
 use crate::{
     i18n::verbatim,
-    pages::settings::store::{self, FansOptIn},
+    pages::{
+        settings::store::{self, FansOptIn},
+        system::module::NotLoaded,
+    },
     strings,
 };
 
@@ -97,8 +102,9 @@ pub struct DeviceInfo {
     pub bios: Option<String>,
     /// The laptop is a Lenovo: “Send my model’s data” is offered.
     pub lenovo: bool,
-    /// The hwmon device of `lenovo-wmi-other` has at least one fan (`fanN_input`), seen at the
-    /// start from its folder alone: a gate of the experimental fan speeds.
+    /// The hwmon device of `lenovo-wmi-other` has at least one fan (`fanN_input`), seen from its
+    /// folder alone: a gate of the experimental fan speeds. Seen at the start, and where the
+    /// sensors module is watched also later ([`SensorsState::mainline_fans`]).
     pub wmi_other_fans: bool,
     /// The running kernel is older than Linux 7.0, whose `lenovo-wmi-other` shows no fan speeds:
     /// the switch of the experimental fan speeds says that a newer one is needed.
@@ -490,6 +496,24 @@ pub enum OtherFans {
     /// `lenovo-wmi-other`, every 5 s, as experimental: these fans only
     /// ([`UiModel::experimental_fans`]).
     Experimental(FanSet),
+    /// The read-only sensors module, every 5 s, as experimental: these fans
+    /// ([`UiModel::sensors_used`]).
+    Module(FanSet),
+}
+
+/// The readings of the sensors module that the app shows ([`UiModel::sensors_used`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SensorsUsed {
+    pub fans: FanSet,
+    pub cpu_temp: bool,
+    pub gpu_temp: bool,
+}
+
+impl SensorsUsed {
+    /// How many there are.
+    pub fn count(self) -> usize {
+        self.fans.len() + usize::from(self.cpu_temp) + usize::from(self.gpu_temp)
+    }
 }
 
 /// The experimental fan speeds of `lenovo-wmi-other` on this laptop
@@ -556,7 +580,7 @@ pub struct UiModel {
     pub disks: Vec<DiskInfo>,
     /// CPU and GPU fan RPM; `None` when the fan sensors are not available.
     pub fans: Option<[u32; 2]>,
-    /// The fans of `lenovo-wmi-other` where its owner tested them
+    /// The fans of `lenovo-wmi-other` where its owner tested them, or of another source
     /// ([`Self::firmware_fans_offered`]), while the Dashboard or the Performance page can be seen;
     /// empty without the kernel's device.
     pub firmware_fans: Option<Vec<FirmwareFan>>,
@@ -565,6 +589,14 @@ pub struct UiModel {
     /// none of them until the service's next start gives a load they may read (not one loaded
     /// with `force=1`); System › Sensors reads every load.
     pub lll_reloaded: bool,
+    /// The read-only sensors module, as the metrics thread sees it; as if it were not there on a
+    /// laptop it is not for.
+    pub sensors: SensorsState,
+    /// Why it is not loaded although the user turned it on, once a page asked
+    /// ([`Controller::ask_why_sensors_are_missing`]).
+    pub sensors_not_loaded: Option<NotLoaded>,
+    /// The processor's temperature from the EC, through the sensors module.
+    pub ec_cpu_temp: Option<f64>,
     pub power: PowerInfo,
     pub settings: Settings,
     pub caps: Capabilities,
@@ -606,6 +638,10 @@ impl UiModel {
     pub fn of_sysfs(sysfs: &legion_control_core::read::Sysfs) -> Self {
         let mut m = Self::empty(false);
         m.apply_device(metrics::device_info(sysfs));
+        let watch = sensors_module::Watch::new(sysfs);
+        if let Some(state) = watch.and_then(|mut watch| watch.look(sysfs, Instant::now())) {
+            m.apply_sensors(state);
+        }
         m.caps = sysfs.capabilities();
         m.apply_state(&sysfs.state());
         m.refresh_shortcuts();
@@ -623,6 +659,9 @@ impl UiModel {
             fans: None,
             firmware_fans: None,
             lll_reloaded: false,
+            sensors: SensorsState::default(),
+            sensors_not_loaded: None,
+            ec_cpu_temp: None,
             power: PowerInfo::default(),
             settings: Settings::default(),
             caps: Capabilities::default(),
@@ -972,9 +1011,9 @@ impl UiModel {
             .map(|u| strings::unavailable_reason(&u.code, &u.reason))
     }
 
-    /// The Dashboard and the Performance page show the fans of `lenovo-wmi-other` or of the
-    /// LenovoLegionLinux module ([`Self::firmware_fans`], [`Self::other_fans`]) in place of our
-    /// kernel module's.
+    /// The Dashboard and the Performance page show the fans of `lenovo-wmi-other`, of the
+    /// LenovoLegionLinux module or of the sensors module ([`Self::firmware_fans`],
+    /// [`Self::other_fans`]) in place of our full kernel module's.
     pub fn firmware_fans_offered(&self) -> bool {
         self.other_fans().is_some()
     }
@@ -982,7 +1021,8 @@ impl UiModel {
     /// Where the fan speeds of the Dashboard and the Performance page come from when not from our
     /// kernel module: `lenovo-wmi-other`, whose fans the owner of this machine type tested or
     /// another project or person confirmed (`Support::firmware_fans`), else the LenovoLegionLinux
-    /// module, whose sensors that project confirmed ([`Self::lll_sensors`]).
+    /// module, whose sensors that project confirmed ([`Self::lll_sensors`]), else the experimental
+    /// ones of `lenovo-wmi-other` that the user turned on, else the sensors module.
     pub fn other_fans(&self) -> Option<OtherFans> {
         let support = self.device.support.as_ref()?;
         if support.firmware_fans() {
@@ -991,10 +1031,69 @@ impl UiModel {
         if let Some(entry) = self.lll_sensors() {
             return Some(OtherFans::Lll(entry));
         }
-        match self.experimental_fans() {
-            ExperimentalFans::On(fans) => Some(OtherFans::Experimental(fans)),
-            _ => None,
+        if let ExperimentalFans::On(fans) = self.experimental_fans() {
+            return Some(OtherFans::Experimental(fans));
         }
+        let fans = self.sensors_used()?.fans;
+        (!fans.is_empty()).then_some(OtherFans::Module(fans))
+    }
+
+    /// The laptop is one the read-only sensors module is for: a Lenovo whose machine type is not
+    /// one of our full kernel module's. Elsewhere the app says nothing of it.
+    pub fn sensors_here(&self) -> bool {
+        self.device.lenovo && self.device.support.as_ref().is_some_and(|s| !s.module)
+    }
+
+    /// The LenovoLegionLinux module is bound to the laptop, or its sensors are the ones read: the
+    /// sensors module is not read. As the metrics thread sees it now, not as it was at the start
+    /// (`Support::lll`): that module may be unloaded while the app runs.
+    pub fn sensors_yield_to_lll(&self) -> bool {
+        self.sensors.lll_bound || self.lll_load().is_some()
+    }
+
+    /// The sensors module, not loaded, is not to be turned on or loaded now: the LenovoLegionLinux
+    /// module is loaded, bound or not, and `legion-control-sensors` refuses while it is.
+    pub fn sensors_kept_off_by_lll(&self) -> bool {
+        self.sensors.lll_loaded || self.sensors_yield_to_lll()
+    }
+
+    /// The app says why the sensors module is not loaded although the user turned it on
+    /// ([`NotLoaded`]). Not on a Linux before 7.0, which it is not built for, nor while
+    /// LenovoLegionLinux is what keeps it off: the row of the System page says these by itself,
+    /// with or without a firmware test.
+    pub fn sensors_reason_wanted(&self) -> bool {
+        !self.demo
+            && self.sensors.missing()
+            && !self.device.linux_before_7
+            && !self.sensors_kept_off_by_lll()
+    }
+
+    /// The readings of the sensors module that the app shows: it is loaded, knows this firmware
+    /// and did not stop, and the LenovoLegionLinux module is not bound. Its fans only where
+    /// `lenovo-wmi-other` shows none and the support list does not take them from there
+    /// (`Support::firmware_fans`), so no fan is read or shown twice.
+    pub fn sensors_used(&self) -> Option<SensorsUsed> {
+        let module = self.sensors.module.as_ref()?;
+        if !self.sensors_here() || self.sensors_yield_to_lll() || !module.readable() {
+            return None;
+        }
+        let mainline = self.sensors.mainline_fans
+            || self
+                .device
+                .support
+                .as_ref()
+                .is_some_and(Support::firmware_fans);
+        Some(SensorsUsed {
+            fans: if mainline { FanSet::NONE } else { module.fans },
+            cpu_temp: module.cpu_temp,
+            gpu_temp: module.gpu_temp,
+        })
+    }
+
+    /// The load of the sensors module that may be read: the metrics thread reads no other one.
+    pub fn sensors_load(&self) -> Option<u64> {
+        let used = self.sensors_used().filter(|used| used.count() > 0);
+        used.and(self.sensors.module.as_ref()).map(|m| m.instance)
     }
 
     /// The experimental fan speeds of `lenovo-wmi-other`. They are shown only where all of these
@@ -1119,13 +1218,8 @@ impl UiModel {
     pub fn other_fans_note(&self) -> String {
         match self.other_fans() {
             Some(OtherFans::Lll(entry)) => strings::lll_read_every(entry.access.every()),
-            // Two sentences, each whole: that they are experimental, then how often.
-            Some(OtherFans::Experimental(_)) => [
-                strings::FAN_SPEEDS_EXPERIMENTAL_NOTE().to_owned(),
-                strings::firmware_read_every(firmware_fans::EVERY),
-            ]
-            .join("\n"),
-            _ => strings::firmware_read_every(firmware_fans::EVERY),
+            Some(OtherFans::Experimental(_) | OtherFans::Module(_)) => experimental_note(),
+            Some(OtherFans::Firmware) | None => strings::firmware_read_every(firmware_fans::EVERY),
         }
     }
 
@@ -1145,7 +1239,9 @@ impl UiModel {
         let shown = firmware_fans::SHOWN;
         match self.other_fans() {
             Some(OtherFans::Lll(entry)) => (1..=entry.fans.min(shown) as u32).collect(),
-            Some(OtherFans::Experimental(fans)) => fans.numbers().take(shown).collect(),
+            Some(OtherFans::Experimental(fans) | OtherFans::Module(fans)) => {
+                fans.numbers().take(shown).collect()
+            }
             _ => (1..=shown as u32).collect(),
         }
     }
@@ -1153,20 +1249,30 @@ impl UiModel {
     /// The fan speeds of the Dashboard and the Performance page are the experimental ones: both
     /// pages say so next to them, not only in the tooltip.
     pub fn other_fans_experimental(&self) -> bool {
-        matches!(self.other_fans(), Some(OtherFans::Experimental(_)))
+        matches!(
+            self.other_fans(),
+            Some(OtherFans::Experimental(_) | OtherFans::Module(_))
+        )
     }
 
-    /// The GPU's temperature comes from LenovoLegionLinux's `legion_hwmon` (`ec_gpu_temp` of the
-    /// sample is that module's where our kernel module is not used): where it comes from and how
-    /// often it is read, for the tooltip of the GPU's temperature on the Dashboard and the
-    /// Performance page.
+    /// The tooltip of the GPU's temperature on the Dashboard and the Performance page, where it is
+    /// not our full kernel module's (`ec_gpu_temp` of the sample): from LenovoLegionLinux's
+    /// `legion_hwmon`, where it comes from and how often it is read; from the sensors module, that
+    /// it is experimental, and how often.
     pub fn gpu_temp_tip(&self) -> Option<String> {
+        self.gpu.temp_c?;
         match self.other_fans() {
-            Some(OtherFans::Lll(entry)) if self.gpu.temp_c.is_some() => {
-                Some(strings::lll_read_every(entry.access.every()))
-            }
-            _ => None,
+            Some(OtherFans::Lll(entry)) => Some(strings::lll_read_every(entry.access.every())),
+            _ => self
+                .sensors_used()
+                .filter(|used| used.gpu_temp)
+                .map(|_| experimental_note()),
         }
+    }
+
+    /// The tooltip of the processor's temperature that the sensors module reads in the EC.
+    pub fn ec_cpu_temp_tip(&self) -> Option<String> {
+        self.ec_cpu_temp.map(|_| experimental_note())
     }
 
     /// The second line of the Dashboard's GPU tile ([`GpuMetrics::detail`]): a temperature read
@@ -1175,7 +1281,8 @@ impl UiModel {
     pub fn gpu_detail(&self) -> String {
         if self.gpu.reading.is_none()
             && self.gpu.power == DgpuPower::Active
-            && self.gpu_temp_tip().is_some()
+            && self.gpu.temp_c.is_some()
+            && matches!(self.other_fans(), Some(OtherFans::Lll(_)))
         {
             return strings::GPU_ACTIVE_LLL().to_owned();
         }
@@ -1187,6 +1294,7 @@ impl UiModel {
         match self.other_fans() {
             Some(OtherFans::Lll(_)) if self.lll_reloaded => strings::LLL_RELOADED_TIP(),
             Some(OtherFans::Lll(_)) => strings::LLL_FANS_MISSING_TIP(),
+            Some(OtherFans::Module(_)) => strings::SENSORS_FANS_MISSING_TIP(),
             _ => strings::FIRMWARE_FANS_MISSING_TIP(),
         }
     }
@@ -1293,6 +1401,21 @@ impl UiModel {
         self.device = device;
     }
 
+    /// What there is of the sensors module now. What was read of an earlier load goes with it.
+    pub(crate) fn apply_sensors(&mut self, state: SensorsState) {
+        let load = |state: &SensorsState| state.module.as_ref().map(|m| m.instance);
+        if load(&state) != load(&self.sensors) {
+            if matches!(self.other_fans(), Some(OtherFans::Module(_))) {
+                self.firmware_fans = None;
+            }
+            self.ec_cpu_temp = None;
+        }
+        self.device.wmi_other_fans = state.mainline_fans;
+        self.sensors = state;
+        // Looked up again by the page that shows it.
+        self.sensors_not_loaded = None;
+    }
+
     fn apply_sample(&mut self, s: metrics::Sample) {
         self.cpu = s.cpu;
         // `resuming`/`suspending` read as Unknown; keep the settled state through the transition
@@ -1311,6 +1434,7 @@ impl UiModel {
         self.fans = s.fans;
         self.firmware_fans = s.firmware_fans;
         self.lll_reloaded = s.lll_reloaded;
+        self.ec_cpu_temp = s.ec_cpu_temp;
         self.power.minutes = s.minutes;
         self.power.battery = s.battery;
         // Only an unplugging the app saw has a time: one before it started is not known.
@@ -1410,6 +1534,16 @@ impl UiModel {
     }
 }
 
+/// Next to experimental readings, two sentences, each whole: that they are experimental, then how
+/// often they are read.
+fn experimental_note() -> String {
+    [
+        strings::FAN_SPEEDS_EXPERIMENTAL_NOTE().to_owned(),
+        strings::firmware_read_every(firmware_fans::EVERY),
+    ]
+    .join("\n")
+}
+
 type Listener = Rc<dyn Fn(&UiModel)>;
 type ToastSink = Rc<dyn Fn(Toast)>;
 /// Takes back the toast of an offer to undo that has nothing left to set back.
@@ -1423,6 +1557,8 @@ struct Inner {
     model: RefCell<UiModel>,
     /// Set by the screenshot mode: the view must not change after it has been painted.
     frozen: Cell<bool>,
+    /// Looking up why the sensors module is not loaded.
+    asking_why: Cell<bool>,
     /// The window's content.
     listeners: RefCell<Vec<Listener>>,
     /// What stays when that is made again.
@@ -1473,6 +1609,7 @@ impl Controller {
         Self(Rc::new(Inner {
             model: RefCell::new(model),
             frozen: Cell::default(),
+            asking_why: Cell::default(),
             listeners: RefCell::default(),
             followers: RefCell::default(),
             toast_sink: RefCell::default(),
@@ -1678,6 +1815,9 @@ impl Controller {
         // And the experimental fans of lenovo-wmi-other only while every gate holds.
         let fans = self.with_model(UiModel::experimental_fans_read);
         self.0.fan_views.allow_experimental(fans);
+        // And the load of the sensors module that the pages show.
+        let load = self.with_model(UiModel::sensors_load);
+        self.0.fan_views.allow_sensors(load);
         if self.0.frozen.get() {
             return;
         }
@@ -2008,6 +2148,39 @@ impl Controller {
         self.notify();
     }
 
+    /// Why the sensors module is not loaded although the user turned it on: looked up once, off the
+    /// main loop, for a page that is on screen and says it, and after something of it changed;
+    /// `again` also when it is known already (the page was opened again). Only while the app says
+    /// it ([`UiModel::sensors_reason_wanted`]). Looking at Secure Boot asks the firmware's runtime
+    /// services (as `mokutil --sb-state`), so it is never done for nobody.
+    pub fn ask_why_sensors_are_missing(&self, again: bool) {
+        self.ask_why_sensors_are_missing_on(again, legion_control_core::read::Sysfs::from_env());
+    }
+
+    fn ask_why_sensors_are_missing_on(&self, again: bool, sysfs: legion_control_core::read::Sysfs) {
+        let wanted = self
+            .with_model(|m| m.sensors_reason_wanted() && (again || m.sensors_not_loaded.is_none()));
+        if !wanted || self.0.asking_why.replace(true) {
+            return;
+        }
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let why = gio::spawn_blocking(move || {
+                NotLoaded::read(&sysfs, &crate::pages::system::module::SENSORS)
+            })
+            .await;
+            if let Some(ctrl) = Self::upgrade(&weak) {
+                ctrl.0.asking_why.set(false);
+                {
+                    let mut m = ctrl.0.model.borrow_mut();
+                    let why = why.unwrap_or(NotLoaded::NotInstalled);
+                    m.sensors_not_loaded = m.sensors.missing().then_some(why);
+                }
+                ctrl.notify();
+            }
+        });
+    }
+
     /// The experimental fan speeds the user turned on, as read from settings.json at the start.
     fn on_fans_opt_ins(&self, found: Vec<FansOptIn>) {
         self.0.model.borrow_mut().fans_opt_ins = Some(found);
@@ -2093,12 +2266,14 @@ impl Controller {
     fn on_metrics(&self, event: MetricsEvent) {
         let interval = matches!(event, MetricsEvent::Refresh(_));
         let sample = matches!(event, MetricsEvent::Sample(_));
-        let device = matches!(event, MetricsEvent::Device(_));
+        // A driver that shows fans may have come later than the app.
+        let device = matches!(event, MetricsEvent::Device(_) | MetricsEvent::Sensors(_));
         {
             let mut m = self.0.model.borrow_mut();
             match event {
                 MetricsEvent::Refresh(every) => m.set_sensor_refresh(every),
                 MetricsEvent::Device(device) => m.apply_device(device),
+                MetricsEvent::Sensors(state) => m.apply_sensors(state),
                 MetricsEvent::Sample(sample) => m.apply_sample(*sample),
                 MetricsEvent::Disks(disks) => m.disks = disks,
             }
@@ -3697,6 +3872,247 @@ mod tests {
         // lenovo-wmi-other has no fan; never on 7.0 or later (the 82WM and the 83LU on 7.3, the
         // 82WQ on 7.0 have no fan of that driver either).
         assert_eq!(newer_linux, ["83f5", "linux-6.12", "loq-bat1", "no-dgpu"]);
+    }
+
+    /// Which source of fan speeds is shown where there are several: one, never two. The sensors
+    /// module's come last, as experimental, and only while `lenovo-wmi-other` shows none; its
+    /// temperatures do not depend on that, and are not said to come from LenovoLegionLinux.
+    #[test]
+    fn the_sensors_module_comes_last() {
+        use legion_control_core::fake::FakeLaptop;
+        use sensors_module::testing::{G1, G2, add_mainline_fans, laptop};
+        let two = FanSet::NONE.with(1).with(2);
+        let mut m = UiModel::of_sysfs(laptop(&G1).sysfs());
+        assert_eq!(m.other_fans(), Some(OtherFans::Module(two)));
+        assert!(m.other_fans_experimental() && m.firmware_fans_offered());
+        assert_eq!(m.other_fans_numbers(), [1, 2]);
+        assert_eq!(m.sensors_used().unwrap().count(), 4);
+        assert!(m.sensors_load().is_some());
+        assert_eq!(
+            m.other_fans_missing_tip(),
+            strings::SENSORS_FANS_MISSING_TIP()
+        );
+        let note = m.other_fans_note();
+        assert!(note.starts_with(strings::FAN_SPEEDS_EXPERIMENTAL_NOTE()));
+        // The GPU's tile: the EC's temperature, never "via LenovoLegionLinux".
+        m.gpu.power = DgpuPower::Active;
+        assert_eq!(m.gpu_temp_tip(), None, "no temperature, no tooltip");
+        assert_eq!(m.gpu_detail(), strings::GPU_ACTIVE_NO_SENSOR());
+        m.gpu.temp_c = Some(47.0);
+        assert_eq!(m.gpu_temp_tip().as_deref(), Some(note.as_str()));
+        assert_eq!(m.gpu_detail(), strings::GPU_ACTIVE_EC());
+        // The kernel's own driver shows its fans: ours go, the temperatures stay.
+        let both = laptop(&G1);
+        add_mainline_fans(&both);
+        let m = UiModel::of_sysfs(both.sysfs());
+        let used = m.sensors_used().unwrap();
+        assert_eq!((used.fans, used.count()), (FanSet::NONE, 2));
+        assert_eq!(m.other_fans(), None);
+        assert!(m.sensors_load().is_some());
+        // Of a module with fans alone nothing is left to read.
+        let both = laptop(&G2);
+        add_mainline_fans(&both);
+        let m = UiModel::of_sysfs(both.sysfs());
+        assert_eq!((m.other_fans(), m.sensors_load()), (None, None));
+
+        // The experimental fans of that driver, turned on: those.
+        let g2 = firmware_fans::testing::laptop();
+        g2.bind_sensors_module(&G1);
+        let test = firmware_fans::testing::recognised(&g2);
+        let m = firmware_fans::testing::turned_on(&g2, test);
+        assert_eq!(m.other_fans(), Some(OtherFans::Experimental(two)));
+        // Confirmed readings of that driver, also where it shows none; the sensors through
+        // LenovoLegionLinux.
+        for model in ["83nn-linux-7.2", "83ky-linux-6.17"] {
+            let laptop = FakeLaptop::new(model);
+            laptop.bind_sensors_module(&G1);
+            let m = UiModel::of_sysfs(laptop.sysfs());
+            assert_eq!(m.other_fans(), Some(OtherFans::Firmware), "{model}");
+            assert!(m.sensors_used().unwrap().fans.is_empty(), "{model}");
+        }
+        let lll = FakeLaptop::new("lll-0.1.11-7.3-83n2");
+        lll.bind_sensors_module(&G1);
+        let mut m = UiModel::of_sysfs(lll.sysfs());
+        assert!(matches!(m.other_fans(), Some(OtherFans::Lll(_))));
+        assert_eq!((m.sensors_used(), m.sensors_load()), (None, None));
+        m.gpu.power = DgpuPower::Active;
+        m.gpu.temp_c = Some(47.0);
+        assert_eq!(m.gpu_detail(), strings::GPU_ACTIVE_LLL());
+        // That one unloaded since: while the service says that its sensors are the ones to read,
+        // the metrics thread reads no others, so nothing else is said here.
+        m.sensors.lll_bound = false;
+        m.sensors.lll_loaded = false;
+        assert!(matches!(m.other_fans(), Some(OtherFans::Lll(_))));
+        assert_eq!((m.sensors_used(), m.sensors_load()), (None, None));
+    }
+
+    /// The sensors module on the 82RG, whatever is there: the app's model is the one without it.
+    #[test]
+    fn the_82rg_has_no_sensors_module() {
+        use legion_control_core::fake::{FakeLaptop, Model};
+        for model in Model::names() {
+            let laptop = FakeLaptop::new(&model);
+            let without = UiModel::of_sysfs(laptop.sysfs());
+            assert_eq!(without.sensors_used(), None, "{model}");
+            let module = without.device.support.as_ref().unwrap().module;
+            assert_eq!(without.sensors_here(), !module, "{model}");
+            if !module {
+                continue;
+            }
+            laptop.bind_sensors_module(&sensors_module::testing::G1);
+            laptop.put(
+                legion_control_core::paths::SENSORS_OPT_IN,
+                "legion_control_sensors\n",
+            );
+            let with = UiModel::of_sysfs(laptop.sysfs());
+            assert_eq!(with.sensors, SensorsState::default(), "{model}");
+            assert_eq!(with.other_fans(), without.other_fans(), "{model}");
+            assert_eq!(with.sensors_load(), None, "{model}");
+            assert_eq!(with.caps, without.caps, "{model}");
+        }
+    }
+
+    /// The controller tells the metrics thread which load it may read, as soon as the pages know
+    /// it, and takes the word back; a driver with fans that came later is seen.
+    #[test]
+    fn the_metrics_thread_reads_the_load_the_pages_know() {
+        use sensors_module::testing::{G1, laptop};
+        let _context = main_context();
+        let laptop = laptop(&G1);
+        let (ctrl, _commands, _toasts) = controller();
+        let mut watch = sensors_module::Watch::new(laptop.sysfs()).unwrap();
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        assert_eq!(ctrl.0.fan_views.sensors_load(), None);
+        let state = watch.look(laptop.sysfs(), Instant::now()).unwrap();
+        ctrl.on_metrics(MetricsEvent::Sensors(state.clone()));
+        let load = sensors_module::instance(laptop.sysfs());
+        assert!(load.is_some());
+        assert_eq!(ctrl.0.fan_views.sensors_load(), load);
+        assert!(!ctrl.with_model(|m| m.device.wmi_other_fans));
+        ctrl.on_metrics(MetricsEvent::Sensors(SensorsState {
+            mainline_fans: true,
+            ..state
+        }));
+        assert!(ctrl.with_model(|m| m.device.wmi_other_fans));
+        ctrl.on_metrics(MetricsEvent::Sensors(SensorsState::default()));
+        assert_eq!(ctrl.0.fan_views.sensors_load(), None);
+    }
+
+    /// What was read of one load of the sensors module, and why it was not loaded, do not stay for
+    /// the next state; a look that found the same load keeps the readings.
+    #[test]
+    fn a_new_state_of_the_sensors_module_takes_the_old_readings_along() {
+        use sensors_module::testing::{G1, laptop};
+        let laptop = laptop(&G1);
+        let state = || {
+            let mut watch = sensors_module::Watch::new(laptop.sysfs()).unwrap();
+            watch.look(laptop.sysfs(), Instant::now()).unwrap()
+        };
+        let mut m = UiModel::of_sysfs(laptop.sysfs());
+        let read = |m: &mut UiModel| {
+            m.firmware_fans = Some(vec![FirmwareFan {
+                number: 1,
+                rpm: Some(2200),
+                max: None,
+            }]);
+            m.ec_cpu_temp = Some(52.0);
+        };
+        read(&mut m);
+        m.apply_sensors(state());
+        assert!(m.firmware_fans.is_some() && m.ec_cpu_temp.is_some());
+        // Loaded again, then unloaded: nothing of the load before.
+        laptop.bind_sensors_module(&G1);
+        m.apply_sensors(state());
+        assert_eq!((m.firmware_fans.clone(), m.ec_cpu_temp), (None, None));
+        read(&mut m);
+        laptop.unload_sensors_module();
+        m.sensors_not_loaded = Some(NotLoaded::KeyPending);
+        m.apply_sensors(state());
+        assert_eq!((m.firmware_fans.clone(), m.ec_cpu_temp), (None, None));
+        assert_eq!(m.sensors_not_loaded, None, "looked up again");
+    }
+
+    /// Why the sensors module is not loaded is looked up only while the app says it: turned on and
+    /// not there, on a Linux it is for, without LenovoLegionLinux; once, and again when asked to
+    /// or after something of the module changed.
+    #[test]
+    fn why_the_sensors_module_is_missing_is_looked_up_when_it_is_said() {
+        use legion_control_core::{fake::FakeLaptop, paths};
+        use sensors_module::testing::MODEL;
+        let _context = main_context();
+        let laptop = FakeLaptop::new(MODEL);
+        let kernel = laptop.sysfs().kernel_release().unwrap();
+        let state = || {
+            let mut watch = sensors_module::Watch::new(laptop.sysfs()).unwrap();
+            watch.look(laptop.sysfs(), Instant::now()).unwrap()
+        };
+        let (ctrl, _commands, _toasts) = controller();
+        // The answer comes from another thread, through the main loop.
+        let ask = |again: bool| {
+            ctrl.ask_why_sensors_are_missing_on(again, laptop.sysfs().clone());
+            while ctrl.0.asking_why.get() {
+                glib::MainContext::default().iteration(true);
+            }
+            ctrl.with_model(|m| m.sensors_not_loaded.clone())
+        };
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        ctrl.on_metrics(MetricsEvent::Sensors(state()));
+        assert_eq!(ask(true), None, "not turned on");
+        laptop.put(paths::SENSORS_OPT_IN, "legion_control_sensors\n");
+        ctrl.on_metrics(MetricsEvent::Sensors(state()));
+        assert_eq!(ask(false), Some(NotLoaded::NotInstalled));
+        // Built since: only a page opened again looks again.
+        laptop.put(
+            &format!("/lib/modules/{kernel}/modules.dep"),
+            "updates/dkms/legion_control_sensors.ko.zst:\n",
+        );
+        assert_eq!(ask(false), Some(NotLoaded::NotInstalled));
+        assert_eq!(ask(true), Some(NotLoaded::Installed));
+        // Something else is said: nothing is looked up.
+        laptop.bind_lll();
+        ctrl.on_metrics(MetricsEvent::Sensors(state()));
+        assert_eq!(ask(true), None);
+        laptop.unload_lll();
+        ctrl.on_metrics(MetricsEvent::Sensors(state()));
+        assert_eq!(ask(false), Some(NotLoaded::Installed));
+        laptop.put(paths::KERNEL_RELEASE, "6.17.0-5-generic\n");
+        ctrl.on_metrics(MetricsEvent::Device(metrics::device_info(laptop.sysfs())));
+        ctrl.on_metrics(MetricsEvent::Sensors(state()));
+        assert_eq!(ask(true), None);
+    }
+
+    /// `lenovo-wmi-other` shows its fans only after the app started: the firmware test that the
+    /// experimental fans turned on earlier need is asked for then.
+    #[test]
+    fn a_driver_that_comes_later_starts_the_test_for_the_experimental_fans() {
+        use firmware_fans::testing;
+        let _context = main_context();
+        let laptop = testing::laptop();
+        let (ctrl, mut commands, _toasts) = controller();
+        let mut asked = || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|c| *c == Command::RunFirmwareTest)
+                .count()
+        };
+        let device = DeviceInfo {
+            wmi_other_fans: false,
+            ..metrics::device_info(laptop.sysfs())
+        };
+        let opt_in = FansOptIn {
+            machine_type: device.machine_type.clone().unwrap(),
+            bios: device.bios.clone().unwrap(),
+            keys: Default::default(),
+        };
+        ctrl.on_metrics(MetricsEvent::Device(device));
+        ctrl.on_metrics(MetricsEvent::Sensors(SensorsState::default()));
+        ctrl.on_fans_opt_ins(vec![opt_in]);
+        ctrl.on_event(connected());
+        assert_eq!(asked(), 0, "no fan of that driver yet");
+        ctrl.on_metrics(MetricsEvent::Sensors(SensorsState {
+            mainline_fans: true,
+            ..SensorsState::default()
+        }));
+        assert_eq!(asked(), 1);
     }
 
     /// The switch turns them on and off; the choice is asked for a firmware test at the start

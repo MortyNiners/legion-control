@@ -19,6 +19,10 @@
 //! rules, and the metrics thread is told which ones ([`FanViews::allow_experimental`]). A fan whose
 //! call the test did not check (a `fan3`) is never read, and the second one not where the test
 //! found that it reads the first one's speed.
+//!
+//! Where that driver shows no fan, the read-only sensors module may ([`super::sensors_module`]):
+//! its files go through the same cache, and [`FanViews`] tells the metrics thread which load of it
+//! may be read.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -119,6 +123,12 @@ pub fn read_shared(path: &Path) -> Option<String> {
 pub fn read_shared_every(path: &Path, every: Duration) -> Option<String> {
     let mut throttle = THROTTLE.lock().unwrap_or_else(PoisonError::into_inner);
     throttle.read_every(path, Instant::now(), every, read_trimmed)
+}
+
+/// Forgets what the app's one cache holds of the files in `dir`: they are of another device now.
+pub fn forget(dir: &Path) {
+    let mut throttle = THROTTLE.lock().unwrap_or_else(PoisonError::into_inner);
+    throttle.0.retain(|path, _| !path.starts_with(dir));
 }
 
 /// The numbers of the chip's fans in `dir`: each one that has `fanN_input`, in order. Lists the
@@ -317,13 +327,26 @@ pub enum FanView {
 
 /// Which of the pages that show these fans can be seen right now, which load of the
 /// LenovoLegionLinux module the capabilities allow its sensors to be read of
-/// (`UiModel::lll_load`), and which fans may be read as experimental
-/// (`UiModel::experimental_fans`). Shared with the metrics thread, which reads the fans only while
+/// (`UiModel::lll_load`), which fans may be read as experimental
+/// (`UiModel::experimental_fans`), and which load of the sensors module may be read
+/// (`UiModel::sensors_load`). Shared with the metrics thread, which reads the fans only while
 /// one of the pages can be seen.
 #[derive(Clone, Debug, Default)]
-pub struct FanViews(Arc<AtomicU8>, Arc<AtomicU64>, Arc<AtomicU8>);
+pub struct FanViews(Arc<AtomicU8>, Arc<AtomicU64>, Arc<AtomicU8>, Arc<AtomicU64>);
 
 impl FanViews {
+    /// The load of the sensors module whose readings may be read
+    /// ([`super::sensors_module::SensorsModule::instance`]), or none.
+    pub fn allow_sensors(&self, load: Option<u64>) {
+        // As in `allow_lll`: 0 stands for none.
+        self.3.store(load.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// The load of the sensors module whose readings may be read, if any.
+    pub fn sensors_load(&self) -> Option<u64> {
+        Some(self.3.load(Ordering::Relaxed)).filter(|&load| load != 0)
+    }
+
     /// The fans of `lenovo-wmi-other` that may be read as experimental: none unless every gate
     /// holds.
     pub fn allow_experimental(&self, fans: FanSet) {

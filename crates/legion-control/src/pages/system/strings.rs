@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::{
-    module::NotLoaded,
+    module::{Dkms, NotLoaded},
     sensors::{Kind, What},
     updater::Updater,
 };
@@ -265,11 +265,11 @@ pub fn service_value(version: Option<&str>) -> String {
     }
 }
 
-/// Under “Kernel module” while it is not loaded: what keeps it away, and what to do. {kernel} is
+/// Under “Kernel module” or “Sensors module” while it is not loaded: what keeps it away, and what to do. {kernel} is
 /// the version of Linux, {package} and {command} are the names of a package and a command, {log}
 /// the name of a file; they stay as they are. The blue screen is shim's MokManager, in English;
 /// “Enroll MOK” is one of its menu entries and stays in English.
-pub fn module_not_loaded(why: Option<&NotLoaded>) -> String {
+pub fn module_not_loaded(why: Option<&NotLoaded>, dkms: &Dkms) -> String {
     match why {
         None | Some(NotLoaded::NotInstalled) => MODULE_NOT_LOADED().to_owned(),
         Some(NotLoaded::NotBuilt { kernel, package }) => tr!(
@@ -288,9 +288,9 @@ pub fn module_not_loaded(why: Option<&NotLoaded>) -> String {
              To try again, run {command}, then restart the laptop",
             kernel,
             log,
-            command = format!("sudo dkms install legion-control-wmi/{version} -k {kernel}")
+            command = format!("sudo dkms install {}/{version} -k {kernel}", dkms.package)
         ),
-        Some(NotLoaded::KeyPending) => MODULE_KEY_PENDING().to_owned(),
+        Some(NotLoaded::KeyPending) => dkms.key_pending().to_owned(),
         Some(NotLoaded::KeyNotEnrolled { command }) => tr!(
             "Not loaded · Secure Boot loads it only once its key is enrolled: run {command}, choose \
              a password, restart, then choose “Enroll MOK” in the blue screen and type that \
@@ -298,12 +298,9 @@ pub fn module_not_loaded(why: Option<&NotLoaded>) -> String {
             command
         ),
         Some(NotLoaded::SecureBoot) => MODULE_SECURE_BOOT().to_owned(),
-        // The system service finds the module only when it starts, so the command also restarts it.
         Some(NotLoaded::Installed) => tr!(
             "Not loaded · it loads at the next start, or now with {command}",
-            command = verbatim!(
-                "sudo modprobe legion_control_wmi && sudo systemctl restart legion-controld"
-            )
+            command = dkms.load
         ),
     }
 }
@@ -543,6 +540,7 @@ pub fn chip_description(driver: &str, what: &What) -> Option<String> {
         // kernel (Linux 7.0 and newer).
         ("lenovo_wmi_other", _) => tr!("Fans (firmware)"),
         ("legion_hwmon", _) => app::lll_sensors(),
+        ("legion_control_sensors", _) => SENSORS_MODULE(),
         ("k10temp", _) => tr!("Processor (AMD)"),
         ("coretemp", _) => tr!("Processor (Intel)"),
         ("amdgpu", _) => tr!("AMD graphics"),
@@ -676,6 +674,12 @@ texts! {
     pub const FWTEST_PRIVACY: &str = "The result holds the same model data as “Send my model’s \
          data”, fingerprints of firmware code that are the same on every laptop with this BIOS, \
          and the names of the firmware fields that code uses. You decide whether to post it.";
+    /// Under the text above, only where the sensors module is turned on or loaded. The result:
+    /// the one of the firmware test. The sensors module is a part of Legion Control (see “Sensors
+    /// module”); its readings are fan speeds and temperatures.
+    pub const FWTEST_SENSORS_PRIVACY: &str = "The result also holds the state of the sensors \
+         module: its version, whether it is turned on, loaded or stopped, whether it knows this \
+         firmware, and which readings it has, without their values.";
     /// Button: starts the test.
     pub const FWTEST_RUN: &str = "Run the test";
     /// While the test runs.
@@ -739,6 +743,61 @@ texts! {
     /// Run the test: the button “Run the test” of this dialog.
     pub const EXPERIMENTAL_FANS_RESET: &str = "Experimental fan speeds were turned off because \
          the BIOS changed. Run the test again to turn them back on.";
+}
+
+// ---- the sensors module ----
+// A separate driver of this app that only reads: fan speeds and, on some models, temperatures of
+// the laptop's firmware. It is off until the user runs a command in a terminal. These texts are in
+// the dialog “Test my laptop”, under the heading “Sensors module”, and some of them in the list
+// “Software” of the System page, under the same name.
+texts! {
+    /// Heading in the dialog “Test my laptop”, before a line under “Software”, and the name of its
+    /// card under “Sensors”: a driver of this app that only reads fan speeds and temperatures.
+    pub const SENSORS_MODULE: &str = "Sensors module";
+    /// Under “Sensors module”, where the test found that it would show something on this laptop. A
+    /// command to copy follows.
+    pub const SENSORS_TURN_ON: &str = "Knows this laptop’s firmware and can show its fan speeds, \
+         on some models its temperatures too. Read-only and experimental. To turn it on, run this \
+         command in a terminal:";
+    /// Above a command to copy.
+    pub const SENSORS_TURN_OFF: &str = "To turn it off again:";
+    /// Under the command that turns the sensors module on. Secure Boot is a setting of the BIOS;
+    /// the name stays.
+    pub const SENSORS_SECURE_BOOT: &str = "With Secure Boot on, the command may ask you to enroll \
+         a key and restart the laptop. The readings then appear after the restart.";
+    /// Under “Sensors module”, in the dialog “Test my laptop”: this test's result can be sent to
+    /// the project.
+    pub const SENSORS_UNKNOWN: &str = "Does not know this laptop’s firmware yet, so there is \
+         nothing to turn on. The result of this test helps add it.";
+    /// Under “Sensors module”.
+    pub const SENSORS_NEEDS_LINUX_7: &str =
+        "Knows this laptop’s firmware, but needs Linux 7.0 or newer.";
+    /// Under “Sensors module”, which the user turned on: the running Linux is too old for it.
+    pub const SENSORS_OLD_LINUX: &str = "Not loaded · it needs Linux 7.0 or newer";
+    /// Under “Sensors module”: Secure Boot refuses it until the key it is signed with is enrolled,
+    /// which waits for the next start. The blue screen is shim's MokManager, in English; “Enroll
+    /// MOK” is one of its menu entries and stays in English. The user chose the password when
+    /// turning the module on, in a terminal.
+    pub const SENSORS_KEY_PENDING: &str = "Not loaded · Secure Boot loads it once its key is \
+         enrolled: restart, choose “Enroll MOK” in the blue screen and type the password you chose \
+         for it";
+    /// Under “Sensors module”.
+    pub const SENSORS_NOTHING_TO_SHOW: &str = "Loaded, but it has nothing to show on this laptop";
+    /// Under “Sensors module”: it asks the laptop's firmware nothing more until the next start.
+    pub const SENSORS_STOPPED: &str =
+        "Stopped: the firmware answered too slowly. It starts again after a restart.";
+    /// Under “Sensors module”, which is loaded. LenovoLegionLinux is the name of another program;
+    /// keep it.
+    pub const SENSORS_LLL: &str = "Not used while LenovoLegionLinux is in use";
+    /// Under “Sensors module”, which is not loaded: the driver of LenovoLegionLinux (the name of
+    /// another program; keep it) is, whether or not it works with this laptop.
+    pub const SENSORS_LLL_LOADED: &str =
+        "Can’t be used while LenovoLegionLinux is loaded: remove it and restart the laptop";
+}
+
+/// Under “Sensors module”: it is loaded and gives this many readings (fan speeds and temperatures).
+pub fn sensors_loaded(readings: usize) -> String {
+    trn!(readings, "Loaded · {n} reading", "Loaded · {n} readings")
 }
 
 // ---- compatibility ----
@@ -816,6 +875,10 @@ texts! {
     /// this model.
     pub const R_FAN_SPEEDS_EXPERIMENTAL: &str =
         "Read-only · experimental · recognised in this laptop’s firmware";
+    /// Under “Fan speeds” or “EC temperatures”, where the sensors module gives them: a separate
+    /// driver of this app that only reads. Legion Control is the name of this app.
+    pub const R_SENSORS_MODULE: &str =
+        "Read-only · experimental · through Legion Control’s sensors module";
     /// Under “Fan speeds”, on a model whose fan readings are shown read-only on the Dashboard and the
     /// Performance & cooling page too, but were not tested with this app. lenovo-wmi-other is the name
     /// of a driver of Linux; Sensors is the card above on this page; “Performance & cooling” is a page

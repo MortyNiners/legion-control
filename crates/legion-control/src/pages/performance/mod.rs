@@ -69,8 +69,15 @@ pub fn build(ctrl: &Controller, _navigate: Navigate) -> (gtk::ScrolledWindow, gt
 
     let root = scroller(&page);
     if demo {
-        let ec = sensors::fixed(demo::EC);
-        add_hardware_sections(&page, ctrl, Some(demo::PROFILE), ec);
+        // The demo's other laptop, which the project did not test, has no profile and none of our
+        // full kernel module's readings.
+        let tested = ctrl.with_model(|m| m.profile().is_some());
+        let ec = sensors::fixed(if tested {
+            demo::EC
+        } else {
+            sensors::EcReadings::default()
+        });
+        add_hardware_sections(&page, ctrl, tested.then_some(demo::PROFILE), ec);
     } else {
         // The fans of the firmware are read only while the page can be seen.
         let c = ctrl.clone();
