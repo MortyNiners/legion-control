@@ -180,8 +180,9 @@ pub fn charging_restored_body(found: BatteryMode) -> String {
     )
 }
 
-/// Title of a notification after the laptop started: the charging mode the user had chosen could
-/// not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+/// Title of a notification: the charging mode the user had chosen could not be set again, after the
+/// laptop started or its charger was connected. {mode} is its name, as on the Battery & power page:
+/// “Conservation”.
 pub fn charging_not_restored_title(mode: BatteryMode) -> String {
     tr!(
         "Couldn’t set the charging mode back to {mode}",
@@ -190,11 +191,10 @@ pub fn charging_not_restored_title(mode: BatteryMode) -> String {
 }
 
 /// Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode,
-/// which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery &
-/// power” is the name of the page.
+/// which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 pub fn charging_not_restored_body(found: BatteryMode) -> String {
     tr!(
-        "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page.",
+        "The charging mode is {found} now. Choose a mode on the Battery & power page.",
         found = battery::mode_title(found)
     )
 }

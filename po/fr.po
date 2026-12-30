@@ -1883,6 +1883,18 @@ msgstr "Choisissez-en un. Conservation et charge rapide ne peuvent pas fonctionn
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "Si autre chose, comme le BIOS, change le mode pendant que l’ordinateur est éteint, Legion Control rétablit votre choix au démarrage suivant."
 
+#. Battery & power page: Charging mode. On the charging mode Rapid charge, which is chosen and does not run on battery or with a weaker charger.
+#. Game tools page: GPU overclock. Why the overclock is not applied.
+#: crates/legion-control/src/pages/battery/strings.rs
+#: crates/legion-control/src/pages/game_tools/strings.rs
+msgid "Needs the full-power adapter"
+msgstr "Nécessite le chargeur d’origine"
+
+#. Battery & power page: Charging mode. On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without its charger.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Available after a restart with the full-power adapter connected"
+msgstr "Disponible après un redémarrage avec le chargeur d’origine branché"
+
 #. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Turn it off"
@@ -2824,11 +2836,6 @@ msgstr "Sur batterie · nécessite le chargeur d’origine"
 #: crates/legion-control/src/pages/game_tools/strings.rs
 msgid "Weaker charger · needs the full-power adapter"
 msgstr "Chargeur moins puissant · nécessite le chargeur d’origine"
-
-#. Game tools page: GPU overclock. Why the overclock is not applied.
-#: crates/legion-control/src/pages/game_tools/strings.rs
-msgid "Needs the full-power adapter"
-msgstr "Nécessite le chargeur d’origine"
 
 #. Game tools page: GPU overclock. Why the overclock is not applied. “Quiet” is a thermal mode.
 #: crates/legion-control/src/pages/game_tools/strings.rs
@@ -6412,25 +6419,25 @@ msgstr[1] "{names} le maintiennent allumé. Fermez-les pour économiser la batte
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Charging mode set back to {mode}"
-msgstr "Mode de charge rétabli sur « {mode} »"
+msgstr "Mode de charge rétabli sur « {mode} »"
 
 #. Tray: Notifications. Under “Charging mode set back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set: “Rapid charge”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "It had been changed to {found} while the laptop was off."
-msgstr "Il avait été changé en « {found} » pendant que l’ordinateur était éteint."
+msgstr "Il avait été changé en « {found} » pendant que l’ordinateur était éteint."
 
-#. Tray: Notifications. Title of a notification after the laptop started: the charging mode the user had chosen could not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+#. Tray: Notifications. Title of a notification: the charging mode the user had chosen could not be set again, after the laptop started or its charger was connected. {mode} is its name, as on the Battery & power page: “Conservation”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Couldn’t set the charging mode back to {mode}"
-msgstr "Impossible de rétablir le mode de charge sur « {mode} »"
+msgstr "Impossible de rétablir le mode de charge sur « {mode} »"
 
-#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery & power” is the name of the page.
+#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
-msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
-msgstr "Il a été changé en « {found} » pendant que l’ordinateur était éteint. Choisissez un mode sur la page Batterie et alimentation."
+msgid "The charging mode is {found} now. Choose a mode on the Battery & power page."
+msgstr "Le mode de charge est maintenant « {found} ». Choisissez un mode sur la page Batterie et alimentation."
 
 #. New versions of the app: The question. Title of a small dialog shown once, at a start.
 #: crates/legion-control/src/updates/strings.rs
@@ -6539,7 +6546,7 @@ msgstr "Nouveautés de {app} {version}"
 #. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.4. “Test my laptop” is a button of the System page; the firmware is the laptop’s own software, under the system.
 #: crates/legion-control/src/updates/strings.rs
 msgid "“Test my laptop” on the System page checks other Legion and LOQ models: it reads the firmware’s code and changes nothing. Its result can be sent to help support more models."
-msgstr "« Tester mon ordinateur », sur la page Système, vérifie d’autres modèles Legion et LOQ : il lit le code du micrologiciel et ne modifie rien. Son résultat peut être envoyé pour aider à prendre en charge plus de modèles."
+msgstr "« Tester mon ordinateur », sur la page Système, vérifie d’autres modèles Legion et LOQ : il lit le code du micrologiciel et ne modifie rien. Son résultat peut être envoyé pour aider à prendre en charge plus de modèles."
 
 #. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.4.
 #: crates/legion-control/src/updates/strings.rs
@@ -6559,12 +6566,27 @@ msgstr "Un module de capteurs distinct affiche la vitesse des ventilateurs sur d
 #. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.5. “Test my laptop” is a button of the System page.
 #: crates/legion-control/src/updates/strings.rs
 msgid "“Test my laptop” says whether that module knows your laptop’s firmware, and its result helps add new BIOS versions."
-msgstr "« Tester mon ordinateur » indique si ce module connaît le micrologiciel de votre ordinateur, et son résultat aide à ajouter de nouvelles versions du BIOS."
+msgstr "« Tester mon ordinateur » indique si ce module connaît le micrologiciel de votre ordinateur, et son résultat aide à ajouter de nouvelles versions du BIOS."
 
 #. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.5.
 #: crates/legion-control/src/updates/strings.rs
 msgid "Nothing changes on the models the project tested."
 msgstr "Rien ne change sur les modèles testés par le projet."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging modes of the Battery page, where only one can be chosen.
+#: crates/legion-control/src/updates/strings.rs
+msgid "The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid charge off then, unless you chose it."
+msgstr "Les modes de charge ne deviennent plus indisponibles quand Conservation et Charge rapide sont activées en même temps sur l’ordinateur. Legion Control désactive alors la charge rapide, sauf si vous l’avez choisie."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own charger.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate. Where Rapid charge needs the full-power adapter, it waits for it."
+msgstr "Votre mode de charge est aussi conservé quand vous débranchez le chargeur, démarrez l’ordinateur sur batterie ou le mettez en hibernation. Là où la charge rapide nécessite le chargeur d’origine, elle attend qu’il soit branché."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the desktop; the thermal modes are Quiet, Balanced and Performance.
+#: crates/legion-control/src/updates/strings.rs
+msgid "GNOME’s power mode no longer stays behind when the thermal mode changes. Before, Quiet could leave the processor set for performance."
+msgstr "Le mode d’énergie de GNOME ne reste plus à la traîne quand le mode thermique change. Avant, en mode Silencieux, le processeur pouvait rester réglé pour les performances."
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

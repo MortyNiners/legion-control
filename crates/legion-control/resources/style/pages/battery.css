@@ -33,9 +33,17 @@ button.bat-opt.checked {
   border-color: @accent;
   box-shadow: inset 0 0 0 1px @accent;
 }
-/* Read-only (service not running): one even dim instead of libadwaita's filter, so the
- * selected mode and the warning note stay legible. */
-button.bat-opt:disabled { filter: none; opacity: 0.6; }
+/* Read-only (service not running) or not there in this start: full opacity and a faint name, so that
+ * the note of a card that is not there, which says why, stays legible. A disabled card can still be
+ * the selected one. */
+button.bat-opt:disabled {
+  background-color: @bg_200;
+  color: @ink;
+  filter: none;
+  opacity: 1;
+}
+button.bat-opt:disabled .bat-opt-title { color: @ink_faint; }
+button.bat-opt.checked:disabled .bat-opt-title { color: @ink; }
 
 /* 16 px radio: 1.5 px border around a 13 px box, 8 px dot when checked. */
 .bat-radio {

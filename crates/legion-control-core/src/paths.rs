@@ -35,6 +35,9 @@ pub const POWER_SUPPLIES: &str = "/sys/class/power_supply";
 /// ("[Fast] Standard Long_Life"), only of a battery with one of these names (the unit lists both).
 pub const CHARGE_TYPES: &str = "charge_types";
 pub const BATTERY_NAMES: [&str; 2] = ["BAT0", "BAT1"];
+/// The link of the driver that adds files to a battery, below its directory: here ideapad-laptop,
+/// whose `charge_types` it is then. Only whether it is there matters.
+pub const IDEAPAD_EXTENSION: &str = "extensions/ideapad_laptop";
 /// The battery and the adapter of the reference laptop, for the tests. Code finds them by type.
 pub const BAT_DIR: &str = "/sys/class/power_supply/BAT0";
 pub const BAT_CHARGE_TYPES: &str = "/sys/class/power_supply/BAT0/charge_types";

@@ -111,6 +111,7 @@ pub fn model(service_down: bool) -> UiModel {
         extreme_active: false,
         thermal_mode: Some(ThermalMode::Performance),
         battery_mode: Some(BatteryMode::Normal),
+        battery_mode_waiting: None,
         fn_lock: None,
         usb_charging: None,
         keyboard_backlight: None,

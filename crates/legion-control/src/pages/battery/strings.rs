@@ -6,6 +6,7 @@
 use legion_control_core::BatteryMode;
 
 use crate::{
+    data::RapidChargeLock,
     i18n::{self, texts, tr, trn},
     strings as app,
 };
@@ -81,6 +82,14 @@ texts! {
     /// starts. Legion Control is the name of the app.
     pub const CHARGING_MODE_KEPT: &str = "If something else, such as BIOS setup, changes the mode \
          while the laptop is off, Legion Control sets your choice back at the next start.";
+    /// On the charging mode Rapid charge, which is chosen and does not run on battery or with a
+    /// weaker charger.
+    pub const RAPID_NEEDS_ADAPTER: &str = "Needs the full-power adapter";
+    /// On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without
+    /// its charger.
+    // ideapad-laptop looks for rapid charge once, when it is loaded.
+    pub const RAPID_AFTER_RESTART: &str =
+        "Available after a restart with the full-power adapter connected";
     /// Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME
     /// then has “Maximize Charge”).
     pub const CHARGE_LIMIT_OFF: &str = "Turn it off";
@@ -123,6 +132,20 @@ pub fn mode_description(mode: BatteryMode) -> &'static str {
             tr!("Charges faster when you need to leave soon. Slightly more wear.")
         }
     }
+}
+
+/// What keeps Rapid charge from being picked or from starting.
+pub fn rapid_charge_lock(lock: RapidChargeLock) -> &'static str {
+    match lock {
+        RapidChargeLock::AfterRestart => RAPID_AFTER_RESTART(),
+        RapidChargeLock::Adapter => RAPID_NEEDS_ADAPTER(),
+    }
+}
+
+/// The same where it does not stand on the card of Rapid charge.
+pub fn rapid_charge_lock_line(lock: RapidChargeLock) -> String {
+    let title = mode_title(BatteryMode::Rapid);
+    format!("{title} · {}", rapid_charge_lock(lock))
 }
 
 /// Warning on one charging mode while another is on that it excludes.

@@ -12,8 +12,8 @@
 
 pkgbase=legion-control
 pkgname=(legion-control legion-control-dkms legion-control-sensors-dkms)
-_tag=v0.2.0-beta.5
-pkgver=0.2.0beta5
+_tag=v0.2.0-beta.6
+pkgver=0.2.0beta6
 pkgrel=1
 pkgdesc='Unofficial control app for Lenovo Legion and LOQ laptops'
 arch=(x86_64)

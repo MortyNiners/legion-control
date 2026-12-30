@@ -201,16 +201,18 @@ impl BatteryMode {
     }
 }
 
-/// The service set the user's charging mode back when it started in a new boot: something had
-/// changed it while Linux was not running, such as the firmware or BIOS setup.
+/// The service set the user's charging mode back, or could not. Something had changed it while Linux
+/// was not running, such as the firmware or BIOS setup: found after a start in a new boot or a sleep.
+/// Or, never `restored`, the laptop did not take it with its charger connected.
 /// [`State::battery_mode_restore`] reports it for the rest of that boot.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatteryModeRestore {
-    /// The mode found at the start, set while the laptop was off.
+    /// The mode that was on instead of the chosen one; without `restored`, the one that is on still.
     pub found: BatteryMode,
-    /// The mode the user chose, which the service wrote back.
+    /// The mode the user chose.
     pub chosen: BatteryMode,
-    /// The write and its read-back succeeded. False: it failed, and it is not tried again.
+    /// The battery is in the chosen mode again. False: it did not get into it. That is tried again at
+    /// the next start and, for Normal and Rapid charge, at the next change of the charger.
     pub restored: bool,
     /// When the service did it (Unix time, seconds). Tells one restore from the next.
     pub at_unix_s: u64,
@@ -766,9 +768,9 @@ pub struct Capabilities {
     /// The service can switch the thermal mode with the power source (SetPowerSourceModes). False
     /// in an older service, which has no such method, and without any thermal mode.
     pub power_source_modes: bool,
-    /// The service sets the charging mode chosen through it back after a start in which something
-    /// else changed it while the laptop was off (`State::battery_mode_restore`). False in an older
-    /// service, without charging modes and where the service cannot tell one boot from another.
+    /// The service sets the charging mode chosen through it back after a start or a sleep in which
+    /// something else changed it (`State::battery_mode_restore`). False in an older service, without
+    /// charging modes and where the service cannot tell one boot from another.
     pub battery_mode_restore: bool,
     /// The service reports what the CPU package draws (`State::cpu_power_watts`), from the RAPL
     /// energy counter of powercap, which only root may read. False where the kernel has no such
@@ -844,8 +846,26 @@ pub struct State {
     /// The firmware runs its Extreme mode, which this app never selects: something else turned
     /// it on (the desktop's Performance on Linux 6.17 and 6.18, another tool).
     pub extreme_active: bool,
+    /// What the battery charges in now, as the kernel tells it.
     #[serde(deserialize_with = "lenient_opt")]
     pub battery_mode: Option<BatteryMode>,
+    /// The mode the user chose, while the battery does not tell of it: Rapid, which the firmware may
+    /// neither tell nor take without the laptop's own charger. It starts once that is connected, or,
+    /// with the code `rapid-charge-after-restart` in `Capabilities::unavailable`, after the next start
+    /// with it (filled by the daemon). Left out of the JSON otherwise.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_opt"
+    )]
+    pub battery_mode_waiting: Option<BatteryMode>,
+    /// `battery_mode` is Conservation, and rapid charge is on underneath it: the firmware has a
+    /// switch for each (`read::ChargeTypes::both_on`). For the service, which ends it.
+    #[serde(skip)]
+    pub battery_both_on: bool,
+    /// `battery_mode` may be wrong: the firmware took too long for it (`read::ChargeTypes::late`). For
+    /// the service, which decides nothing by it.
+    #[serde(skip)]
+    pub battery_mode_late: bool,
     pub fn_lock: Option<bool>,
     pub usb_charging: Option<bool>,
     pub keyboard_backlight: Option<u32>,
@@ -906,8 +926,8 @@ pub struct State {
     /// The user's thermal mode per power source (filled by the daemon).
     #[serde(deserialize_with = "lenient_opt")]
     pub power_source_modes: Option<PowerSourceModes>,
-    /// The charging mode was set back (or could not be) when the service started in this boot
-    /// (filled by the daemon, for the whole boot).
+    /// The charging mode was set back, or could not be, in this boot (filled by the daemon: for the
+    /// rest of the boot, a failure until the battery is in the chosen mode or another one is chosen).
     #[serde(deserialize_with = "lenient_opt")]
     pub battery_mode_restore: Option<BatteryModeRestore>,
     /// What the CPU package drew, in whole watts: the mean over the last 2 to 10 seconds of the

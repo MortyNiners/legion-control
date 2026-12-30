@@ -22,9 +22,14 @@
 //! those reads: while it is on, the kernel's power supply events wake it, with or without clients,
 //! and it reads nothing but the power source.
 //!
-//! The charging mode after a start ([`crate::charging`]): before the system sleeps, the mode is read
-//! once more, since the laptop may not come back (an empty battery, a hibernation image that is not
-//! resumed). While a choice is stored, logind's delay lock for sleep gives that read its time.
+//! The desktop's power profile ([`crate::profile_sync`]): its own loop too, woken by every change
+//! of the thermal mode that a read here finds.
+//!
+//! The charging mode ([`crate::charging`]): before the system sleeps, the mode is read once more,
+//! since the laptop may not come back (an empty battery, a hibernation image that is not resumed).
+//! While a choice is stored, logind's delay lock for sleep gives that read its time. An event of the
+//! laptop's charger input wakes the loop of the reads, with or without clients, where rapid charge
+//! depends on it.
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -45,9 +50,10 @@ use rustix::io::Errno;
 use tracing::{debug, info, warn};
 use zbus::Connection;
 use zbus::fdo::DBusProxy;
-use zruntime::{Event, SharedRuntime};
+use zruntime::{Event, EventListener, SharedRuntime};
 
 use crate::hooks::Cause;
+use crate::profile_sync::{RETRY, SETTLE};
 use crate::service::Ctx;
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -85,6 +91,7 @@ pub async fn run(conn: &Connection, ctx: &Arc<Ctx>) -> anyhow::Result<Infallible
     );
     spawn_sleep_watcher(&runtime, conn, ctx);
     spawn_power_follower(&runtime, ctx);
+    spawn_profile_follower(&runtime, ctx);
 
     let mut listener = ctx.wake().listen();
     let mut pruned_at = Instant::now();
@@ -275,20 +282,22 @@ fn spawn_sleep_lock_keeper(runtime: &SharedRuntime, ctx: &Weak<Ctx>, lock: &Arc<
 }
 
 /// Lets [`Ctx::follow_power_source`] look at start, at every power supply event, after a resume
-/// and when the setting is turned on. While it is off, nothing is read.
+/// and when the setting is turned on. While it is off, nothing is read. The same events tell
+/// [`Ctx::charger_moved`], while the charging mode depends on the charger.
 fn spawn_power_follower(runtime: &SharedRuntime, ctx: &Arc<Ctx>) {
     let wake = ctx.power_modes().wake().clone();
     let (weak, timer) = (Arc::downgrade(ctx), runtime.clone());
     runtime
         .spawn("power source follower", async move {
-            // Opened once, when the setting is on for the first time.
+            // Opened once, when the setting is on, or the charger is watched, for the first time.
             let mut events: Option<Option<Uevents>> = None;
             loop {
                 // Before looking: what changes meanwhile ends the wait below at once.
                 let listener = wake.listen();
                 let Some(ctx) = weak.upgrade() else { return };
                 let mut wait = None;
-                if ctx.power_modes().is_on() {
+                let (follows, watches) = (ctx.power_modes().is_on(), ctx.watches_charger());
+                if follows || watches {
                     let events = events.get_or_insert_with(|| {
                         let wake = wake.clone();
                         Uevents::listen(&[POWER_SUPPLY], move || {
@@ -299,10 +308,19 @@ fn spawn_power_follower(runtime: &SharedRuntime, ctx: &Arc<Ctx>) {
                         })
                         .ok()
                     });
-                    wait = ctx.follow_power_source().await;
                     let told = events.as_ref().is_some_and(Uevents::is_alive);
-                    if !told || !ctx.sysfs.is_live() {
-                        wait = Some(wait.map_or(BLIND_INTERVAL, |left| left.min(BLIND_INTERVAL)));
+                    if watches && events.as_ref().is_some_and(Uevents::take_charger) {
+                        ctx.charger_moved();
+                    } else if watches && !told {
+                        // The read finds another charger by itself.
+                        ctx.wake().notify(usize::MAX);
+                    }
+                    if follows {
+                        wait = ctx.follow_power_source().await;
+                    }
+                    if !told || (follows && !ctx.sysfs.is_live()) {
+                        let blind = |left: Duration| left.min(BLIND_INTERVAL);
+                        wait = Some(wait.map_or(BLIND_INTERVAL, blind));
                     }
                 }
                 drop(ctx);
@@ -316,6 +334,44 @@ fn spawn_power_follower(runtime: &SharedRuntime, ctx: &Arc<Ctx>) {
             }
         })
         .detach();
+}
+
+/// Lets [`Ctx::keep_desktop_profile`] look once after the start and after every change of the thermal
+/// mode, when the mode has stayed for [`SETTLE`]. A look that failed (the service was restarting) is
+/// made once more after [`RETRY`].
+fn spawn_profile_follower(runtime: &SharedRuntime, ctx: &Arc<Ctx>) {
+    let changed = ctx.mode_changed().clone();
+    let (weak, timer) = (Arc::downgrade(ctx), runtime.clone());
+    runtime
+        .spawn("desktop profile follower", async move {
+            // The look now is the second one after a failure.
+            let mut retried = false;
+            loop {
+                // A listener from before the look: a change made during it is not missed.
+                let next = settled(&timer, &changed, SETTLE).await;
+                let Some(ctx) = weak.upgrade() else { return };
+                let done = ctx.keep_desktop_profile().await;
+                drop(ctx);
+                if done || std::mem::take(&mut retried) {
+                    retried = false;
+                    next.await;
+                } else {
+                    // Ends early at a change.
+                    retried = timer.timeout(RETRY, next).await.is_err();
+                }
+            }
+        })
+        .detach();
+}
+
+/// Waits until `changed` has been quiet for `quiet`; returns the listener for the next change.
+async fn settled(timer: &SharedRuntime, changed: &Event, quiet: Duration) -> EventListener {
+    loop {
+        let mut next = changed.listen();
+        if timer.timeout(quiet, &mut next).await.is_err() {
+            return next;
+        }
+    }
 }
 
 /// `signal` is set before each wake-up, so the next read asks for the thermal mode.
@@ -418,6 +474,31 @@ mod tests {
     use legion_control_core::fake::FakeLaptop;
 
     use super::*;
+
+    #[test]
+    fn a_mode_is_settled_once_it_stays() {
+        const STEP: Duration = Duration::from_millis(50);
+        // Far more than a step, so that a busy machine does not end the wait between two changes.
+        const QUIET: Duration = Duration::from_millis(1500);
+        zruntime::block_on(async {
+            let runtime = SharedRuntime::current().unwrap();
+            let changed = Arc::new(Event::new());
+            let (event, timer) = (changed.clone(), runtime.clone());
+            let changes = runtime.spawn("changes", async move {
+                for _ in 0..3 {
+                    timer.sleep(STEP).await;
+                    event.notify(usize::MAX);
+                }
+            });
+            let start = Instant::now();
+            let next = settled(&runtime, &changed, QUIET).await;
+            assert!(start.elapsed() >= QUIET + STEP * 3, "{:?}", start.elapsed());
+            changes.await.unwrap();
+            // The listener it returned hears the next change, also one made before it is awaited.
+            changed.notify(usize::MAX);
+            assert!(runtime.timeout(QUIET, next).await.is_ok());
+        });
+    }
 
     /// While only the LenovoLegionLinux module's handler would answer, the watcher reads nothing
     /// (each read of the legacy file asks the handlers for the mode); once it may, it reads, and

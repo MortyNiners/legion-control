@@ -29,8 +29,8 @@ use crate::data::Controller;
 use data::{DemoMode, Details, Inputs};
 /// The message when GNOME's switch could not be turned off (`Controller::turn_off_charge_limit`).
 pub use strings::CHARGE_LIMIT_OFF_FAILED;
-/// The names of the charging modes as the page's cards have them, also for the tray's notification.
-pub use strings::mode_title;
+/// What the page says about them, also for the tray's notification and the Dashboard.
+pub use strings::{mode_title, rapid_charge_lock_line};
 
 pub fn build(ctrl: &Controller, navigate: Navigate) -> (gtk::ScrolledWindow, gtk::Box) {
     let page = page_box();
@@ -62,7 +62,7 @@ pub fn build(ctrl: &Controller, navigate: Navigate) -> (gtk::ScrolledWindow, gtk
         let inputs = if m.demo {
             Inputs::demo(m, mode)
         } else {
-            Inputs::live(m, details.as_ref(), mode)
+            Inputs::live(m, details.as_ref(), m.battery_mode_now())
         };
         banner.update(m);
         status.update(&present::present(&inputs), inputs.percent);

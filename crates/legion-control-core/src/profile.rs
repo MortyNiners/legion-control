@@ -78,6 +78,8 @@ pub struct HardwareProfile {
     pub has_overdrive: bool,
     pub has_win_key_lock: bool,
     pub has_touchpad_lock: bool,
+    /// Rapid charge, which the firmware may hide without the laptop's own charger.
+    pub has_rapid_charge: bool,
 }
 
 const SLIDERS_82RG: &[SliderSpec] = &[
@@ -204,6 +206,7 @@ pub const PROFILE_82RG: HardwareProfile = HardwareProfile {
     has_overdrive: true,
     has_win_key_lock: true,
     has_touchpad_lock: true,
+    has_rapid_charge: true,
 };
 
 /// Profile of the running machine, when the project tested its configuration

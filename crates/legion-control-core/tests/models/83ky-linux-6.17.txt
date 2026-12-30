@@ -24,6 +24,7 @@
 /sys/class/power_supply/ADP0/online = 1
 /sys/class/power_supply/BAT0/type = Battery
 /sys/class/power_supply/BAT0/charge_types = [Standard] Long_Life
+/sys/class/power_supply/BAT0/extensions/ideapad_laptop/
 /sys/class/power_supply/BAT0/capacity = 80
 /sys/class/power_supply/BAT0/status = Charging
 /sys/class/power_supply/BAT0/energy_full = 99000000

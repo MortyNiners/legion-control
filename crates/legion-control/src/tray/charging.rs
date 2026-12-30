@@ -1,8 +1,8 @@
-//! When to tell that the service set the charging mode back after a start, or could not:
-//! once per restore, also when the app starts later in the same
-//! boot. The service reports the restore for the whole boot; the one told last is kept in
-//! `settings.json` (`charging_restore_told`, by the service's time stamp), so neither a restart of
-//! the app nor another report of the same restore tells it again.
+//! When to tell that the service set the charging mode back after a start or a sleep, or could not
+//! (then also after the charger was connected, which rapid charge needs): once per restore, also when
+//! the app starts later in the same boot. The service reports the restore for the whole boot; the one
+//! told last is kept in `settings.json` (`charging_restore_told`, by the service's time stamp), so
+//! neither a restart of the app nor another report of the same restore tells it again.
 //!
 //! It has a switch of its own in Settings, "Notify when the charging mode is set back" (on by
 //! default), which keeps back only the message that it worked ([`told_now`]): after a failure the
@@ -120,8 +120,7 @@ mod tests {
             );
             assert_eq!(
                 strings::charging_not_restored_body(Normal),
-                "It was changed to Normal while the laptop was off. Choose a mode on the \
-                 Battery & power page."
+                "The charging mode is Normal now. Choose a mode on the Battery & power page."
             );
         });
     }

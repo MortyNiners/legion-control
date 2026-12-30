@@ -7,7 +7,7 @@ Linux. A native GTK 4 / libadwaita app with a small system service.
 > and Vantage are trademarks of Lenovo; NVIDIA, GeForce and RTX are trademarks of NVIDIA
 > Corporation. They are used here only to say which hardware and software this works with.
 
-> **Beta.** Fully tested on the Legion 5 Pro 16ARH7H (82RG) with RTX 3070 Ti and BIOS JUCN68WW. Other
+> **Beta.** Tested on the Legion 5 Pro 16ARH7H (82RG) with RTX 3070 Ti and BIOS JUCN68WW. Other
 > Legion and LOQ laptops get the basic functions of the standard Linux drivers.
 
 **[Find your model](#find-your-model)**: what Legion Control does on your laptop today.
@@ -113,8 +113,16 @@ loads it only once its key is enrolled: if there is no key yet, the installation
 and at the next start the blue MOK screen asks for it again ("Enroll MOK"). The System page says what is missing, if
 anything.
 
-**Arch Linux**: not in the AUR yet. Build the packages from this repository, with `base-devel` and
-`git` installed:
+**Arch Linux**: not in the AUR yet. Download `legion-control-0…-x86_64.pkg.tar.zst` of the latest release
+from the [releases page](https://github.com/MortyNiners/legion-control/releases), then, in the folder you
+saved it to (without the file of an older version there: pacman refuses two at once):
+
+```sh
+sudo pacman -Syu
+sudo pacman -U ./legion-control-0*.pkg.tar.zst
+```
+
+Or build the packages from this repository, with `base-devel` and `git` installed:
 
 ```sh
 git clone https://github.com/MortyNiners/legion-control
@@ -138,12 +146,15 @@ sample data, without installing it.
 
 ## Uninstall
 
+Before you uninstall, set the thermal mode, charging mode and GPU mode you want: the laptop may keep them.
+iGPU only and Hybrid-Auto end with the app: the next start is in Hybrid.
+
 `sudo apt remove legion-control`; `sudo apt purge legion-control` also removes the stored settings.
 The PPA: `sudo add-apt-repository --remove ppa:mariussirbu/legion-control`.
-Arch Linux: `sudo pacman -R legion-control-dkms legion-control`, then `sudo rm -r
-/var/lib/legion-controld` for the stored settings.
-From the source code: `./scripts/uninstall.sh`. Set the thermal mode, charging mode and GPU mode you
-want to keep before you uninstall: the laptop keeps the last ones.
+Arch Linux: `sudo pacman -R legion-control`, together with `legion-control-dkms` and
+`legion-control-sensors-dkms` if you installed them, then `sudo rm -r /var/lib/legion-controld` for the
+stored settings.
+From the source code: `./scripts/uninstall.sh`.
 
 ## Find your model
 

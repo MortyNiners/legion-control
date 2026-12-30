@@ -25,6 +25,7 @@ mod hooks;
 mod monitor;
 mod polkit;
 mod power_modes;
+mod profile_sync;
 mod service;
 mod setter;
 mod store;
@@ -33,7 +34,7 @@ mod systemd;
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::future::{Future, poll_fn};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::task::Poll;
@@ -323,11 +324,12 @@ async fn run(options: Options) -> anyhow::Result<()> {
     // charging mode back after a change while the laptop was off).
     ctx.refresh(Cause::Start).await;
 
-    let signal = until_signal(monitor::run(&connection, &ctx), &mut signals).await?;
+    let mut monitor = pin!(monitor::run(&connection, &ctx));
+    let signal = until_signal(monitor.as_mut(), &mut signals).await?;
     info!(?signal, "stopping");
     // Let a write in progress finish all its steps, and keep new ones out until the exit. The
     // charging mode is read once more: the one this boot ends with.
-    let _hardware = ctx.stop().await;
+    let _hardware = beside(monitor.as_mut(), ctx.stop()).await;
     Ok(())
 }
 
@@ -349,6 +351,24 @@ async fn until_signal(
             .as_mut()
             .poll(cx)
             .map(|received| received.context("cannot receive signals"))
+    })
+    .await
+}
+
+/// Runs `work` to its end while `background` goes on: what the monitor is doing holds the hardware lock
+/// that the stop waits for.
+async fn beside<T>(background: Pin<&mut impl Future>, work: impl Future<Output = T>) -> T {
+    let mut background = Some(background);
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        let done = work.as_mut().poll(cx);
+        if done.is_pending()
+            && let Some(future) = &mut background
+            && future.as_mut().poll(cx).is_ready()
+        {
+            background = None;
+        }
+        done
     })
     .await
 }
@@ -462,6 +482,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A look of the monitor that has begun is finished before the service stops, and none follows.
+    #[test]
+    fn the_monitor_goes_on_until_the_stop_is_done() {
+        use std::cell::Cell;
+        use std::time::Duration;
+        use zruntime::lock::Mutex;
+        zruntime::block_on(async {
+            let runtime = SharedRuntime::current().unwrap();
+            let (hardware, looks) = (Mutex::new(()), Cell::new(0));
+            let mut monitor = pin!(async {
+                loop {
+                    let hardware = hardware.lock().await;
+                    let work = || std::thread::sleep(Duration::from_millis(50));
+                    zruntime::unblock(work).await;
+                    looks.set(looks.get() + 1);
+                    drop(hardware);
+                    runtime.sleep(Duration::from_millis(5)).await;
+                }
+            });
+            let begun = poll_fn(|cx| Poll::Ready(monitor.as_mut().poll(cx).is_pending())).await;
+            assert!(begun && looks.get() == 0);
+            let stop = async {
+                let _hardware = hardware.lock().await;
+                zruntime::unblock(|| std::thread::sleep(Duration::from_millis(50))).await;
+                looks.get()
+            };
+            assert_eq!(beside(monitor.as_mut(), stop).await, 1);
+            // One that ended is not asked again.
+            let mut ended = pin!(async {});
+            let work = zruntime::unblock(|| std::thread::sleep(Duration::from_millis(20)));
+            beside(ended.as_mut(), work).await;
+        });
     }
 
     #[test]

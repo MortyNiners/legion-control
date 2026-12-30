@@ -1265,12 +1265,17 @@ impl QuickSettings {
                 (QuickRow::ChargingMode, RowControl::Seg(seg)) => {
                     let mode = m.battery_mode();
                     let reason = reason_for(Feature::BatteryMode, mode.is_some());
-                    r.text
-                        .set(&r.widget, strings::CHARGING_MODE_SUB(), reason.as_deref());
+                    let lock = rapid_charge_lock(m);
+                    // While it is the chosen mode; the others need no adapter.
+                    let caption = lock.as_deref().filter(|_| mode == Some(BatteryMode::Rapid));
+                    let caption = caption.unwrap_or(strings::CHARGING_MODE_SUB());
+                    r.text.set(&r.widget, caption, reason.as_deref());
                     seg.set_selected(mode.and_then(|b| BATTERY_ORDER.iter().position(|&x| x == b)));
                     for (i, b) in BATTERY_ORDER.iter().enumerate() {
                         let ok = m.caps.battery_modes.contains(b);
-                        let tip = read_only_tip.or((!ok).then_some(strings::NOT_SUPPORTED_HERE()));
+                        let missing = lock.as_deref().filter(|_| *b == BatteryMode::Rapid);
+                        let missing = missing.unwrap_or(strings::NOT_SUPPORTED_HERE());
+                        let tip = read_only_tip.or((!ok).then_some(missing));
                         seg.set_option_sensitive(i, editable && ok && reason.is_none(), tip);
                     }
                 }
@@ -1287,6 +1292,12 @@ impl QuickSettings {
             }
         }
     }
+}
+
+/// What Rapid charge waits for, with its name: the row is about all three charging modes.
+fn rapid_charge_lock(m: &UiModel) -> Option<String> {
+    m.rapid_charge_lock()
+        .map(super::battery::rapid_charge_lock_line)
 }
 
 /// What the adaptive refresh rate does, or what is in its way: the caption, and the reason if it
@@ -1509,6 +1520,21 @@ mod tests {
         m.settings.gpu_mode_active = None;
         m.settings.gpu_mode = None;
         assert_eq!(gpu_mode_caption(&m), strings::MODE_UNKNOWN());
+    }
+
+    /// The row of the charging mode names the one mode that needs the adapter.
+    #[test]
+    fn what_rapid_charge_waits_for_names_it() {
+        let mut m = demo::model(false);
+        assert_eq!(rapid_charge_lock(&m), None);
+        m.settings.battery_mode = Some(BatteryMode::Normal);
+        m.settings.battery_mode_waiting = Some(BatteryMode::Rapid);
+        m.power.ac_online = Some(false);
+        m.settings.ac_full_power = Some(false);
+        assert_eq!(
+            rapid_charge_lock(&m).as_deref(),
+            Some("Rapid charge · Needs the full-power adapter")
+        );
     }
 
     #[test]

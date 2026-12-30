@@ -15,5 +15,7 @@
 
 include 83f5-linux-7.2
 
+remove /sys/class/power_supply/BAT0/extensions
+/sys/class/power_supply/BAT0/extensions/lenovo-wmi-other/
 /sys/class/power_supply/BAT0/charge_types = [Standard] Long_Life
 /sys/class/power_supply/BAT0/charge_behaviour = [auto] force-discharge

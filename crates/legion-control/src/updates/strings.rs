@@ -120,6 +120,20 @@ texts! {
          laptop’s firmware, and its result helps add new BIOS versions.";
     /// A line of “What’s new” for version 0.2.0-beta.5.
     pub const NEW_SENSORS_TESTED: &str = "Nothing changes on the models the project tested.";
+    /// A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging
+    /// modes of the Battery page, where only one can be chosen.
+    pub const NEW_CHARGING: &str = "The charging modes no longer become unavailable when the \
+         laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid \
+         charge off then, unless you chose it.";
+    /// A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own
+    /// charger.
+    pub const NEW_CHARGING_KEPT: &str = "Your charging mode is also kept when you unplug the \
+         charger, start the laptop on battery or hibernate. Where Rapid charge needs the \
+         full-power adapter, it waits for it.";
+    /// A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the
+    /// desktop; the thermal modes are Quiet, Balanced and Performance.
+    pub const NEW_POWER_MODE: &str = "GNOME’s power mode no longer stays behind when the thermal \
+         mode changes. Before, Quiet could leave the processor set for performance.";
 }
 
 /// The highlights of `version`, in the order shown; none for a version without any.
@@ -127,6 +141,7 @@ pub fn highlights(version: &str) -> Vec<&'static str> {
     match version {
         "0.2.0-beta.4" => vec![NEW_TEST(), NEW_FANS(), NEW_VERSIONS()],
         "0.2.0-beta.5" => vec![NEW_SENSORS(), NEW_SENSORS_TEST(), NEW_SENSORS_TESTED()],
+        "0.2.0-beta.6" => vec![NEW_CHARGING(), NEW_CHARGING_KEPT(), NEW_POWER_MODE()],
         _ => Vec::new(),
     }
 }
@@ -138,7 +153,7 @@ mod tests {
     /// Three to five highlights a version.
     #[test]
     fn a_version_has_a_few_highlights() {
-        for version in ["0.2.0-beta.4", "0.2.0-beta.5"] {
+        for version in ["0.2.0-beta.4", "0.2.0-beta.5", "0.2.0-beta.6"] {
             let found = highlights(version);
             assert!((3..=5).contains(&found.len()), "{found:?}");
         }

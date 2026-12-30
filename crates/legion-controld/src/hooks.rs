@@ -2,8 +2,8 @@
 //!
 //! [`crate::service::Ctx`] reads a [`State`] snapshot (sysfs plus the daemon's own knowledge),
 //! then hands the previous and the new snapshot to `Firmware::on_refresh` and `Gpu::on_refresh`
-//! on the blocking pool, with the hardware lock held. A module that writes anything returns true
-//! and the state is read again before it is announced.
+//! on the blocking pool, with the hardware lock held. A module that writes anything, or finds that
+//! what was read is wrong, returns true and the state is read again before it is announced.
 
 use legion_control_core::{DgpuPower, State};
 

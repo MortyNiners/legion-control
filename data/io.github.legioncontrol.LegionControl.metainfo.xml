@@ -186,6 +186,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0~beta6" type="development" date="2026-12-30">
+      <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.6</url>
+      <description>
+        <p>The sixth beta, with three fixes: the first and the last were tested on the Legion 5 Pro 16ARH7H (82RG), the second on a simulated laptop. The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time, which can happen after a start on battery: the app then turns Rapid charge off, unless you chose it. Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate; where Rapid charge needs the full-power adapter, it waits for it. And GNOME’s power mode no longer stays behind when the thermal mode changes: before, Quiet could leave the processor set for performance.</p>
+      </description>
+    </release>
     <release version="0.2.0~beta5" type="development" date="2026-12-21">
       <url type="details">https://github.com/MortyNiners/legion-control/releases/tag/v0.2.0-beta.5</url>
       <description>

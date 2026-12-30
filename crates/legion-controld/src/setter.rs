@@ -68,7 +68,7 @@ pub fn start_capabilities(
     firmware.extend_capabilities(sysfs, &mut caps);
     gpu.extend_capabilities(sysfs, &mut caps);
     power_modes.extend_capabilities(&mut caps);
-    charging.extend_capabilities(&mut caps);
+    charging.extend_capabilities(sysfs, &mut caps);
     cpu_power.extend_capabilities(&mut caps);
     caps
 }
@@ -224,13 +224,15 @@ impl Target {
 
     /// The current value in the same spelling [`plan`] writes, for skip-if-equal and read-back.
     /// How many times [`apply`] reads a written value back before calling it a failure.
-    /// The keyboard backlight is the one deferred write: ideapad's LED has only a blocking
+    /// The keyboard backlight is a deferred write: ideapad's LED has only a blocking
     /// setter, so the LED core queues the write on a workqueue and returns at once, and an
     /// immediate read (which asks the EC) still sees the old level (measured on 82RG: every
     /// change read back the previous value). Up to 1 s (20 × 50 ms) before it is an error.
     fn read_back_tries(self) -> u32 {
         match self {
             Self::KeyboardBacklight => 20,
+            // One firmware (83AG) only queues the change for the EC.
+            Self::ChargeTypes => 6,
             _ => 1,
         }
     }
@@ -246,9 +248,18 @@ impl Target {
             Self::PlatformProfile => sysfs.profiles().read_path(),
             _ => self.path(sysfs),
         };
+        if self == Self::ChargeTypes {
+            let types = sysfs.read_charge_types_in_time(&path)?;
+            // Both modes on is neither of them, and an answer that may be wrong is none: any mode is
+            // written.
+            return Ok(match (types.late, types.both_on) {
+                (true, _) => CHARGE_TYPES_LATE.to_owned(),
+                (_, true) => CHARGE_TYPES_BOTH_ON.to_owned(),
+                _ => types.active.unwrap_or_default(),
+            });
+        }
         let text = read::read_attr(&path)?;
         Ok(match self {
-            Self::ChargeTypes => read::parse_charge_types(&text).active.unwrap_or_default(),
             Self::FnLock
             | Self::UsbCharging
             | Self::WinKeyLock
@@ -267,10 +278,18 @@ impl Target {
             | Self::KeyboardBacklight
             | Self::CustomLimit(_)
             | Self::MainlineLimit(_)
+            | Self::ChargeTypes
             | Self::CustomPrepare => text.trim().to_owned(),
         })
     }
 }
+
+/// The current value of [`Target::ChargeTypes`] while conservation and rapid charge are both on
+/// (`read::ChargeTypes::both_on`): none that is ever written.
+const CHARGE_TYPES_BOTH_ON: &str = "Fast and Long_Life";
+
+/// The same for an answer that took too long (`read::ChargeTypes::late`).
+const CHARGE_TYPES_LATE: &str = "too late to be sure";
 
 /// A validated write: one allowlisted attribute and the exact value the kernel accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -418,6 +437,18 @@ pub fn apply(sysfs: &Sysfs, write: &Write) -> Result<Outcome, ControlError> {
     if write.target == Target::PlatformProfile {
         return apply_profile(sysfs, &write.value);
     }
+    apply_attribute(sysfs, write)?.map_err(|after| {
+        ControlError::Io(format!(
+            "{} reads {after:?} after writing {:?}",
+            write.target.path(sysfs).display(),
+            write.value
+        ))
+    })
+}
+
+/// [`apply`] for one attribute. The inner error: the kernel took the value, and this is what the
+/// attribute reads.
+fn apply_attribute(sysfs: &Sysfs, write: &Write) -> Result<Result<Outcome, String>, ControlError> {
     let path = write.target.path(sysfs);
     let io_error = |what: &str, err: io::Error| io_to_control(what, &path, err);
 
@@ -426,7 +457,7 @@ pub fn apply(sysfs: &Sysfs, write: &Write) -> Result<Outcome, ControlError> {
         .current(sysfs)
         .map_err(|e| io_error("cannot read", e))?;
     if before == write.value {
-        return Ok(Outcome::Unchanged);
+        return Ok(Ok(Outcome::Unchanged));
     }
 
     let live = sysfs.is_live();
@@ -440,14 +471,10 @@ pub fn apply(sysfs: &Sysfs, write: &Write) -> Result<Outcome, ControlError> {
         write.target.current(sysfs)
     })
     .map_err(|e| io_error("cannot read back", e))?;
-    if after != write.value {
-        return Err(ControlError::Io(format!(
-            "{} reads {after:?} after writing {:?}",
-            path.display(),
-            write.value
-        )));
-    }
-    Ok(Outcome::Written)
+    Ok(match after == write.value {
+        true => Ok(Outcome::Written),
+        false => Err(after),
+    })
 }
 
 /// A thermal mode by its name, through Balanced where [`profile_steps`] says so.
@@ -521,7 +548,8 @@ fn write_profile_steps(
 /// Gap between read-backs of a target whose kernel driver applies the write later.
 const DEFERRED_READ_BACK_GAP: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// Reads up to `tries` times, `gap` apart, until the value equals `want`; returns the last read.
+/// Reads up to `tries` times, `gap` apart, until the value equals `want`; returns the last read. Does
+/// not go on where the firmware is too busy to answer ([`CHARGE_TYPES_LATE`]): each read takes seconds.
 fn read_back(
     want: &str,
     tries: u32,
@@ -530,7 +558,7 @@ fn read_back(
 ) -> io::Result<String> {
     let mut after = read()?;
     for _ in 1..tries {
-        if after == want {
+        if after == want || after == CHARGE_TYPES_LATE {
             break;
         }
         std::thread::sleep(gap);
@@ -594,8 +622,11 @@ pub fn execute(hw: &Hw, request: &Request) -> Result<Outcome, ControlError> {
             };
             hw.power_modes.set(hw, wanted)
         }
-        Request::BatteryMode(_)
-        | Request::FnLock(_)
+        Request::BatteryMode(_) => {
+            let write = plan(request, &hw.caps, &hw.sysfs)?;
+            apply_charge_type(hw, &write)
+        }
+        Request::FnLock(_)
         | Request::UsbCharging(_)
         | Request::KeyboardBacklight(_)
         | Request::WinKeyLock(_)
@@ -604,6 +635,36 @@ pub fn execute(hw: &Hw, request: &Request) -> Result<Outcome, ControlError> {
             apply(&hw.sysfs, &write)
         }
     }
+}
+
+/// A charging mode through [`apply_attribute`]. Two things are no failure. Rapid charge that the kernel
+/// took and that reads as Normal: the firmware takes it later ([`Charging::rapid_ignored`]). And an
+/// error that leaves the battery in the mode: the driver sets one switch of the firmware after the
+/// other, and the call that failed had nothing to change.
+fn apply_charge_type(hw: &Hw, write: &Write) -> Result<Outcome, ControlError> {
+    let (rapid, normal) = (BatteryMode::Rapid, BatteryMode::Normal);
+    let now = || write.target.current(&hw.sysfs);
+    let after = match apply_attribute(&hw.sysfs, write) {
+        Ok(Ok(outcome)) => return Ok(outcome),
+        // The kernel took it, and the firmware was too busy to tell: once more.
+        Ok(Err(after)) if after == CHARGE_TYPES_LATE => now().unwrap_or(after),
+        Ok(Err(after)) => after,
+        Err(err) => match now() {
+            Ok(now) if now == write.value => now,
+            _ => return Err(err),
+        },
+    };
+    if after == write.value {
+        return Ok(Outcome::Written);
+    }
+    if write.value == rapid.as_charge_type() && after == normal.as_charge_type() {
+        hw.charging.rapid_ignored();
+        return Ok(Outcome::Written);
+    }
+    Err(ControlError::Io(format!(
+        "the charging type reads {after:?} after writing {:?}",
+        write.value
+    )))
 }
 
 /// Writes `value` to `target` once, without reading back. For write-only attributes
@@ -770,7 +831,9 @@ fn profile_steps(profiles: &Profiles, before: &str, target: &str) -> Vec<String>
 /// Writes one value to an allowlisted attribute.
 fn write_attribute(path: &Path, value: &str, live: bool) -> io::Result<()> {
     #[cfg(test)]
-    written::record(path, value);
+    if let Some(answer) = written::record(path, value) {
+        return answer;
+    }
     let mut options = OpenOptions::new();
     // No O_CREAT: an attribute that vanished must fail instead of becoming a regular file.
     // O_NOFOLLOW: a sysfs attribute itself is never a symlink, so one in its place (a planted
@@ -810,14 +873,25 @@ mod fake_laptops;
 #[cfg(test)]
 pub mod written {
     use std::cell::RefCell;
+    use std::io;
     use std::path::{Path, PathBuf};
+
+    /// A driver in place of the plain file: what the write comes to, `None` where it is not its.
+    type Driver = Box<dyn FnMut(&Path, &str) -> Option<io::Result<()>>>;
 
     thread_local! {
         static LOG: RefCell<Vec<(PathBuf, String)>> = const { RefCell::new(Vec::new()) };
+        static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn record(path: &Path, value: &str) {
+    pub(super) fn record(path: &Path, value: &str) -> Option<io::Result<()>> {
         LOG.with(|log| log.borrow_mut().push((path.to_owned(), value.to_owned())));
+        DRIVER.with(|driver| driver.borrow_mut().as_mut()?(path, value))
+    }
+
+    /// Has `driver` answer every write of this thread from now on.
+    pub fn answer(driver: impl FnMut(&Path, &str) -> Option<io::Result<()>> + 'static) {
+        DRIVER.with(|slot| *slot.borrow_mut() = Some(Box::new(driver)));
     }
 
     /// What was written since the last call, in order.
@@ -875,7 +949,7 @@ pub mod testing {
         let power_modes = PowerModes::load(Store::new(state_dir.join("state")));
         power_modes.extend_capabilities(&mut caps);
         let charging = Charging::load(Store::new(state_dir.join("state")), sysfs.boot_id());
-        charging.extend_capabilities(&mut caps);
+        charging.extend_capabilities(&sysfs, &mut caps);
         let cpu_power = CpuPower::find(&sysfs);
         cpu_power.extend_capabilities(&mut caps);
         let gpu = Gpu::load(
@@ -1301,6 +1375,13 @@ mod tests {
             Ok("1".to_owned())
         });
         assert_eq!((got.unwrap(), count), ("1".to_owned(), 5));
+        // Too busy to answer: each read takes seconds, so it is left at that.
+        let mut reads = 0;
+        let got = read_back("1", 5, Duration::ZERO, || {
+            reads += 1;
+            Ok(CHARGE_TYPES_LATE.to_owned())
+        });
+        assert_eq!((got.unwrap().as_str(), reads), (CHARGE_TYPES_LATE, 1));
         // Everything else is read back exactly once.
         assert_eq!(Target::KeyboardBacklight.read_back_tries(), 20);
         assert_eq!(Target::FnLock.read_back_tries(), 1);

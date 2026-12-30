@@ -1873,6 +1873,18 @@ msgstr "请选择一项。养护模式和快速充电不能同时运行，选择
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "如果在笔记本电脑关机期间有其他因素（例如 BIOS 设置）更改了此模式，Legion Control 会在下次启动时恢复您的选择。"
 
+#. Battery & power page: Charging mode. On the charging mode Rapid charge, which is chosen and does not run on battery or with a weaker charger.
+#. Game tools page: GPU overclock. Why the overclock is not applied.
+#: crates/legion-control/src/pages/battery/strings.rs
+#: crates/legion-control/src/pages/game_tools/strings.rs
+msgid "Needs the full-power adapter"
+msgstr "需要原装适配器"
+
+#. Battery & power page: Charging mode. On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without its charger.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Available after a restart with the full-power adapter connected"
+msgstr "连接原装适配器并重启后可用"
+
 #. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Turn it off"
@@ -2812,11 +2824,6 @@ msgstr "使用电池 · 需要原装适配器"
 #: crates/legion-control/src/pages/game_tools/strings.rs
 msgid "Weaker charger · needs the full-power adapter"
 msgstr "低功率充电器 · 需要原装适配器"
-
-#. Game tools page: GPU overclock. Why the overclock is not applied.
-#: crates/legion-control/src/pages/game_tools/strings.rs
-msgid "Needs the full-power adapter"
-msgstr "需要原装适配器"
 
 #. Game tools page: GPU overclock. Why the overclock is not applied. “Quiet” is a thermal mode.
 #: crates/legion-control/src/pages/game_tools/strings.rs
@@ -6387,17 +6394,17 @@ msgstr "充电模式已恢复为“{mode}”"
 msgid "It had been changed to {found} while the laptop was off."
 msgstr "笔记本电脑关机期间，充电模式被改为“{found}”。"
 
-#. Tray: Notifications. Title of a notification after the laptop started: the charging mode the user had chosen could not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+#. Tray: Notifications. Title of a notification: the charging mode the user had chosen could not be set again, after the laptop started or its charger was connected. {mode} is its name, as on the Battery & power page: “Conservation”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Couldn’t set the charging mode back to {mode}"
 msgstr "无法将充电模式恢复为“{mode}”"
 
-#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery & power” is the name of the page.
+#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
-msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
-msgstr "笔记本电脑关机期间，充电模式被改为“{found}”。请在“电池与电源”页面选择一种模式。"
+msgid "The charging mode is {found} now. Choose a mode on the Battery & power page."
+msgstr "当前充电模式为“{found}”。请在“电池与电源”页面选择一种模式。"
 
 #. New versions of the app: The question. Title of a small dialog shown once, at a start.
 #: crates/legion-control/src/updates/strings.rs
@@ -6532,6 +6539,21 @@ msgstr "“测试我的笔记本电脑”会说明该模块是否认识您笔记
 #: crates/legion-control/src/updates/strings.rs
 msgid "Nothing changes on the models the project tested."
 msgstr "在本项目测试过的型号上没有任何变化。"
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging modes of the Battery page, where only one can be chosen.
+#: crates/legion-control/src/updates/strings.rs
+msgid "The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid charge off then, unless you chose it."
+msgstr "当笔记本电脑同时开启了养护模式和快速充电时，充电模式不再变为不可用。此时 Legion Control 会关闭快速充电，除非您选择的就是快速充电。"
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own charger.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate. Where Rapid charge needs the full-power adapter, it waits for it."
+msgstr "拔下适配器、使用电池启动笔记本电脑或休眠后，您选择的充电模式也会保留。如果快速充电需要原装适配器，它会等到您接上原装适配器后才生效。"
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the desktop; the thermal modes are Quiet, Balanced and Performance.
+#: crates/legion-control/src/updates/strings.rs
+msgid "GNOME’s power mode no longer stays behind when the thermal mode changes. Before, Quiet could leave the processor set for performance."
+msgstr "散热模式改变时，GNOME 电源模式不再滞后。以前，在安静模式下，处理器可能仍按性能优先的设置运行。"
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

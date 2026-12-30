@@ -1883,6 +1883,18 @@ msgstr "Wählen Sie einen Modus. Akkuschonung und Schnellladen schließen sich g
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "Ändert etwas anderes, etwa das BIOS-Setup, den Modus, während der Laptop aus ist, stellt Legion Control beim nächsten Start Ihre Wahl wieder her."
 
+#. Battery & power page: Charging mode. On the charging mode Rapid charge, which is chosen and does not run on battery or with a weaker charger.
+#. Game tools page: GPU overclock. Why the overclock is not applied.
+#: crates/legion-control/src/pages/battery/strings.rs
+#: crates/legion-control/src/pages/game_tools/strings.rs
+msgid "Needs the full-power adapter"
+msgstr "Benötigt das Original-Netzteil"
+
+#. Battery & power page: Charging mode. On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without its charger.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Available after a restart with the full-power adapter connected"
+msgstr "Nach einem Neustart mit angeschlossenem Original-Netzteil verfügbar"
+
 #. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Turn it off"
@@ -2824,11 +2836,6 @@ msgstr "Akkubetrieb · benötigt das Original-Netzteil"
 #: crates/legion-control/src/pages/game_tools/strings.rs
 msgid "Weaker charger · needs the full-power adapter"
 msgstr "Schwächeres Netzteil · benötigt das Original-Netzteil"
-
-#. Game tools page: GPU overclock. Why the overclock is not applied.
-#: crates/legion-control/src/pages/game_tools/strings.rs
-msgid "Needs the full-power adapter"
-msgstr "Benötigt das Original-Netzteil"
 
 #. Game tools page: GPU overclock. Why the overclock is not applied. “Quiet” is a thermal mode.
 #: crates/legion-control/src/pages/game_tools/strings.rs
@@ -6420,17 +6427,17 @@ msgstr "Lademodus wieder auf „{mode}“ gesetzt"
 msgid "It had been changed to {found} while the laptop was off."
 msgstr "Während der Laptop aus war, wurde der Lademodus auf „{found}“ umgestellt."
 
-#. Tray: Notifications. Title of a notification after the laptop started: the charging mode the user had chosen could not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+#. Tray: Notifications. Title of a notification: the charging mode the user had chosen could not be set again, after the laptop started or its charger was connected. {mode} is its name, as on the Battery & power page: “Conservation”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Couldn’t set the charging mode back to {mode}"
 msgstr "Lademodus konnte nicht wieder auf „{mode}“ gesetzt werden"
 
-#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery & power” is the name of the page.
+#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
-msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
-msgstr "Während der Laptop aus war, wurde der Lademodus auf „{found}“ umgestellt. Wählen Sie einen Modus auf der Seite „Akku & Energie“."
+msgid "The charging mode is {found} now. Choose a mode on the Battery & power page."
+msgstr "Der Lademodus ist jetzt „{found}“. Wählen Sie einen Modus auf der Seite „Akku & Energie“."
 
 #. New versions of the app: The question. Title of a small dialog shown once, at a start.
 #: crates/legion-control/src/updates/strings.rs
@@ -6565,6 +6572,21 @@ msgstr "„Meinen Laptop testen“ zeigt, ob dieses Modul die Firmware Ihres Lap
 #: crates/legion-control/src/updates/strings.rs
 msgid "Nothing changes on the models the project tested."
 msgstr "Auf den Modellen, die das Projekt getestet hat, ändert sich nichts."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging modes of the Battery page, where only one can be chosen.
+#: crates/legion-control/src/updates/strings.rs
+msgid "The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid charge off then, unless you chose it."
+msgstr "Die Lademodi bleiben jetzt auch dann verfügbar, wenn auf dem Laptop Akkuschonung und Schnellladen gleichzeitig eingeschaltet sind. Legion Control schaltet das Schnellladen in diesem Fall aus, außer Sie haben es gewählt."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own charger.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate. Where Rapid charge needs the full-power adapter, it waits for it."
+msgstr "Ihr Lademodus bleibt auch erhalten, wenn Sie das Netzteil trennen, den Laptop im Akkubetrieb starten oder in den Ruhezustand versetzen. Wo das Schnellladen das Original-Netzteil benötigt, wartet es darauf."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the desktop; the thermal modes are Quiet, Balanced and Performance.
+#: crates/legion-control/src/updates/strings.rs
+msgid "GNOME’s power mode no longer stays behind when the thermal mode changes. Before, Quiet could leave the processor set for performance."
+msgstr "Der GNOME-Energiemodus bleibt nicht mehr zurück, wenn sich der thermische Modus ändert. Bisher konnte der Prozessor im Modus „Leise“ auf Leistung eingestellt bleiben."
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

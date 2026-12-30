@@ -58,6 +58,30 @@ pub(crate) const MAINLINE_TESTED: &[MainlineModel] = &[
     },
 ];
 
+/// What a file of a tree holds while reading it fails with `EINVAL`, as the kernel's `charge_types`
+/// does while conservation and rapid charge are both on. A plain file cannot refuse a read:
+/// [`crate::read::read_attr`] does it for this content, in a build with this module alone. A write
+/// takes its place, as it does in the kernel.
+pub const EINVAL: &str = "(read fails: EINVAL)\n";
+
+/// A file of this name next to `charge_types` makes its answers late
+/// ([`crate::read::ChargeTypes::late`]) without anybody having to wait, in the same builds: all of
+/// them, or as many more as it says.
+pub const LATE: &str = "(charge_types answers late)";
+
+/// This answer of `file` is late ([`LATE`]).
+pub(crate) fn is_late(file: &Path) -> bool {
+    let marker = file.with_file_name(LATE);
+    let Ok(text) = fs::read_to_string(&marker) else {
+        return false;
+    };
+    match text.trim().parse::<u32>() {
+        Ok(0) => false,
+        Ok(left) => fs::write(marker, (left - 1).to_string()).is_ok(),
+        Err(_) => true,
+    }
+}
+
 /// How deep `include` may nest.
 const MAX_INCLUDE_DEPTH: u32 = 8;
 

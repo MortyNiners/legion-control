@@ -1893,6 +1893,18 @@ msgstr "Wybierz jeden. Tryby „Ochronny” i „Szybkie ładowanie” nie mogą
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "Jeśli coś innego, na przykład ustawienia BIOS‑u, zmieni tryb, gdy laptop jest wyłączony, Legion Control przywróci twój wybór przy następnym uruchomieniu."
 
+#. Battery & power page: Charging mode. On the charging mode Rapid charge, which is chosen and does not run on battery or with a weaker charger.
+#. Game tools page: GPU overclock. Why the overclock is not applied.
+#: crates/legion-control/src/pages/battery/strings.rs
+#: crates/legion-control/src/pages/game_tools/strings.rs
+msgid "Needs the full-power adapter"
+msgstr "Wymaga zasilacza pełnej mocy"
+
+#. Battery & power page: Charging mode. On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without its charger.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Available after a restart with the full-power adapter connected"
+msgstr "Dostępne po ponownym uruchomieniu z podłączonym zasilaczem pełnej mocy"
+
 #. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Turn it off"
@@ -2836,11 +2848,6 @@ msgstr "Na akumulatorze · wymaga zasilacza pełnej mocy"
 #: crates/legion-control/src/pages/game_tools/strings.rs
 msgid "Weaker charger · needs the full-power adapter"
 msgstr "Słabszy zasilacz · wymaga zasilacza pełnej mocy"
-
-#. Game tools page: GPU overclock. Why the overclock is not applied.
-#: crates/legion-control/src/pages/game_tools/strings.rs
-msgid "Needs the full-power adapter"
-msgstr "Wymaga zasilacza pełnej mocy"
 
 #. Game tools page: GPU overclock. Why the overclock is not applied. “Quiet” is a thermal mode.
 #: crates/legion-control/src/pages/game_tools/strings.rs
@@ -6453,17 +6460,17 @@ msgstr "Przywrócono tryb ładowania „{mode}”"
 msgid "It had been changed to {found} while the laptop was off."
 msgstr "Gdy laptop był wyłączony, tryb zmieniono na „{found}”."
 
-#. Tray: Notifications. Title of a notification after the laptop started: the charging mode the user had chosen could not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+#. Tray: Notifications. Title of a notification: the charging mode the user had chosen could not be set again, after the laptop started or its charger was connected. {mode} is its name, as on the Battery & power page: “Conservation”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Couldn’t set the charging mode back to {mode}"
 msgstr "Nie można przywrócić trybu ładowania „{mode}”"
 
-#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery & power” is the name of the page.
+#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
-msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
-msgstr "Gdy laptop był wyłączony, tryb zmieniono na „{found}”. Wybierz tryb na stronie „Akumulator i zasilanie”."
+msgid "The charging mode is {found} now. Choose a mode on the Battery & power page."
+msgstr "Tryb ładowania to teraz „{found}”. Wybierz tryb na stronie „Akumulator i zasilanie”."
 
 #. New versions of the app: The question. Title of a small dialog shown once, at a start.
 #: crates/legion-control/src/updates/strings.rs
@@ -6598,6 +6605,21 @@ msgstr "„Przetestuj mój laptop” mówi, czy ten moduł zna oprogramowanie sp
 #: crates/legion-control/src/updates/strings.rs
 msgid "Nothing changes on the models the project tested."
 msgstr "W modelach przetestowanych przez projekt nic się nie zmienia."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging modes of the Battery page, where only one can be chosen.
+#: crates/legion-control/src/updates/strings.rs
+msgid "The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid charge off then, unless you chose it."
+msgstr "Tryby ładowania pozostają dostępne także wtedy, gdy w laptopie są jednocześnie włączone tryby „Ochronny” i „Szybkie ładowanie”. Legion Control wyłącza wtedy szybkie ładowanie, chyba że to ono jest wybrane."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own charger.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate. Where Rapid charge needs the full-power adapter, it waits for it."
+msgstr "Wybrany tryb ładowania pozostaje też po odłączeniu zasilacza, uruchomieniu laptopa na akumulatorze i hibernacji. Jeśli szybkie ładowanie wymaga zasilacza pełnej mocy, czeka na jego podłączenie."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the desktop; the thermal modes are Quiet, Balanced and Performance.
+#: crates/legion-control/src/updates/strings.rs
+msgid "GNOME’s power mode no longer stays behind when the thermal mode changes. Before, Quiet could leave the processor set for performance."
+msgstr "Tryb zasilania GNOME nie pozostaje już w tyle, gdy zmienia się tryb termiczny. Wcześniej w trybie „Cichy” procesor mógł pozostać ustawiony na wydajność."
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

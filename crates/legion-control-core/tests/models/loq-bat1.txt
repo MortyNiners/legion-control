@@ -23,6 +23,7 @@
 /sys/class/power_supply/BAT1/type = Battery
 /sys/class/power_supply/BAT1/scope = System
 /sys/class/power_supply/BAT1/charge_types = Fast Standard [Long_Life]
+/sys/class/power_supply/BAT1/extensions/ideapad_laptop/
 /sys/class/power_supply/BAT1/capacity = 78
 /sys/class/power_supply/BAT1/status = Not charging
 /sys/class/power_supply/BAT1/energy_full = 57000000

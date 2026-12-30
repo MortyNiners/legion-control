@@ -22,6 +22,8 @@ const KERNEL_EVENTS: u32 = 1;
 const EVENT_BYTES: usize = 8 * 1024;
 /// A charger connected or removed, a battery's charge.
 pub const POWER_SUPPLY: &str = "power_supply";
+/// In every event of a charger input that is not USB's: on a laptop, its own.
+const CHARGER: &[u8] = b"POWER_SUPPLY_TYPE=Mains";
 /// Sent when a screen is connected or removed, among others.
 pub const DRM: &str = "drm";
 /// Between two wake-ups, so that a burst (a module loading) is one look or two.
@@ -30,7 +32,14 @@ const BACKOFF: Duration = Duration::from_millis(100);
 /// The thread that listens to the kernel.
 pub struct Uevents {
     alive: Arc<AtomicBool>,
-    screens: Arc<AtomicBool>,
+    seen: Arc<Seen>,
+}
+
+/// What the events since the last look may have been about.
+#[derive(Default)]
+struct Seen {
+    screens: AtomicBool,
+    charger: AtomicBool,
 }
 
 impl Uevents {
@@ -41,17 +50,17 @@ impl Uevents {
     ) -> io::Result<Self> {
         let socket = open()?;
         let alive = Arc::new(AtomicBool::new(true));
-        let screens = Arc::new(AtomicBool::new(false));
-        let (flag, drm) = (alive.clone(), screens.clone());
+        let seen = Arc::new(Seen::default());
+        let (flag, about) = (alive.clone(), seen.clone());
         thread::Builder::new()
             .name("uevents".into())
             .spawn(move || {
-                let err = receive(&socket, subsystems, &wake, &drm);
+                let err = receive(&socket, subsystems, &wake, &about);
                 warn!("kernel events stopped ({err}); looking more often instead");
                 flag.store(false, Ordering::Relaxed);
                 wake();
             })?;
-        Ok(Self { alive, screens })
+        Ok(Self { alive, seen })
     }
 
     pub fn is_alive(&self) -> bool {
@@ -60,7 +69,13 @@ impl Uevents {
 
     /// True once after an event that may have been a screen.
     pub fn take_screens(&self) -> bool {
-        self.screens.swap(false, Ordering::Relaxed)
+        self.seen.screens.swap(false, Ordering::Relaxed)
+    }
+
+    /// True once after an event that may have been the laptop's charger input: also where nothing
+    /// about it reads differently (another charger on it).
+    pub fn take_charger(&self) -> bool {
+        self.seen.charger.swap(false, Ordering::Relaxed)
     }
 }
 
@@ -68,7 +83,10 @@ impl Uevents {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Subject {
     Screens,
+    Charger,
     Other,
+    /// Events were lost, maybe one that matters.
+    Unknown,
 }
 
 fn open() -> io::Result<OwnedFd> {
@@ -82,14 +100,9 @@ fn open() -> io::Result<OwnedFd> {
     Ok(socket)
 }
 
-/// Calls `wake` for every event that matters, after setting `screens` for one that may be about a
-/// screen. Returns only with an error.
-fn receive(
-    socket: impl AsFd,
-    subsystems: &[&str],
-    wake: &impl Fn(),
-    screens: &AtomicBool,
-) -> Errno {
+/// Calls `wake` for every event that matters, after noting in `seen` what it may be about. Returns
+/// only with an error.
+fn receive(socket: impl AsFd, subsystems: &[&str], wake: &impl Fn(), seen: &Seen) -> Errno {
     let mut buffer = vec![0u8; EVENT_BYTES];
     loop {
         let subject = match recvfrom(&socket, &mut buffer[..], RecvFlags::empty()) {
@@ -100,14 +113,16 @@ fn receive(
                     .is_some_and(|from| from.pid() == 0);
                 subject(&buffer[..read], subsystems).filter(|_| kernel)
             }
-            // Events were lost, maybe one that matters.
-            Err(Errno::NOBUFS) => Some(Subject::Screens),
+            Err(Errno::NOBUFS) => Some(Subject::Unknown),
             Err(Errno::INTR) => None,
             Err(err) => return err,
         };
         if let Some(subject) = subject {
-            if subject == Subject::Screens {
-                screens.store(true, Ordering::Relaxed);
+            if matches!(subject, Subject::Screens | Subject::Unknown) {
+                seen.screens.store(true, Ordering::Relaxed);
+            }
+            if matches!(subject, Subject::Charger | Subject::Unknown) {
+                seen.charger.store(true, Ordering::Relaxed);
             }
             wake();
             thread::sleep(BACKOFF);
@@ -117,9 +132,8 @@ fn receive(
 
 /// `change@/devices/...\0ACTION=change\0DEVPATH=...\0SUBSYSTEM=power_supply\0...`
 fn subject(event: &[u8], subsystems: &[&str]) -> Option<Subject> {
-    let subsystem = event
-        .split(|&byte| byte == 0)
-        .find_map(|field| field.strip_prefix(b"SUBSYSTEM="))?;
+    let mut fields = event.split(|&byte| byte == 0);
+    let subsystem = (fields.clone()).find_map(|field| field.strip_prefix(b"SUBSYSTEM="))?;
     let wanted = |name: &&str| name.as_bytes() == subsystem;
     subsystems
         .iter()
@@ -127,6 +141,7 @@ fn subject(event: &[u8], subsystems: &[&str]) -> Option<Subject> {
         .find(wanted)
         .map(|name| match name {
             DRM => Subject::Screens,
+            POWER_SUPPLY if fields.any(|field| field == CHARGER) => Subject::Charger,
             _ => Subject::Other,
         })
 }
@@ -153,6 +168,19 @@ mod tests {
         assert_eq!(subject(&event("drm"), &[POWER_SUPPLY]), None);
         for subsystem in ["usb", "power_supply2", "", "block"] {
             assert_eq!(subject(&event(subsystem), &wanted), None, "{subsystem}");
+        }
+        // The laptop's charger input, not a battery or a USB port.
+        let supply = |kind: &str| {
+            format!(
+                "change@/devices/x/X\0ACTION=change\0DEVPATH=/devices/x/X\0\
+                 SUBSYSTEM=power_supply\0POWER_SUPPLY_NAME=X\0POWER_SUPPLY_TYPE={kind}\0"
+            )
+            .into_bytes()
+        };
+        assert_eq!(subject(&supply("Mains"), &wanted), Some(Subject::Charger));
+        assert_eq!(subject(&supply("Mains"), &[DRM]), None);
+        for kind in ["Battery", "USB", "USB_C", "Mains2", ""] {
+            assert_eq!(subject(&supply(kind), &wanted), Some(Subject::Other));
         }
         assert_eq!(subject(b"", &wanted), None);
         assert_eq!(subject(b"libudev\0\xfe\xed\xca\xfe", &wanted), None);

@@ -28,6 +28,7 @@ use crate::hooks::{Cause, Change};
 use crate::monitor::{MODE_INTERVAL, POLL_INTERVAL};
 use crate::polkit::Polkit;
 use crate::power_modes::{Look, PowerModes};
+use crate::profile_sync::{self, Followed};
 use crate::setter::{self, Hw, Outcome, Request};
 use crate::systemd::{self, Verb};
 
@@ -79,6 +80,7 @@ struct Announced {
     thermal_mode: Option<ThermalMode>,
     extreme_active: bool,
     battery_mode: Option<BatteryMode>,
+    battery_mode_waiting: Option<BatteryMode>,
     fn_lock: Option<bool>,
     usb_charging: Option<bool>,
     keyboard_backlight: Option<u32>,
@@ -113,6 +115,7 @@ impl From<&State> for Announced {
             thermal_mode: state.thermal_mode,
             extreme_active: state.extreme_active,
             battery_mode: state.battery_mode,
+            battery_mode_waiting: state.battery_mode_waiting,
             fn_lock: state.fn_lock,
             usb_charging: state.usb_charging,
             keyboard_backlight: state.keyboard_backlight,
@@ -184,6 +187,8 @@ pub struct Ctx {
     resumed: AtomicBool,
     /// Set by the `platform_profile` watcher; the next read asks for the thermal mode.
     profile_signal: Arc<AtomicBool>,
+    /// Notified when a read found another thermal mode than the one before.
+    mode_changed: Arc<Event>,
     /// The answer of GetFirmwareTest, made on its first call. Apart from the hardware lock: the
     /// test calls no firmware function and writes nothing.
     firmware_test: FirmwareTestCache,
@@ -216,6 +221,7 @@ impl Ctx {
             wake: Arc::new(Event::new()),
             resumed: AtomicBool::new(false),
             profile_signal: Arc::new(AtomicBool::new(false)),
+            mode_changed: Arc::new(Event::new()),
             firmware_test: FirmwareTestCache::new(),
         }
     }
@@ -260,6 +266,7 @@ impl Ctx {
             self.has_clients().then_some(POLL_INTERVAL),
             self.firmware.poll_interval(),
             self.gpu.poll_interval(),
+            self.charging.poll_interval(&self.caps),
         ]
         .into_iter()
         .flatten()
@@ -278,6 +285,17 @@ impl Ctx {
         self.resumed.swap(false, Ordering::Relaxed)
     }
 
+    /// The kernel is to tell of the laptop's charger for the charging mode ([`Self::charger_moved`]).
+    pub fn watches_charger(&self) -> bool {
+        self.charging.watches_charger(&self.caps)
+    }
+
+    /// The kernel told of a change of the laptop's charger input: the monitor looks at once.
+    pub fn charger_moved(&self) {
+        self.charging.charger_moved();
+        self.wake.notify(usize::MAX);
+    }
+
     pub fn caps(&self) -> &Capabilities {
         &self.caps
     }
@@ -289,6 +307,46 @@ impl Ctx {
     /// For the `platform_profile` watcher: set when the kernel signalled a change.
     pub fn profile_signal(&self) -> &Arc<AtomicBool> {
         &self.profile_signal
+    }
+
+    /// For the loop that calls [`Ctx::keep_desktop_profile`].
+    pub fn mode_changed(&self) -> &Arc<Event> {
+        &self.mode_changed
+    }
+
+    /// Asks power-profiles-daemon for the profile of the thermal mode if it missed the change
+    /// ([`crate::profile_sync`]). Under the hardware lock: none of our setters changes the mode
+    /// between the look at it and the request. Not in development mode, which must leave the system
+    /// alone. False if the look failed.
+    pub async fn keep_desktop_profile(&self) -> bool {
+        if matches!(self.auth, Authorization::Disabled) {
+            return true;
+        }
+        let _hardware = self.hardware.lock().await;
+        let sysfs = self.sysfs.clone();
+        let expected = move || {
+            let sysfs = sysfs.clone();
+            zruntime::unblock(move || profile_sync::expected(&sysfs))
+        };
+        let Some(profile) = expected().await else {
+            return true;
+        };
+        let still = async move { expected().await == Some(profile) };
+        match profile_sync::follow(self.emitter.connection(), profile, still).await {
+            Ok(Followed::Asked { from }) => {
+                info!(
+                    from,
+                    to = profile,
+                    "the desktop's power profile had not followed the thermal mode"
+                );
+            }
+            Ok(Followed::Already | Followed::Moved | Followed::NotOurs) => {}
+            Err(err) => {
+                warn!(profile, "cannot set the desktop's power profile: {err:#}");
+                return false;
+            }
+        }
+        true
     }
 
     /// Waits until no hardware access is in progress and keeps new ones out while the guard
@@ -307,6 +365,7 @@ impl Ctx {
         let _hardware = self.hardware.lock().await;
         let hw = self.hw();
         zruntime::unblock(move || hw.charging.before_off(&hw)).await;
+        self.charging.going_to_sleep();
     }
 
     /// The charging mode is to be read before the system sleeps (logind's delay lock is held for
@@ -367,8 +426,9 @@ impl Ctx {
             signalled,
             mode_read_at.elapsed(),
         );
+        let mode_before = before.thermal_mode;
         let (mut state, mut mode_read) = read_state(&hw, (!due).then(|| before.clone())).await;
-        let wrote = {
+        let again = {
             let (hw, after) = (hw.clone(), state.clone());
             zruntime::unblock(move || {
                 let change = Change {
@@ -380,9 +440,12 @@ impl Ctx {
             })
             .await
         };
-        if wrote {
+        if again {
             read_at = Instant::now();
             (state, mode_read) = read_state(&hw, None).await;
+        } else {
+            // What the look at it decided: the read could only say what was known before.
+            self.charging.fill_state(&self.caps, &mut state);
         }
         let announce = {
             let mut snapshot = self.snapshot();
@@ -396,6 +459,7 @@ impl Ctx {
             snapshot.announced = announced;
             changed || force
         };
+        tell_mode_change(&self.mode_changed, mode_before, state.thermal_mode);
         if announce {
             match serde_json::to_string(&state) {
                 Ok(json) => {
@@ -429,10 +493,16 @@ impl Ctx {
         let _hardware = self.hardware.lock().await;
         let (hw, owned) = (self.hw(), request.clone());
         let mut result = zruntime::unblock(move || {
-            let result = setter::execute(&hw, &owned);
+            let result = match &owned {
+                Request::BatteryMode(name) => hw.charging.pick(&hw, name),
+                _ => setter::execute(&hw, &owned),
+            };
             match (&owned, &result) {
                 (Request::ThermalMode(_), Ok(_)) => hw.power_modes.mode_picked(&hw.sysfs),
-                (Request::BatteryMode(name), Ok(_)) => hw.charging.picked(name),
+                // The loop there listens for the charger from the first choice on.
+                (Request::BatteryMode(_), Ok(_)) => {
+                    hw.power_modes.wake().notify(usize::MAX);
+                }
                 _ => {}
             }
             result
@@ -510,12 +580,19 @@ impl Ctx {
 }
 
 /// What the feature modules do after a read (re-apply, watchdog, clean-up at start, the charging
-/// mode after a start). True when one wrote anything. Each runs, whatever the others did.
+/// mode). True when the state is to be read again. Each runs, whatever the others did.
 fn after_read(hw: &Hw, change: &Change<'_>) -> bool {
     let firmware = hw.firmware.on_refresh(hw, change);
     let gpu = hw.gpu.on_refresh(hw, change);
     let charging = hw.charging.on_refresh(hw, change);
     firmware || gpu || charging
+}
+
+/// Wakes the loop that looks at the desktop's power profile, after another thermal mode was read.
+fn tell_mode_change(changed: &Event, before: Option<ThermalMode>, after: Option<ThermalMode>) {
+    if before != after {
+        changed.notify(usize::MAX);
+    }
 }
 
 /// Whether a read asks the firmware for the thermal mode.
@@ -540,10 +617,14 @@ async fn read_state(hw: &Hw, keep: Option<State>) -> (State, bool) {
 fn read_hw_state(hw: &Hw, keep: Option<&State>) -> (State, bool) {
     // First, so that the time between two looks at the energy counter is that between two reads.
     let cpu_power = hw.cpu_power.look();
+    let types = hw.charging.before_read();
     let (mut state, mode_read) = match keep {
-        None => (hw.sysfs.state(), true),
+        None => {
+            let mode = hw.sysfs.mode_reading();
+            (hw.sysfs.state_with(mode, types), true)
+        }
         Some(last) => {
-            let state = hw.sysfs.state_with(ModeReading::of(last));
+            let state = hw.sysfs.state_with(ModeReading::of(last), types);
             if state.power_source == last.power_source && state.ac_online == last.ac_online {
                 (state, false)
             } else {
@@ -560,7 +641,7 @@ fn read_hw_state(hw: &Hw, keep: Option<&State>) -> (State, bool) {
     hw.firmware.fill_state(&hw.caps, &mut state);
     hw.gpu.fill_state(&hw.sysfs, &mut state);
     hw.power_modes.fill_state(&mut state);
-    hw.charging.fill_state(&mut state);
+    hw.charging.fill_state(&hw.caps, &mut state);
     state.cpu_power_watts = cpu_power;
     (state, mode_read)
 }
@@ -816,6 +897,24 @@ mod tests {
     use legion_control_core::{FanReading, TempReading, paths};
     use std::fs;
     use zbus::DBusError as _;
+    use zruntime::SharedRuntime;
+
+    #[test]
+    fn only_another_mode_wakes_the_look_at_the_desktops_profile() {
+        let heard = |before, after| {
+            let changed = Event::new();
+            let listener = changed.listen();
+            tell_mode_change(&changed, before, after);
+            zruntime::block_on(async {
+                let runtime = SharedRuntime::current().unwrap();
+                let wait = Duration::from_millis(20);
+                runtime.timeout(wait, listener).await.is_ok()
+            })
+        };
+        let (quiet, fast) = (Some(ThermalMode::Quiet), Some(ThermalMode::Performance));
+        assert!(heard(fast, quiet) && heard(None, quiet));
+        assert!(!heard(quiet, quiet) && !heard(None, None));
+    }
 
     #[test]
     fn control_errors_map_to_contract_names() {
@@ -994,7 +1093,8 @@ mod tests {
     /// On a laptop the project did not test, starting the
     /// service writes nothing to the hardware, whatever an earlier run stored (unless the mode
     /// follows the charger, which the user turns on, or a charging mode the user chose was changed
-    /// while Linux was off, `charging::tests`). The one exception is the way out of a
+    /// while Linux was off or both charging modes are on, `charging::tests`). The one exception is the
+    /// way out of a
     /// Custom mode the firmware still runs, which another tool may have entered on an 82RG
     /// with another graphics card: Balanced (`firmware::tests`). Where Custom goes through
     /// lenovo-wmi-other (`mainline-tested*`) it is offered, and a stored choice the firmware no

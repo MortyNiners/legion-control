@@ -1,3 +1,20 @@
+legion-control (0.2.0~beta6-1) unstable; urgency=medium
+
+  * Sixth beta, with three fixes. The first and the last were tested on the
+    Legion 5 Pro 16ARH7H (82RG), the second on a simulated laptop.
+  * The charging modes no longer become unavailable when the firmware has
+    Conservation and Rapid charge on at the same time, which the kernel
+    refuses to read. The service then turns Rapid charge off, unless it is
+    the chosen mode.
+  * The chosen charging mode is also kept when the charger is unplugged,
+    after a start on battery and after a hibernation. Rapid charge waits for
+    the full-power adapter where the firmware needs it.
+  * The desktop's power profile follows the thermal mode even when
+    power-profiles-daemon missed the change: before, Quiet could leave the
+    processor set for performance.
+
+ -- MortyNiners <94748118+MortyNiners@users.noreply.github.com>  Wed, 30 Dec 2026 12:00:00 +0000
+
 legion-control (0.2.0~beta5-1) unstable; urgency=medium
 
   * Fifth beta, tested on the Legion 5 Pro 16ARH7H (82RG), where nothing

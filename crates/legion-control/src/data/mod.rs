@@ -47,8 +47,10 @@ use gtk::{gio, glib};
 use legion_control_core::{
     BatteryInfo, BatteryMode, BatteryModeRestore, Capabilities, CustomLimit, DgpuPower,
     FAN_CURVE_POINTS, FanCurve, Feature, FirmwareTest, GpuAutoStatus, GpuMode, GpuOverclock,
-    LimitValue, PowerSource, PowerSourceModes, State, ThermalMode, ThermalWarning, WatchdogAction,
+    LimitValue, PowerSource, PowerSourceModes, State, ThermalMode, ThermalWarning, Unavailable,
+    WatchdogAction,
     profile::HardwareProfile,
+    read,
     support::{LllSensors, Support},
 };
 
@@ -231,7 +233,10 @@ pub struct Settings {
     pub thermal_mode: Option<ThermalMode>,
     /// The firmware runs Extreme, turned on outside the app (`thermal_mode` is `None` then).
     pub extreme_active: bool,
+    /// What the battery charges in now; the chosen mode is [`UiModel::battery_mode`].
     pub battery_mode: Option<BatteryMode>,
+    /// Rapid charge was chosen and waits for the full-power adapter (daemon only).
+    pub battery_mode_waiting: Option<BatteryMode>,
     pub fn_lock: Option<bool>,
     pub usb_charging: Option<bool>,
     pub keyboard_backlight: Option<u32>,
@@ -268,12 +273,21 @@ pub struct Settings {
     pub power_source: Option<PowerSource>,
     /// The thermal mode per power source (daemon only).
     pub power_source_modes: Option<PowerSourceModes>,
-    /// The charging mode was set back, or could not be, when the service started in this boot
-    /// (daemon only; told once, `tray::charging`).
+    /// The charging mode was set back, or could not be, in this boot (daemon only; told once,
+    /// `tray::charging`).
     pub battery_mode_restore: Option<BatteryModeRestore>,
     /// What the CPU package draws, in whole watts: the service's mean over 2 s or more (daemon
     /// only, with `Capabilities::cpu_power`). Read it through [`UiModel::cpu_power_watts`].
     pub cpu_power_watts: Option<u32>,
+}
+
+/// Why Rapid charge is not there right now ([`UiModel::rapid_charge_lock`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RapidChargeLock {
+    /// The laptop was started without its charger, and Linux looks for rapid charge only then.
+    AfterRestart,
+    /// It is chosen, and the full-power adapter is not connected.
+    Adapter,
 }
 
 /// A thermal mode turned on outside the app, which the app does not offer ([`UiModel::outside_mode`]).
@@ -708,12 +722,39 @@ impl UiModel {
         .or(self.settings.thermal_mode)
     }
 
-    pub fn battery_mode(&self) -> Option<BatteryMode> {
+    fn pending_battery_mode(&self) -> Option<BatteryMode> {
         self.pending_value(|c| match c {
             Command::SetBatteryMode(m) => Some(*m),
             _ => None,
         })
-        .or(self.settings.battery_mode)
+    }
+
+    /// The chosen charging mode. The battery is in another one while Rapid charge waits for its
+    /// adapter ([`Self::battery_mode_now`]).
+    pub fn battery_mode(&self) -> Option<BatteryMode> {
+        self.pending_battery_mode()
+            .or(self.settings.battery_mode_waiting)
+            .or(self.settings.battery_mode)
+    }
+
+    /// The charging mode the battery is in.
+    pub fn battery_mode_now(&self) -> Option<BatteryMode> {
+        self.pending_battery_mode().or(self.settings.battery_mode)
+    }
+
+    /// What keeps Rapid charge from being picked, or from starting though it is the chosen mode.
+    pub fn rapid_charge_lock(&self) -> Option<RapidChargeLock> {
+        let later = |u: &Unavailable| {
+            u.feature == Feature::BatteryMode && u.code == read::CODE_RAPID_AFTER_RESTART
+        };
+        if self.caps.unavailable.iter().any(later) {
+            return Some(RapidChargeLock::AfterRestart);
+        }
+        // Recognised already: it starts within seconds.
+        let waits = self.settings.battery_mode_waiting == Some(BatteryMode::Rapid)
+            && self.battery_mode() == Some(BatteryMode::Rapid)
+            && self.adapter() != Some(Adapter::Full);
+        waits.then_some(RapidChargeLock::Adapter)
     }
 
     /// The charging mode `mode` (the one shown) when GNOME's “Preserve Battery Health” takes it back
@@ -922,7 +963,7 @@ impl UiModel {
     /// limit, up or down: it gets neither full nor empty then.
     pub fn battery_minutes(&self) -> Option<u32> {
         let charging = self.power.battery.status.as_deref() == Some(verbatim!("Charging"));
-        let to_the_limit = self.battery_mode() == Some(BatteryMode::Conservation)
+        let to_the_limit = self.battery_mode_now() == Some(BatteryMode::Conservation)
             && (charging || self.power.ac_online == Some(true));
         self.power.minutes.filter(|_| !to_the_limit)
     }
@@ -1366,6 +1407,7 @@ impl UiModel {
         self.settings.thermal_mode = state.thermal_mode;
         self.settings.extreme_active = state.extreme_active;
         self.settings.battery_mode = state.battery_mode;
+        self.settings.battery_mode_waiting = state.battery_mode_waiting;
         self.settings.fn_lock = state.fn_lock;
         self.settings.usb_charging = state.usb_charging;
         self.settings.keyboard_backlight = state.keyboard_backlight;
@@ -2096,9 +2138,9 @@ impl Controller {
         if let Some(toast) = toast {
             self.toast(toast);
         }
-        // UPower wrote Standard as its switch went off: the mode shown is set again, as a choice
-        // made through the service. If that stopped meanwhile, the user is told that the mode was
-        // not set, as for a refusal.
+        // UPower wrote a mode of its own as its switch went off: the mode shown is set again, as a
+        // choice made through the service. If that stopped meanwhile, the user is told that the mode
+        // was not set, as for a refusal.
         if let Some(mode) = set_again {
             let command = Command::SetBatteryMode(mode);
             if self.with_model(UiModel::can_change) {
@@ -2305,8 +2347,8 @@ impl Controller {
 
     /// Turns GNOME's “Preserve Battery Health” off, as the user asked (the button under the
     /// charging modes), through UPower's own method; then sets the charging mode shown again,
-    /// since UPower writes one of its own (Standard) when the switch goes off. Never without the
-    /// user's request.
+    /// since UPower writes one of its own when the switch goes off (Fast where the battery has it,
+    /// else Standard). Never without the user's request.
     pub fn turn_off_charge_limit(&self, keep: BatteryMode) {
         let Some(desktop) = &self.0.desktop else {
             self.update_demo(|m| {
@@ -4392,7 +4434,7 @@ mod tests {
     }
 
     /// Only the user's click turns it off, through UPower (the desktop's worker); then the mode
-    /// shown is set again, as UPower writes Standard. A failure says so and sets nothing. Part of
+    /// shown is set again, as UPower writes one of its own. A failure says so and sets nothing. Part of
     /// [`controller_flows`]: a setter schedules a GLib timeout. It takes no [`main_context`] of its
     /// own: `controller_flows` holds it while it runs this, and the lock cannot be taken twice.
     fn gnomes_battery_health_is_turned_off_only_when_asked() {

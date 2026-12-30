@@ -1883,6 +1883,18 @@ msgstr "Sceglierne una. Conservazione e ricarica rapida non possono essere attiv
 msgid "If something else, such as BIOS setup, changes the mode while the laptop is off, Legion Control sets your choice back at the next start."
 msgstr "Se qualcos’altro, come la configurazione del BIOS, cambia la modalità a portatile spento, Legion Control ripristina la scelta all’avvio successivo."
 
+#. Battery & power page: Charging mode. On the charging mode Rapid charge, which is chosen and does not run on battery or with a weaker charger.
+#. Game tools page: GPU overclock. Why the overclock is not applied.
+#: crates/legion-control/src/pages/battery/strings.rs
+#: crates/legion-control/src/pages/game_tools/strings.rs
+msgid "Needs the full-power adapter"
+msgstr "Richiede l’alimentatore originale"
+
+#. Battery & power page: Charging mode. On the charging mode Rapid charge: it can’t be chosen, because the laptop was started without its charger.
+#: crates/legion-control/src/pages/battery/strings.rs
+msgid "Available after a restart with the full-power adapter connected"
+msgstr "Disponibile dopo un riavvio con l’alimentatore originale collegato"
+
 #. Battery & power page: Charging mode. Button next to the text that GNOME’s “Preserve Battery Health” is on: turns it off (GNOME then has “Maximize Charge”).
 #: crates/legion-control/src/pages/battery/strings.rs
 msgid "Turn it off"
@@ -2824,11 +2836,6 @@ msgstr "A batteria · richiede l’alimentatore originale"
 #: crates/legion-control/src/pages/game_tools/strings.rs
 msgid "Weaker charger · needs the full-power adapter"
 msgstr "Caricatore meno potente · richiede l’alimentatore originale"
-
-#. Game tools page: GPU overclock. Why the overclock is not applied.
-#: crates/legion-control/src/pages/game_tools/strings.rs
-msgid "Needs the full-power adapter"
-msgstr "Richiede l’alimentatore originale"
 
 #. Game tools page: GPU overclock. Why the overclock is not applied. “Quiet” is a thermal mode.
 #: crates/legion-control/src/pages/game_tools/strings.rs
@@ -6420,17 +6427,17 @@ msgstr "Modalità di ricarica riportata a «{mode}»"
 msgid "It had been changed to {found} while the laptop was off."
 msgstr "Era stata cambiata in «{found}» mentre il portatile era spento."
 
-#. Tray: Notifications. Title of a notification after the laptop started: the charging mode the user had chosen could not be set again. {mode} is its name, as on the Battery & power page: “Conservation”.
+#. Tray: Notifications. Title of a notification: the charging mode the user had chosen could not be set again, after the laptop started or its charger was connected. {mode} is its name, as on the Battery & power page: “Conservation”.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
 msgid "Couldn’t set the charging mode back to {mode}"
 msgstr "Impossibile riportare la modalità di ricarica a «{mode}»"
 
-#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which the firmware or BIOS setup had set and which is still on: “Rapid charge”. “Battery & power” is the name of the page.
+#. Tray: Notifications. Under “Couldn’t set the charging mode back to …”. {found} is the name of another charging mode, which is on instead: “Rapid charge”. “Battery & power” is the name of the page.
 #: crates/legion-control/src/tray/strings.rs
 #, python-brace-format
-msgid "It was changed to {found} while the laptop was off. Choose a mode on the Battery & power page."
-msgstr "È stata cambiata in «{found}» mentre il portatile era spento. Scegliere una modalità nella pagina Batteria e alimentazione."
+msgid "The charging mode is {found} now. Choose a mode on the Battery & power page."
+msgstr "La modalità di ricarica ora è «{found}». Scegliere una modalità nella pagina Batteria e alimentazione."
 
 #. New versions of the app: The question. Title of a small dialog shown once, at a start.
 #: crates/legion-control/src/updates/strings.rs
@@ -6565,6 +6572,21 @@ msgstr "«Testa il portatile» indica se quel modulo conosce il firmware del por
 #: crates/legion-control/src/updates/strings.rs
 msgid "Nothing changes on the models the project tested."
 msgstr "Non cambia nulla sui modelli testati dal progetto."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. Conservation and Rapid charge are charging modes of the Battery page, where only one can be chosen.
+#: crates/legion-control/src/updates/strings.rs
+msgid "The charging modes no longer become unavailable when the laptop has Conservation and Rapid charge on at the same time. Legion Control turns Rapid charge off then, unless you chose it."
+msgstr "Le modalità di ricarica restano disponibili anche quando sul portatile Conservazione e Ricarica rapida sono attive insieme. In questo caso Legion Control disattiva la ricarica rapida, a meno che non sia stata scelta."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. The full-power adapter is the laptop’s own charger.
+#: crates/legion-control/src/updates/strings.rs
+msgid "Your charging mode is also kept when you unplug the charger, start the laptop on battery or hibernate. Where Rapid charge needs the full-power adapter, it waits for it."
+msgstr "La modalità di ricarica scelta resta anche quando si scollega il caricatore, si avvia il portatile a batteria o si usa l’ibernazione. Dove la ricarica rapida richiede l’alimentatore originale, attende che venga collegato."
+
+#. New versions of the app: What's new. A line of “What’s new” for version 0.2.0-beta.6. GNOME’s power mode is a setting of the desktop; the thermal modes are Quiet, Balanced and Performance.
+#: crates/legion-control/src/updates/strings.rs
+msgid "GNOME’s power mode no longer stays behind when the thermal mode changes. Before, Quiet could leave the processor set for performance."
+msgstr "Il profilo energetico di GNOME non resta più indietro quando cambia la modalità termica. Prima, in modalità Silenziosa, il processore poteva restare impostato per le prestazioni."
 
 #. App menu of the desktop: what kind of app this is.
 #: data/io.github.legioncontrol.LegionControl.desktop

@@ -49,7 +49,8 @@ pub struct AdaptiveRefresh {
 }
 
 /// GNOME's power mode and the thermal mode: power-profiles-daemon keeps them the same, both ways,
-/// through the kernel's platform profile (measured on the 82RG with version 0.30).
+/// through the kernel's platform profile (measured on the 82RG with version 0.30). A change of the
+/// thermal mode that it misses is made up for by the service (`profile_sync` of legion-controld).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileSync {
     InSync,
@@ -305,8 +306,9 @@ impl Client {
         Ok(Some(limit))
     }
 
-    /// Turns it off, at the user's request. UPower then writes a `charge_types` of its own
-    /// (Standard, in 1.91), so the app sets the user's mode again afterwards.
+    /// Turns it off, at the user's request. UPower then writes a `charge_types` of its own (in 1.91
+    /// Fast where the battery has it, else Standard), so the app sets the user's mode again
+    /// afterwards.
     fn charge_limit_off(&mut self) -> Result<(), Failure> {
         let off = zbus::block_on(async {
             let device = self

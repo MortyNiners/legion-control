@@ -52,7 +52,7 @@ use legion_control_core::{
     lll::{self, Lll},
     paths,
     profiles::{self, MODE_INTERVAL, ModeReading},
-    read::{self, Sysfs},
+    read::{self, BOTH_ON_EVERY, ChargeTypes, Sysfs},
     support,
 };
 
@@ -287,6 +287,8 @@ struct Sampler {
     installed_memory: Option<u64>,
     /// Last reading of the local capabilities; `None` while the daemon runs.
     caps_read: Option<Instant>,
+    /// When the charging mode was read last, if both modes were on.
+    both_on_read: Option<Instant>,
     /// The thermal mode read last while the daemon does not run, and when; `None` while it runs.
     mode_read: Option<(Instant, ModeReading)>,
     /// How long the NVIDIA GPU has been awake on battery.
@@ -331,6 +333,7 @@ impl Sampler {
             cpufreq,
             installed_memory: installed_memory(),
             caps_read: None,
+            both_on_read: None,
             mode_read: None,
             awake: AwakeClock::default(),
         }
@@ -354,16 +357,30 @@ impl Sampler {
         // Settings are firmware-backed reads; with the daemon running they come from it instead.
         let local_state = if daemon_running {
             self.mode_read = None;
+            self.both_on_read = None;
             None
         } else {
             let mode = self.local_mode(Instant::now());
-            Some(self.sysfs.state_with(mode))
+            // The service ends this state. While it does not run, one look at it in a while is
+            // enough, here and for the capabilities below.
+            let kept = (self.both_on_read)
+                .filter(|_| !due(self.both_on_read, BOTH_ON_EVERY))
+                .map(|_| ChargeTypes::both_on());
+            let looks = kept.is_none();
+            let state = self.sysfs.state_with(mode, kept);
+            if looks {
+                // Not one that may be wrong: the next read tells.
+                let both_on = state.battery_both_on && !state.battery_mode_late;
+                self.both_on_read = both_on.then(Instant::now);
+            }
+            Some(state)
         };
         let local_caps = if daemon_running {
             self.caps_read = None;
             None
         } else {
-            due(self.caps_read, CAPS_EVERY).then(|| {
+            let every = self.both_on_read.map_or(CAPS_EVERY, |_| BOTH_ON_EVERY);
+            due(self.caps_read, every).then(|| {
                 self.caps_read = Some(Instant::now());
                 self.sysfs.capabilities()
             })
@@ -2233,7 +2250,7 @@ mod tests {
             {
                 fs::write(&file, extreme).unwrap();
                 let reading = sampler.local_mode(later + MODE_INTERVAL);
-                let state = sampler.sysfs.state_with(reading);
+                let state = sampler.sysfs.state_with(reading, None);
                 assert_eq!(
                     (state.thermal_mode, state.extreme_active),
                     (None, true),
@@ -2244,6 +2261,53 @@ mod tests {
             assert!(sampler.sample(true).local_state.is_none());
             assert!(sampler.mode_read.is_none());
         }
+    }
+
+    /// While the service does not run, a read that finds both charging modes on is not repeated every
+    /// second: the kernel logs each one as an error.
+    #[test]
+    fn both_charging_modes_on_is_read_once_in_a_while() {
+        use legion_control_core::{BatteryMode, fake::FakeLaptop};
+        let laptop = FakeLaptop::new("82rg");
+        laptop.put(paths::BAT_CHARGE_TYPES, legion_control_core::fake::EINVAL);
+        let mut sampler = Sampler::new(laptop.sysfs().clone(), FanViews::default());
+        let mut both_on = || {
+            let state = sampler.sample(false).local_state.unwrap();
+            (state.battery_mode, state.battery_both_on)
+        };
+        let conservation = Some(BatteryMode::Conservation);
+        assert_eq!(both_on(), (conservation, true));
+        // Ended meanwhile: the answer is kept for a minute.
+        laptop.put(paths::BAT_CHARGE_TYPES, "Fast [Standard] Long_Life\n");
+        assert_eq!(both_on(), (conservation, true));
+        // The capabilities, which read the same file, wait as long.
+        sampler.caps_read = Instant::now().checked_sub(CAPS_EVERY);
+        assert!(sampler.sample(false).local_caps.is_none());
+        sampler.both_on_read = Instant::now().checked_sub(BOTH_ON_EVERY);
+        let sample = sampler.sample(false);
+        assert!(sample.local_caps.is_some());
+        let mode = |sample: Sample| sample.local_state.unwrap().battery_mode;
+        assert_eq!(mode(sample), Some(BatteryMode::Normal));
+        // Any other answer is read every time.
+        laptop.put(paths::BAT_CHARGE_TYPES, "[Fast] Standard Long_Life\n");
+        assert_eq!(mode(sampler.sample(false)), Some(BatteryMode::Rapid));
+
+        // An answer that may be wrong is not kept.
+        laptop.put(paths::BAT_CHARGE_TYPES, legion_control_core::fake::EINVAL);
+        let late = std::path::Path::new(paths::BAT_CHARGE_TYPES)
+            .with_file_name(legion_control_core::fake::LATE);
+        laptop.put(late.to_str().unwrap(), "");
+        assert_eq!(mode(sampler.sample(false)), conservation);
+        laptop.remove(late.to_str().unwrap());
+        laptop.put(paths::BAT_CHARGE_TYPES, "[Fast] Standard Long_Life\n");
+        assert_eq!(mode(sampler.sample(false)), Some(BatteryMode::Rapid));
+
+        // The service ran in between: what was kept from before it is old.
+        laptop.put(paths::BAT_CHARGE_TYPES, legion_control_core::fake::EINVAL);
+        assert_eq!(mode(sampler.sample(false)), conservation);
+        assert!(sampler.sample(true).local_state.is_none());
+        laptop.put(paths::BAT_CHARGE_TYPES, "Fast [Standard] Long_Life\n");
+        assert_eq!(mode(sampler.sample(false)), Some(BatteryMode::Normal));
     }
 
     #[test]

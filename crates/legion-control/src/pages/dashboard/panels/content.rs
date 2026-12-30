@@ -511,7 +511,8 @@ fn power(m: &UiModel, d: &PowerDetail) -> Vec<Section> {
             },
             line(
                 app::CHARGING_MODE(),
-                m.battery_mode().map(app::battery_mode_name),
+                // Among measured values: what the battery is in, not what waits.
+                m.battery_mode_now().map(app::battery_mode_name),
             ),
         ]),
         Section::new(STACK, s::CAPACITY()).lines([
@@ -857,6 +858,23 @@ mod tests {
         assert_eq!(labels(Conservation, "Charging", None), None);
         assert_eq!(labels(Conservation, "Discharging", Some(true)), None);
         assert_eq!(labels(Conservation, "Discharging", Some(false)), time_left);
+    }
+
+    /// Rapid charge is chosen and waits for its adapter: the battery charges in Normal.
+    #[test]
+    fn the_charging_mode_is_the_one_the_battery_is_in() {
+        use legion_control_core::BatteryMode::{Normal, Rapid};
+        let mut m = demo::model(false);
+        m.settings.battery_mode = Some(Normal);
+        m.settings.battery_mode_waiting = Some(Rapid);
+        let mode = |m: &UiModel| {
+            let sections = panel(m, Tile::Power);
+            value(&sections[0], app::CHARGING_MODE()).map(str::to_owned)
+        };
+        assert_eq!(mode(&m).as_deref(), Some(app::battery_mode_name(Normal)));
+        m.settings.battery_mode = Some(Rapid);
+        m.settings.battery_mode_waiting = None;
+        assert_eq!(mode(&m).as_deref(), Some(app::battery_mode_name(Rapid)));
     }
 
     #[test]

@@ -12,6 +12,9 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rustix::io::Errno;
 
 use crate::lll::{self, Lll};
 use crate::model::{
@@ -40,6 +43,10 @@ pub const CODE_DRIVER_NOT_LOADED: &str = "driver-not-loaded";
 pub const CODE_UNREADABLE: &str = "unreadable";
 /// The running kernel is older than [`MODES_KERNEL`] and has no such interface.
 pub const CODE_KERNEL_TOO_OLD: &str = "kernel-too-old";
+/// The code of `rapid` ([`BatteryMode::Rapid`]) where the laptop has rapid charge, but not in this
+/// boot: ideapad-laptop looks for it once, when it is loaded, and the firmware of most Legions tells
+/// of none without the laptop's own charger. It comes with a start that has the charger connected.
+pub const CODE_RAPID_AFTER_RESTART: &str = "rapid-charge-after-restart";
 /// The code of `igpu-only` when `legion-control-gpu-boot.service` did not run in this boot. After
 /// a boot it ran in but did not apply iGPU only, the code is the [`GpuBootReason`] instead.
 ///
@@ -118,6 +125,9 @@ pub const FW_MODE_CUSTOM: u32 = 255;
 /// charging modes (`charge_types`): Linux 6.17.
 pub const MODES_KERNEL: (u32, u32) = (6, 17);
 
+/// The first kernel whose ideapad-laptop knows rapid charge: Linux 6.19.
+pub const RAPID_CHARGE_KERNEL: (u32, u32) = (6, 19);
+
 /// Name of our kernel module (`kernel/legion_control_wmi.c`), which registers the hwmon device
 /// [`ids::HWMON_NAME`].
 pub const KERNEL_MODULE_NAME: &str = "legion_control_wmi";
@@ -148,6 +158,59 @@ pub struct ChargeTypes {
     pub available: Vec<String>,
     /// The bracketed (active) token.
     pub active: Option<String>,
+    /// Rapid charge is on underneath Conservation ([`ChargeTypes::both_on`]).
+    pub both_on: bool,
+    /// The answer took longer than [`LATE`], so it may be wrong: nothing is to be decided by it.
+    pub late: bool,
+}
+
+/// A right answer about the charging mode takes some milliseconds. The firmware of some IdeaPads and
+/// Legions has a lock for these calls that it waits a second for, and gives up then: its answer is
+/// every bit set (both modes on, or Conservation) or none (Normal). It happens when many calls come
+/// at once, as after the charger was connected. Others wait for as long as it takes, and what they
+/// answer late is right (the 82RG, whose lock is taken for a second after the charger was connected or
+/// unplugged), but nobody can tell.
+const LATE: Duration = Duration::from_millis(500);
+
+/// How many times a late answer is asked for in all, where something is to be decided by it at once
+/// ([`Sysfs::charge_types_in_time`]).
+const ASKS: u32 = 3;
+
+/// What `ask` answers, and whether that took longer than [`LATE`].
+fn timed<T>(ask: impl FnOnce() -> T) -> (T, bool) {
+    let asked = Instant::now();
+    let answer = ask();
+    (answer, asked.elapsed() > LATE)
+}
+
+/// What `ask` answers, asked again while that comes late: [`ASKS`] times in all.
+fn in_time(mut ask: impl FnMut() -> io::Result<ChargeTypes>) -> io::Result<ChargeTypes> {
+    let mut types = ask()?;
+    for _ in 1..ASKS {
+        if !types.late {
+            break;
+        }
+        types = ask()?;
+    }
+    Ok(types)
+}
+
+/// How often the charging types are read again while both modes are on ([`ChargeTypes::both_on`]) and
+/// nothing can end it: each such read leaves an error in the kernel's log.
+pub const BOTH_ON_EVERY: Duration = Duration::from_secs(60);
+
+impl ChargeTypes {
+    /// Conservation and rapid charge are both on in the firmware, which keeps a switch for each.
+    /// ideapad-laptop then names no mode (`EINVAL`, with a line in the kernel's log for every read),
+    /// until one is written. Conservation wins: the laptop holds its charge below full, and Linux
+    /// 7.5 makes it that at its own start. Only a driver that knows rapid charge sees both, so all
+    /// three modes are offered.
+    pub fn both_on() -> Self {
+        Self {
+            both_on: true,
+            ..parse_charge_types("Fast Standard [Long_Life]")
+        }
+    }
 }
 
 /// Parses a `charge_types` attribute. The kernel brackets the active value; a lone unbracketed
@@ -407,6 +470,20 @@ impl Sysfs {
             .is_some_and(|version| version < MODES_KERNEL)
     }
 
+    /// The laptop has rapid charge, and the kernel does not only because it was started without the
+    /// laptop's own charger ([`CODE_RAPID_AFTER_RESTART`]), asked where it is not offered. `known`: it
+    /// was offered in another boot.
+    pub fn may_miss_rapid_charge(&self, known: bool) -> bool {
+        let known = known || self.support().profile.is_some_and(|p| p.has_rapid_charge);
+        let kernel = self.kernel_release();
+        let new_enough = kernel
+            .and_then(|release| parse_kernel_version(&release))
+            .is_some_and(|version| version >= RAPID_CHARGE_KERNEL);
+        // Another driver's `charge_types` never has it.
+        let ideapad = |battery: PathBuf| battery.join(paths::IDEAPAD_EXTENSION).exists();
+        known && new_enough && self.battery_dir().is_some_and(ideapad)
+    }
+
     /// What this laptop may use ([`support`]).
     pub fn support(&self) -> Support {
         support::of(self)
@@ -623,8 +700,8 @@ impl Sysfs {
             return no_interface(caps);
         };
         let file = battery.join(paths::CHARGE_TYPES);
-        let text = match read_attr(&file) {
-            Ok(text) => text,
+        let types = match self.read_charge_types(&file) {
+            Ok(types) => types,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return no_interface(caps),
             Err(_) => {
                 return caps.unavailable.push(Unavailable {
@@ -651,7 +728,6 @@ impl Sysfs {
                 "the kernel shows the battery's charge_types read-only",
             ));
         }
-        let types = parse_charge_types(&text);
         caps.battery_modes = BATTERY_MODES
             .into_iter()
             .filter(|mode| types.available.iter().any(|t| t == mode.as_charge_type()))
@@ -732,14 +808,16 @@ impl Sysfs {
 
     /// A full hardware [`State`] snapshot.
     pub fn state(&self) -> State {
-        self.state_with(self.mode_reading())
+        self.state_with(self.mode_reading(), None)
     }
 
     /// A snapshot with a thermal mode read before: everything else is read now. Reading the mode
-    /// is a firmware call, so where nothing tells of a change it is read less often
+    /// is a firmware call, so where nothing tells of a change it is read less often.
     /// Our kernel module's files are read only on the
-    /// machine types it was tested on ([`Self::module_in_use`]).
-    pub fn state_with(&self, mode: ModeReading) -> State {
+    /// machine types it was tested on ([`Self::module_in_use`]). `types`: the charging types kept from
+    /// a read before, while reading them again would only leave an error in the kernel's log
+    /// ([`ChargeTypes::both_on`]).
+    pub fn state_with(&self, mode: ModeReading, types: Option<ChargeTypes>) -> State {
         let module = self.module_in_use();
         let hwmon = if module { self.our_hwmon() } else { None };
         let (fans, temps) = match &hwmon {
@@ -787,13 +865,15 @@ impl Sysfs {
                 _ => GpuMode::Hybrid,
             },
         });
+        let charging = types.or_else(|| self.charge_types()).unwrap_or_default();
         State {
             thermal_mode: mode.mode,
             extreme_active: mode.extreme,
-            battery_mode: self
-                .charge_types()
-                .and_then(|t| t.active)
-                .and_then(|t| BatteryMode::from_charge_type(&t)),
+            battery_mode: (charging.active.as_deref()).and_then(BatteryMode::from_charge_type),
+            // Only the service knows what was chosen.
+            battery_mode_waiting: None,
+            battery_both_on: charging.both_on,
+            battery_mode_late: charging.late,
             fn_lock: read_bool(&self.ideapad_path(paths::IDEAPAD_FN_LOCK)),
             usb_charging: read_bool(&self.ideapad_path(paths::IDEAPAD_USB_CHARGING)),
             keyboard_backlight: read_u32(&self.kbd_backlight_path(LED_BRIGHTNESS)),
@@ -1067,7 +1147,43 @@ impl Sysfs {
 
     /// `charge_types` of the battery, whatever its name: what it charges in now.
     pub fn charge_types(&self) -> Option<ChargeTypes> {
-        read_trimmed(&self.battery_dir()?.join(paths::CHARGE_TYPES)).map(|t| parse_charge_types(&t))
+        self.read_charge_types(&self.battery_dir()?.join(paths::CHARGE_TYPES))
+            .ok()
+    }
+
+    /// The same where something is to be decided by it at once, and no later read can do it.
+    pub fn charge_types_in_time(&self) -> Option<ChargeTypes> {
+        self.read_charge_types_in_time(&self.battery_dir()?.join(paths::CHARGE_TYPES))
+            .ok()
+    }
+
+    /// Reads a `charge_types` file, and again while the answer comes late. It is late in the end where
+    /// the firmware is busy for longer than [`ASKS`] of them.
+    pub fn read_charge_types_in_time(&self, file: &Path) -> io::Result<ChargeTypes> {
+        in_time(|| self.read_charge_types(file))
+    }
+
+    /// Reads a `charge_types` file. `EINVAL` is an answer where the file is ideapad-laptop's: it
+    /// has no other reason for one ([`ChargeTypes::both_on`]). Any other failure is one.
+    pub fn read_charge_types(&self, file: &Path) -> io::Result<ChargeTypes> {
+        let (answer, late) = timed(|| read_attr(file));
+        // In a tree of files that takes no time, but on a machine that is too busy.
+        #[cfg(any(test, feature = "fake-laptops"))]
+        let late = match self.is_live() {
+            true => late,
+            false => crate::fake::is_late(file),
+        };
+        let types = match answer {
+            Ok(text) => parse_charge_types(&text),
+            Err(err) if err.raw_os_error() == Some(Errno::INVAL.raw_os_error()) => {
+                match file.with_file_name(paths::IDEAPAD_EXTENSION).exists() {
+                    true => ChargeTypes::both_on(),
+                    false => return Err(err),
+                }
+            }
+            Err(err) => return Err(err),
+        };
+        Ok(ChargeTypes { late, ..types })
     }
 
     /// True if a pointing device other than the built-in touchpad is connected (an external
@@ -1324,7 +1440,12 @@ pub fn read_trimmed(path: &Path) -> Option<String> {
 
 /// Like [`read_trimmed`] but keeps the I/O error, for callers that must report it.
 pub fn read_attr(path: &Path) -> io::Result<String> {
-    fs::read_to_string(path)
+    let text = fs::read_to_string(path)?;
+    #[cfg(any(test, feature = "fake-laptops"))]
+    if text == crate::fake::EINVAL {
+        return Err(Errno::INVAL.into());
+    }
+    Ok(text)
 }
 
 pub fn read_u32(path: &Path) -> Option<u32> {
@@ -1624,6 +1745,41 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn an_answer_that_takes_too_long_is_late() {
+        assert_eq!(timed(|| "Standard"), ("Standard", false));
+        let busy = || {
+            std::thread::sleep(LATE + Duration::from_millis(20));
+            "Standard"
+        };
+        assert_eq!(timed(busy), ("Standard", true));
+        // The firmware gives up after a second, and answers right in some milliseconds.
+        assert!((Duration::from_millis(100)..Duration::from_millis(900)).contains(&LATE));
+    }
+
+    /// Asked again until an answer comes in time, and no longer; but not for ever.
+    #[test]
+    fn a_late_answer_is_asked_for_again() {
+        for (busy, asks, late) in [(0, 1, false), (1, 2, false), (2, 3, false), (9, 3, true)] {
+            let mut asked = 0;
+            let types = in_time(|| {
+                asked += 1;
+                Ok(ChargeTypes {
+                    late: asked <= busy,
+                    ..parse_charge_types("[Standard]")
+                })
+            });
+            assert_eq!((asked, types.unwrap().late), (asks, late), "{busy}");
+        }
+        // A failure is one, late or not.
+        let mut asked = 0;
+        let failed = in_time(|| {
+            asked += 1;
+            Err(Errno::IO.into())
+        });
+        assert!(failed.is_err() && asked == 1);
     }
 
     #[test]
@@ -2462,6 +2618,11 @@ mod tests {
         let laptop = FakeLaptop::new("82rg");
         laptop.unreadable(paths::BAT_CHARGE_TYPES);
         assert_eq!(code(&laptop), (true, Some(CODE_UNREADABLE.to_owned())));
+        // So is EINVAL from a driver other than ideapad-laptop (see the test below).
+        let laptop = FakeLaptop::new("wmi-other-battery-7.2");
+        laptop.put(paths::BAT_CHARGE_TYPES, crate::fake::EINVAL);
+        assert_eq!(code(&laptop), (true, Some(CODE_UNREADABLE.to_owned())));
+        assert_eq!(laptop.sysfs().state().battery_mode, None);
         // Missing: on Linux 6.12 the kernel is too old, on 7.0 it has no interface.
         let laptop = FakeLaptop::new("linux-6.12");
         assert_eq!(code(&laptop), (true, Some(CODE_KERNEL_TOO_OLD.to_owned())));
@@ -2483,6 +2644,70 @@ mod tests {
             let laptop = FakeLaptop::new(name);
             assert_eq!(code(&laptop), (false, None), "{name}");
         }
+    }
+
+    /// Seen on the reference 82RG: conservation and rapid charge both on in the firmware, so
+    /// ideapad-laptop answers every read with EINVAL. The modes are offered all the same (a write is
+    /// what ends it), and it reads as Conservation, which wins.
+    #[test]
+    fn both_charging_modes_on_reads_as_conservation() {
+        for model in ["82rg", "83f5"] {
+            let laptop = FakeLaptop::new(model);
+            let before = laptop.sysfs().capabilities();
+            assert_eq!(before.battery_modes, BATTERY_MODES);
+            assert!(!laptop.sysfs().state().battery_both_on);
+
+            laptop.put(paths::BAT_CHARGE_TYPES, crate::fake::EINVAL);
+            let sysfs = laptop.sysfs();
+            let file = sysfs.path(paths::BAT_CHARGE_TYPES);
+            let refused = read_attr(&file).unwrap_err().raw_os_error();
+            assert_eq!(refused, Some(Errno::INVAL.raw_os_error()));
+            assert_eq!(sysfs.capabilities(), before, "{model}");
+            let state = sysfs.state();
+            assert_eq!(state.battery_mode, Some(BatteryMode::Conservation));
+            assert!(state.battery_both_on, "{model}");
+
+            // Read-only, it is as with any other content: nothing is offered.
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+            assert!(sysfs.capabilities().battery_modes.is_empty());
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+
+            // One mode written: the kernel names it again.
+            laptop.put(paths::BAT_CHARGE_TYPES, "Fast Standard [Long_Life]\n");
+            let state = sysfs.state();
+            assert_eq!(state.battery_mode, Some(BatteryMode::Conservation));
+            assert!(!state.battery_both_on);
+        }
+        // An answer that took too long is told as one; what it says is shown all the same.
+        let laptop = FakeLaptop::new("82rg");
+        assert!(!laptop.sysfs().state().battery_mode_late);
+        let late_file = Path::new(paths::BAT_CHARGE_TYPES).with_file_name(crate::fake::LATE);
+        let late_file = late_file.to_str().unwrap();
+        laptop.put(late_file, "");
+        for (text, mode, both_on) in [
+            ("[Fast] Standard Long_Life\n", BatteryMode::Rapid, false),
+            (crate::fake::EINVAL, BatteryMode::Conservation, true),
+        ] {
+            laptop.put(paths::BAT_CHARGE_TYPES, text);
+            let state = laptop.sysfs().state();
+            assert!(state.battery_mode_late, "{text}");
+            assert_eq!(
+                (state.battery_mode, state.battery_both_on),
+                (Some(mode), both_on)
+            );
+            let told = serde_json::to_string(&state).unwrap();
+            assert!(!told.contains("late"), "for the service alone: {told}");
+            assert!(laptop.sysfs().charge_types_in_time().unwrap().late, "still");
+        }
+        // Asked again, the next answer comes in time.
+        laptop.put(late_file, "1");
+        let types = laptop.sysfs().charge_types_in_time().unwrap();
+        assert_eq!((types.late, types.both_on), (false, true));
+        // Another error is a failure, also with ideapad-laptop.
+        let laptop = FakeLaptop::new("82rg");
+        laptop.unreadable(paths::BAT_CHARGE_TYPES);
+        let state = laptop.sysfs().state();
+        assert_eq!((state.battery_mode, state.battery_both_on), (None, false));
     }
 
     /// Linux 7.2's lenovo-wmi-other on a Legion whose ideapad device has no battery methods: its
